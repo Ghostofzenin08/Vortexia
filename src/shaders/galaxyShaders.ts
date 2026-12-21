@@ -234,3 +234,40 @@ export const BACKGROUND_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(vColor * glow * vAlpha, glow * vAlpha);
   }
 `;
+
+export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aBrightness;
+
+  uniform float uPixelRatio;
+
+  varying vec3 vColor;
+  varying float vBrightness;
+
+  void main() {
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    float dist = max(-mvPosition.z, 1.5);
+    vColor = aColor;
+    vBrightness = aBrightness * clamp(1.2 - dist / 320.0, 0.4, 1.15);
+    gl_PointSize = clamp(aSize * uPixelRatio * (135.0 / dist), 1.3, 28.0);
+  }
+`;
+
+export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vBrightness;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float edgeFade = smoothstep(0.5, 0.2, d);
+    float core = exp(-d * d * 42.0);
+    float halo = exp(-d * 9.0) * 0.42;
+    float intensity = (core + halo) * edgeFade * vBrightness;
+    vec3 finalColor = mix(vColor, vec3(1.0), clamp(core * 0.48, 0.0, 0.6));
+    gl_FragColor = vec4(finalColor * intensity, clamp(intensity, 0.0, 1.0));
+  }
+`;
