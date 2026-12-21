@@ -4,6 +4,11 @@
  * sampling originally prototyped in legacy/main.py and legacy/spiral_3d.py.
  */
 
+import {
+  buildPotentialParams,
+  computeCircularVelocitySim,
+} from './potentials';
+
 export interface SeededRng {
   next: () => number;
   range: (min: number, max: number) => number;
@@ -158,31 +163,20 @@ export function computeSpiralAngle(
 }
 
 /**
- * Rotation curve combining central SMBH/bulge Keplerian rise + dark matter halo
- * flat asymptotic velocity (v_c(r) ~ const at large r, solving naive falloff).
+ * Exact equatorial angular velocity omega(r) = v_c(r) / r in rad / (10 Myr),
+ * derived from the radial gradient of the Hernquist bulge + Miyamoto-Nagai disk
+ * + NFW dark matter halo + central SMBH potential.
  */
 export function computeOrbitalAngularSpeed(
   radius: number,
-  galaxyRadius: number,
+  _galaxyRadius: number,
   darkMatterHalo: number,
   blackHoleMass: number
 ): number {
-  const safeR = Math.max(radius, 0.55);
-  const rCore = Math.max(galaxyRadius * 0.14, 3.0);
-
-  // Central SMBH + bulge component (Keplerian peak near inner radii)
-  const bulgeV =
-    (0.85 + 0.35 * blackHoleMass) *
-    Math.sqrt(safeR / (safeR + rCore * 0.45)) /
-    Math.pow(1 + safeR / (rCore * 1.4), 0.32);
-
-  // Flat dark-matter halo component (v_halo approaches constant at large radii)
-  const haloV =
-    darkMatterHalo * 1.15 * Math.sqrt(1.0 - Math.exp(-safeR / rCore));
-
-  const orbitalVelocity = bulgeV + haloV;
-  // Angular velocity omega = v / r, softened near origin for numeric stability
-  return orbitalVelocity / Math.max(safeR, 1.8);
+  const safeR = Math.max(radius, 0.8);
+  const params = buildPotentialParams(darkMatterHalo, blackHoleMass, 1.0);
+  const vCircSim = computeCircularVelocitySim(safeR, params);
+  return vCircSim / safeR;
 }
 
 /**
