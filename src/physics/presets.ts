@@ -1,9 +1,9 @@
 import type { GalaxyPreset, QualityTier } from '../types/galaxy';
 
 export const QUALITY_PARTICLE_COUNTS: Record<QualityTier, number> = {
-  performance: 85_000,
+  performance: 90_000,
   ultra: 190_000,
-  extreme: 320_000,
+  extreme: 340_000,
 };
 
 export const GALAXY_PRESETS: GalaxyPreset[] = [
