@@ -1,0 +1,102 @@
+import { clamp } from '../physics/astrophysics';
+import { getPresetById } from '../physics/presets';
+import type { GalaxyConfig } from '../types/galaxy';
+
+const NUMERIC_BOUNDS: Partial<Record<keyof GalaxyConfig, [number, number]>> = {
+  seed: [1, 999_999_999],
+  starCount: [10_000, 400_000],
+  numArms: [1, 8],
+  pitchAngleDeg: [6, 42],
+  armSpread: [0.08, 1.0],
+  bulgeRadius: [2.5, 22],
+  bulgeRatio: [0.04, 0.55],
+  diskThickness: [0.5, 6.0],
+  rotationSpeed: [0, 4.0],
+  densityWaveStrength: [0, 1.5],
+  patternSpeed: [0, 0.8],
+  darkMatterHalo: [0, 1.6],
+  blackHoleMass: [0.3, 3.0],
+  jetIntensity: [0, 2.2],
+  bloomStrength: [0, 2.2],
+  dustOpacity: [0, 1.8],
+  nebulaIntensity: [0, 2.0],
+  coreTemperatureK: [2800, 14000],
+  armTemperatureK: [6000, 32000],
+};
+
+const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
+  p: 'presetId',
+  s: 'seed',
+  n: 'starCount',
+  a: 'numArms',
+  pa: 'pitchAngleDeg',
+  as: 'armSpread',
+  br: 'bulgeRadius',
+  bu: 'bulgeRatio',
+  dt: 'diskThickness',
+  rs: 'rotationSpeed',
+  dw: 'densityWaveStrength',
+  ps: 'patternSpeed',
+  dm: 'darkMatterHalo',
+  bh: 'blackHoleMass',
+  aj: 'agnJets',
+  ji: 'jetIntensity',
+  bl: 'bloomStrength',
+  du: 'dustOpacity',
+  nb: 'nebulaIntensity',
+  tw: 'twinkleEnabled',
+  sp: 'diffractionSpikes',
+  ct: 'coreTemperatureK',
+  at: 'armTemperatureK',
+};
+
+export function encodeConfigToQuery(config: GalaxyConfig): string {
+  const basePreset = getPresetById(config.presetId);
+  const params = new URLSearchParams();
+  params.set('p', config.presetId);
+
+  for (const [shortKey, prop] of Object.entries(SHORT_KEYS)) {
+    if (prop === 'presetId') continue;
+    const current = config[prop];
+    const baseline = basePreset.config[prop];
+    if (current === baseline) continue;
+
+    if (typeof current === 'boolean') {
+      params.set(shortKey, current ? '1' : '0');
+    } else if (typeof current === 'number') {
+      const formatted = Number.isInteger(current)
+        ? String(current)
+        : current.toFixed(2).replace(/\.?0+$/, '');
+      params.set(shortKey, formatted);
+    }
+  }
+
+  return `?${params.toString()}`;
+}
+
+export function decodeConfigFromQuery(search: string): GalaxyConfig {
+  const params = new URLSearchParams(search);
+  const presetId = params.get('p') ?? 'vortexia-grand';
+  const preset = getPresetById(presetId);
+  const next: GalaxyConfig = { ...preset.config };
+
+  for (const [shortKey, prop] of Object.entries(SHORT_KEYS)) {
+    if (prop === 'presetId') continue;
+    const raw = params.get(shortKey);
+    if (raw === null) continue;
+
+    if (typeof next[prop] === 'boolean') {
+      (next[prop] as boolean) = raw === '1' || raw === 'true';
+    } else if (typeof next[prop] === 'number') {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        const bounds = NUMERIC_BOUNDS[prop];
+        (next[prop] as number) = bounds
+          ? clamp(parsed, bounds[0], bounds[1])
+          : parsed;
+      }
+    }
+  }
+
+  return next;
+}
