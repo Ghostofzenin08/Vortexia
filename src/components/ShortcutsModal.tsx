@@ -7,15 +7,15 @@ interface ShortcutsModalProps {
 
 const SHORTCUTS: Array<[string, string]> = [
   ['Orbit / Pan / Zoom', 'Drag · Right-Drag · Wheel'],
-  ['Pause / Resume Simulation', 'Space'],
-  ['Reset Camera Framing', 'R'],
+  ['Pause / Resume', 'Space'],
+  ['Reset Camera', 'R'],
   ['Dive to Black Hole Core', 'C'],
-  ['Toggle HDR Bloom Glow', 'G'],
-  ['Toggle Dark Dust Lanes', 'D'],
-  ['Toggle Clean Photo Mode (Hide HUD)', 'H'],
-  ['Capture PNG Snapshot', 'P'],
+  ['Toggle Bloom', 'G'],
+  ['Toggle Dust Lanes', 'D'],
+  ['Hide / Show HUD', 'H'],
+  ['Record Clean WebM Video', 'V'],
+  ['Capture PNG Frame', 'P'],
   ['Toggle Astrophysics Lab', 'L'],
-  ['Show Shortcuts', '?'],
 ];
 
 export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ onClose }) => {
@@ -25,12 +25,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ onClose }) => {
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label="Controls and Keyboard Shortcuts"
+      aria-label="Keyboard Shortcuts"
     >
-      <div
-        className="modal-card glass-panel"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div
           style={{
             display: 'flex',
@@ -38,21 +35,14 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ onClose }) => {
             justifyContent: 'space-between',
           }}
         >
-          <div>
-            <div className="lab-title" style={{ fontSize: 16 }}>
-              Vortexia Observatory Controls
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-              Preserves classic keyboard bindings from the Python prototype
-            </div>
-          </div>
+          <span className="lab-title">Controls</span>
           <button
             type="button"
             className="hud-btn icon-only"
             onClick={onClose}
             aria-label="Close shortcuts"
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
 
