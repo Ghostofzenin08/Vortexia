@@ -51,34 +51,23 @@ export interface GalaxyPreset {
   config: GalaxyConfig;
 }
 
-export interface StarLandmark {
-  id: string;
-  name: string;
-  category:
-    | 'SMBH'
-    | 'OB Supergiant'
-    | 'H-II Nursery'
-    | 'Globular Cluster'
-    | 'Exoplanet Host';
-  spectralClass: string;
-  temperatureK: number;
-  massSolar: string;
-  distanceKly: number;
-  orbitalVelocityKms: number;
-  orbitRadius: number;
-  orbitAngle: number;
-  elevation: number;
-  colorHex: string;
-  description: string;
-}
+export type SimulationMode = 'observatory' | 'merger';
+
+export type DirectorRailId = 'grand-flythrough' | 'core-dive' | 'merger-timelapse';
+
+export type RecordAspectRatio = 'native' | '16:9' | '9:16';
 
 export interface SimTelemetry {
   fps: number;
   simTimeMyr: number;
   totalParticles: number;
-  cameraDistanceKly: number;
-  isCoreCloseUp: boolean;
-  coreRadiusWorld: number;
+  cameraDistanceKpc: number;
+  coreRadiusKpc: number;
+  solarCircleVelocityKms: number;
+  mode: SimulationMode;
+  activeTier: QualityTier;
+  rogueCount: number;
+  contextLost: boolean;
 }
 
-export type CameraMode = 'orbit' | 'tour' | 'core' | 'edge';
+export type CameraMode = 'orbit' | 'director' | 'core' | 'edge';
