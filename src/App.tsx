@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
-  Compass,
+  Crosshair,
   Eye,
   EyeOff,
   HelpCircle,
@@ -11,41 +11,49 @@ import {
   RotateCcw,
   Share2,
   SlidersHorizontal,
-  Sparkles,
+  Square,
+  Video,
 } from 'lucide-react';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
-import { LandmarkDock } from './components/LandmarkDock';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine } from './engine/VortexiaEngine';
-import { GALAXY_PRESETS, getPresetById } from './physics/presets';
+import type { MergerScenarioId } from './physics/nbodySolver';
+import { GALAXY_PRESETS, getPresetById, QUALITY_PARTICLE_COUNTS } from './physics/presets';
 import type {
-  CameraMode,
+  DirectorRailId,
   GalaxyConfig,
+  QualityTier,
+  RecordAspectRatio,
   SimTelemetry,
-  StarLandmark,
+  SimulationMode,
 } from './types/galaxy';
 import { copyTextToClipboard, downloadBlob } from './utils/snapshot';
 import { decodeConfigFromQuery, encodeConfigToQuery } from './utils/urlState';
-
-const PRESET_SWATCHES: Record<string, string> = {
-  'vortexia-grand': '#63d2ff',
-  'milky-way': '#ffba6b',
-  'whirlpool-m51': '#ff5ca8',
-  'sombrero-m104': '#ffd384',
-  'hoags-ring': '#7c9eff',
-  'quasar-agn': '#c27dff',
-};
+import {
+  startCanvasRecording,
+  type ActiveRecorderHandle,
+} from './utils/videoRecorder';
 
 const INITIAL_TELEMETRY: SimTelemetry = {
   fps: 60,
   simTimeMyr: 0,
   totalParticles: 0,
-  cameraDistanceKly: 83.2,
-  isCoreCloseUp: false,
-  coreRadiusWorld: 0.64,
+  cameraDistanceKpc: 40.0,
+  coreRadiusKpc: 0.36,
+  solarCircleVelocityKms: 218,
+  mode: 'observatory',
+  activeTier: 'ultra',
+  rogueCount: 0,
+  contextLost: false,
 };
 
+function formatParticleCount(n: number): string {
+  if (n >= 1000) return `${Math.round(n / 1000)}K`;
+  return String(n);
+}
+
 export function App(): React.ReactElement {
+  const initialQuery = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialConfig = useMemo(
     () => decodeConfigFromQuery(window.location.search),
     []
@@ -57,23 +65,30 @@ export function App(): React.ReactElement {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<VortexiaEngine | null>(null);
+  const recorderRef = useRef<ActiveRecorderHandle | null>(null);
+  const recTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
+  const [mode, setMode] = useState<SimulationMode>(
+    initialQuery.get('mode') === 'merger' ? 'merger' : 'observatory'
+  );
+  const [mergerScenario, setMergerScenario] = useState<MergerScenarioId>('mw-andromeda');
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
   const [telemetry, setTelemetry] = useState<SimTelemetry>(INITIAL_TELEMETRY);
-  const [landmarks, setLandmarks] = useState<StarLandmark[]>([]);
-  const [selectedLandmark, setSelectedLandmark] = useState<StarLandmark | null>(null);
   const [paused, setPaused] = useState(false);
   const [glowEnabled, setGlowEnabled] = useState(true);
   const [dustEnabled, setDustEnabled] = useState(true);
   const [nebulaEnabled, setNebulaEnabled] = useState(true);
-  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [labOpen, setLabOpen] = useState(false);
-  const [hudHidden, setHudHidden] = useState(false);
+  const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [rogueArmed, setRogueArmed] = useState(false);
+  const [activeRail, setActiveRail] = useState<DirectorRailId | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<RecordAspectRatio>('native');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
-
-  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -83,8 +98,46 @@ export function App(): React.ReactElement {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2400);
+    }, 2600);
   }, []);
+
+  const stopRecordingCleanly = useCallback(async () => {
+    if (recTimerRef.current !== null) {
+      window.clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    const handle = recorderRef.current;
+    recorderRef.current = null;
+    setIsRecording(false);
+    setRecordSeconds(0);
+    setHudHidden(false);
+    if (handle) {
+      await handle.stop();
+      showToast('Saved WebM recording');
+    }
+  }, [showToast]);
+
+  const startRecordingCleanly = useCallback(
+    (label: string) => {
+      const canvas = engineRef.current?.getCanvasElement();
+      if (!canvas) return;
+      const filename = `vortexia-${label}-${Date.now()}.webm`;
+      const handle = startCanvasRecording(canvas, filename, 60, 12_000_000);
+      if (!handle) {
+        showToast('WebM MediaRecorder is not supported in this browser');
+        return;
+      }
+      recorderRef.current = handle;
+      setIsRecording(true);
+      setRecordSeconds(0);
+      setHudHidden(true);
+      setLabOpen(false);
+      recTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -96,18 +149,74 @@ export function App(): React.ReactElement {
       initialPreset.defaultCamera,
       {
         onTelemetry: setTelemetry,
-        onLandmarksReady: setLandmarks,
         onError: setWebglError,
+        onAutoTierChange: (tier: QualityTier, reason: string) => {
+          setConfig((prev) => ({
+            ...prev,
+            starCount: QUALITY_PARTICLE_COUNTS[tier],
+          }));
+          showToast(reason);
+        },
+        onDirectorFinished: () => {
+          setActiveRail(null);
+          if (recorderRef.current) {
+            void stopRecordingCleanly();
+          }
+        },
+        onRogueLaunched: (count: number) => {
+          setRogueArmed(false);
+          showToast(`Rogue Plummer black hole #${count} injected`);
+        },
       }
     );
     engineRef.current = engine;
 
+    if (initialQuery.get('mode') === 'merger') {
+      engine.setSimulationMode('merger', 'mw-andromeda');
+    }
+
     return () => {
+      if (recTimerRef.current !== null) {
+        window.clearInterval(recTimerRef.current);
+      }
       engine.dispose();
       engineRef.current = null;
     };
-    // Run once on mount; incremental updates go through engineRef methods.
+    // Mount once; incremental updates flow through engineRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Trigger canvas resize whenever recording aspect ratio changes
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      engineRef.current?.handleResize();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [aspectRatio]);
+
+  const handleSwitchMode = useCallback(
+    (nextMode: SimulationMode) => {
+      setMode(nextMode);
+      setRogueArmed(false);
+      setActiveRail(null);
+      engineRef.current?.stopDirectorRail();
+      engineRef.current?.setSimulationMode(nextMode, mergerScenario);
+    },
+    [mergerScenario]
+  );
+
+  const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
+    setMergerScenario(scenario);
+    setRogueArmed(false);
+    engineRef.current?.initMergerSimulation(scenario);
+  }, []);
+
+  const handleToggleRogueArm = useCallback(() => {
+    setRogueArmed((prev) => {
+      const next = !prev;
+      engineRef.current?.setRogueLaunchArmed(next);
+      return next;
+    });
   }, []);
 
   const handleUpdateConfig = useCallback(
@@ -129,14 +238,13 @@ export function App(): React.ReactElement {
         starCount: config.starCount,
       };
       setConfig(nextConfig);
-      setSelectedLandmark(null);
-      setCameraMode('orbit');
+      setActiveRail(null);
+      engineRef.current?.stopDirectorRail();
       engineRef.current?.updateConfig(nextConfig, true);
-      engineRef.current?.setCameraMode('orbit');
       engineRef.current?.flyTo(
         preset.defaultCamera.position,
         preset.defaultCamera.target,
-        1300
+        1250
       );
       window.history.replaceState(null, '', encodeConfigToQuery(nextConfig));
     },
@@ -144,17 +252,19 @@ export function App(): React.ReactElement {
   );
 
   const handleResetCamera = useCallback(() => {
-    const preset = getPresetById(config.presetId);
-    setSelectedLandmark(null);
-    setCameraMode('orbit');
-    engineRef.current?.selectLandmark(null);
-    engineRef.current?.setCameraMode('orbit');
-    engineRef.current?.flyTo(
-      preset.defaultCamera.position,
-      preset.defaultCamera.target,
-      1150
-    );
-  }, [config.presetId]);
+    setActiveRail(null);
+    engineRef.current?.stopDirectorRail();
+    if (mode === 'merger') {
+      engineRef.current?.flyTo([0, 56, 84], [0, 0, 0], 1100);
+    } else {
+      const preset = getPresetById(config.presetId);
+      engineRef.current?.flyTo(
+        preset.defaultCamera.position,
+        preset.defaultCamera.target,
+        1150
+      );
+    }
+  }, [config.presetId, mode]);
 
   const handleTogglePause = useCallback(() => {
     setPaused((prev) => {
@@ -201,38 +311,52 @@ export function App(): React.ReactElement {
   }, [dustEnabled, glowEnabled]);
 
   const handleDiveToCore = useCallback(() => {
-    setCameraMode('core');
-    const smbh = landmarks.find((l) => l.id === 'smbh-core') ?? null;
-    setSelectedLandmark(smbh);
-    engineRef.current?.setCameraMode('core');
-  }, [landmarks]);
-
-  const handleToggleTour = useCallback(() => {
-    setCameraMode((prev) => {
-      const next: CameraMode = prev === 'tour' ? 'orbit' : 'tour';
-      engineRef.current?.setCameraMode(next);
-      return next;
-    });
+    setMode('observatory');
+    setActiveRail(null);
+    setRogueArmed(false);
+    engineRef.current?.diveToCore();
   }, []);
 
-  const handleSelectLandmark = useCallback((landmark: StarLandmark | null) => {
-    setSelectedLandmark(landmark);
-    if (landmark?.id === 'smbh-core') {
-      setCameraMode('core');
+  const handleStartRail = useCallback(
+    (railId: DirectorRailId, record: boolean) => {
+      if (railId === 'merger-timelapse') {
+        setMode('merger');
+      } else {
+        setMode('observatory');
+      }
+      setRogueArmed(false);
+      setActiveRail(railId);
+      engineRef.current?.startDirectorRail(railId);
+      if (record) {
+        startRecordingCleanly(railId);
+      }
+    },
+    [startRecordingCleanly]
+  );
+
+  const handleToggleRecording = useCallback(() => {
+    if (isRecording) {
+      void stopRecordingCleanly();
     } else {
-      setCameraMode('orbit');
+      startRecordingCleanly(mode === 'merger' ? mergerScenario : config.presetId);
     }
-    engineRef.current?.selectLandmark(landmark);
-  }, []);
+  }, [
+    config.presetId,
+    isRecording,
+    mergerScenario,
+    mode,
+    startRecordingCleanly,
+    stopRecordingCleanly,
+  ]);
 
   const handleSnapshot = useCallback(async () => {
     const blob = await engineRef.current?.captureSnapshot();
     if (!blob) {
-      showToast('Snapshot failed — WebGL frame unavailable');
+      showToast('Snapshot failed');
       return;
     }
     downloadBlob(blob, `vortexia-${config.presetId}-${config.seed}.png`);
-    showToast('Captured full-resolution PNG snapshot');
+    showToast('Captured PNG frame');
   }, [config.presetId, config.seed, showToast]);
 
   const handleShare = useCallback(async () => {
@@ -240,16 +364,12 @@ export function App(): React.ReactElement {
     window.history.replaceState(null, '', query);
     const fullUrl = `${window.location.origin}${window.location.pathname}${query}`;
     const copied = await copyTextToClipboard(fullUrl);
-    showToast(
-      copied
-        ? 'Shareable galaxy URL copied to clipboard'
-        : 'Updated URL bar with shareable cosmic seed'
-    );
+    showToast(copied ? 'URL copied' : 'URL updated');
   }, [config, showToast]);
 
-  // Global keyboard shortcuts (preserving SPACE, R, G, D from legacy/spiral_3d.py)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -273,6 +393,8 @@ export function App(): React.ReactElement {
         handleToggleDust();
       } else if (e.key === 'h' || e.key === 'H') {
         setHudHidden((prev) => !prev);
+      } else if (e.key === 'v' || e.key === 'V') {
+        handleToggleRecording();
       } else if (e.key === 'p' || e.key === 'P') {
         void handleSnapshot();
       } else if (e.key === 'l' || e.key === 'L') {
@@ -283,6 +405,7 @@ export function App(): React.ReactElement {
         setShortcutsOpen(false);
         setLabOpen(false);
         setHudHidden(false);
+        if (rogueArmed) handleToggleRogueArm();
       }
     };
 
@@ -295,208 +418,280 @@ export function App(): React.ReactElement {
     handleToggleDust,
     handleToggleGlow,
     handleTogglePause,
+    handleToggleRecording,
+    handleToggleRogueArm,
+    rogueArmed,
   ]);
 
-  const activePreset = getPresetById(config.presetId);
+  const stageAspectClass =
+    aspectRatio === '16:9'
+      ? 'aspect-16-9'
+      : aspectRatio === '9:16'
+        ? 'aspect-9-16'
+        : '';
 
   return (
     <div className="vortexia-shell">
-      <canvas ref={canvasRef} className="vortexia-canvas" />
+      <div className={`vortexia-stage ${stageAspectClass}`}>
+        <canvas ref={canvasRef} className="vortexia-canvas" />
+      </div>
 
-      {webglError && (
+      {(webglError || telemetry.contextLost) && (
         <div className="error-banner">
-          <div className="brand-title">WebGL Initialization Error</div>
-          <p style={{ color: 'var(--text-secondary)', maxWidth: 420 }}>{webglError}</p>
+          <div className="brand-wordmark">
+            {telemetry.contextLost ? 'WebGL Context Lost' : 'WebGL Unavailable'}
+          </div>
+          <p style={{ color: 'var(--text-secondary)', fontSize: 13, maxWidth: 380 }}>
+            {telemetry.contextLost
+              ? 'GPU context was interrupted. Waiting for automatic driver recovery...'
+              : webglError}
+          </p>
+        </div>
+      )}
+
+      {isRecording && (
+        <div className="rec-indicator hud-interactive">
+          <span className="rec-dot" />
+          <span>REC {recordSeconds}s</span>
+          <button
+            type="button"
+            className="hud-btn"
+            onClick={() => void stopRecordingCleanly()}
+          >
+            <Square size={11} />
+            <span>Stop (V)</span>
+          </button>
+        </div>
+      )}
+
+      {rogueArmed && (
+        <div className="rogue-hint-banner">
+          Click and drag on the galactic plane to launch a Plummer rogue black hole (Esc to cancel)
         </div>
       )}
 
       {toast && <div className="toast-banner">{toast}</div>}
 
       <div className={`hud-layer ${hudHidden ? 'hud-hidden' : ''}`}>
-        {/* Top Bar */}
+        {/* Minimal Corner Top Bar */}
         <div className="hud-topbar">
-          <div className="brand-card glass-panel hud-interactive">
-            <div className="brand-header">
-              <img src="./favicon.svg" alt="" className="brand-emblem" />
-              <span className="brand-title">Vortexia</span>
-              <span className="brand-badge">{activePreset.badge}</span>
-            </div>
-            <div className="telemetry-strip">
-              <span className="telemetry-item">
-                <span className={`telemetry-dot ${paused ? 'paused' : ''}`} />
-                <span className="telemetry-value">{telemetry.fps}</span> FPS
+          <div className="minimal-bar hud-interactive">
+            <span className="brand-wordmark">Vortexia</span>
+            <span className="bar-divider" />
+            <div className="telemetry-line">
+              <span>
+                <strong>{telemetry.fps}</strong> fps
               </span>
-              <span className="telemetry-item">
-                <span className="telemetry-value">
-                  {telemetry.totalParticles.toLocaleString()}
-                </span>{' '}
-                particles
+              <span>
+                <strong>{formatParticleCount(telemetry.totalParticles)}</strong> pts
               </span>
-              <span className="telemetry-item">
-                <span className="telemetry-value">+{telemetry.simTimeMyr}</span> Myr
+              <span className="telemetry-secondary">
+                <strong>{telemetry.simTimeMyr.toFixed(1)}</strong> Myr
               </span>
-              <span className="telemetry-item">
-                <span className="telemetry-value">{telemetry.cameraDistanceKly}</span> kly
+              <span className="telemetry-secondary">
+                <strong>{telemetry.cameraDistanceKpc.toFixed(1)}</strong> kpc
               </span>
             </div>
-            {telemetry.isCoreCloseUp && (
-              <div className="core-alert-pill">
-                <Sparkles size={11} />
-                <span>SMBH Horizon Proximity · Doppler Beaming Active</span>
-              </div>
-            )}
           </div>
 
-          <div className="toolbar-group glass-panel hud-interactive">
+          <div className="toolbar-bar hud-interactive">
+            <div className="mode-switch" role="tablist" aria-label="Simulation Mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'observatory'}
+                className={`mode-tab ${mode === 'observatory' ? 'active' : ''}`}
+                onClick={() => handleSwitchMode('observatory')}
+              >
+                Observatory
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'merger'}
+                className={`mode-tab ${mode === 'merger' ? 'active' : ''}`}
+                onClick={() => handleSwitchMode('merger')}
+              >
+                Merger
+              </button>
+            </div>
+
             <button
               type="button"
-              className={`hud-btn ${paused ? 'active' : ''}`}
+              className={`hud-btn icon-only ${paused ? 'active' : ''}`}
               onClick={handleTogglePause}
-              title="Play / Pause (Space)"
+              title="Pause / Resume (Space)"
             >
-              {paused ? <Play size={15} /> : <Pause size={15} />}
-              <span className="hud-btn-label">{paused ? 'Resume' : 'Pause'}</span>
+              {paused ? <Play size={13} /> : <Pause size={13} />}
             </button>
 
             <button
               type="button"
-              className={`hud-btn core-btn ${cameraMode === 'core' ? 'active' : ''}`}
+              className="hud-btn"
               onClick={handleDiveToCore}
-              title="Dive to Supermassive Black Hole Core (C)"
+              title="Dive to Raymarched Black Hole Core (C)"
             >
-              <Orbit size={15} />
-              <span className="hud-btn-label">Dive to Core</span>
+              <Orbit size={13} />
+              <span className="hud-btn-label">Core</span>
             </button>
 
             <button
               type="button"
-              className={`hud-btn ${cameraMode === 'tour' ? 'active' : ''}`}
-              onClick={handleToggleTour}
-              title="Cinematic Autopilot Tour"
+              className={`hud-btn icon-only ${isRecording ? 'active' : ''}`}
+              onClick={handleToggleRecording}
+              title="Record Clean WebM (V)"
             >
-              <Compass size={15} />
-              <span className="hud-btn-label">Tour</span>
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={handleResetCamera}
-              title="Reset Framing (R)"
-            >
-              <RotateCcw size={15} />
+              <Video size={13} />
             </button>
 
             <button
               type="button"
               className="hud-btn icon-only"
               onClick={() => void handleSnapshot()}
-              title="Capture PNG Snapshot (P)"
+              title="PNG Snapshot (P)"
             >
-              <Camera size={15} />
+              <Camera size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="hud-btn icon-only"
+              onClick={handleResetCamera}
+              title="Reset View (R)"
+            >
+              <RotateCcw size={13} />
             </button>
 
             <button
               type="button"
               className="hud-btn icon-only"
               onClick={() => void handleShare()}
-              title="Copy Shareable Galaxy Link"
+              title="Copy Shareable URL"
             >
-              <Share2 size={15} />
+              <Share2 size={13} />
             </button>
 
             <button
               type="button"
               className="hud-btn icon-only"
               onClick={() => setHudHidden(true)}
-              title="Clean Photo Mode — Hide HUD (H)"
+              title="Hide HUD (H)"
             >
-              <EyeOff size={15} />
+              <EyeOff size={13} />
             </button>
 
             <button
               type="button"
               className="hud-btn icon-only"
               onClick={() => setShortcutsOpen(true)}
-              title="Keyboard Shortcuts (?)"
+              title="Shortcuts (?)"
             >
-              <HelpCircle size={15} />
+              <HelpCircle size={13} />
             </button>
 
             <button
               type="button"
               className={`hud-btn ${labOpen ? 'active' : ''}`}
               onClick={() => setLabOpen((prev) => !prev)}
-              title="Open Astrophysics Lab (L)"
+              title="Astrophysics Lab (L)"
             >
-              <SlidersHorizontal size={15} />
+              <SlidersHorizontal size={13} />
               <span className="hud-btn-label">Lab</span>
             </button>
           </div>
         </div>
 
-        {/* Notable Landmarks & Spectral Telemetry */}
-        <LandmarkDock
-          landmarks={landmarks}
-          selectedLandmark={selectedLandmark}
-          onSelectLandmark={handleSelectLandmark}
-        />
-
-        {/* Astrophysics Lab Drawer */}
+        {/* Collapsible Lab Drawer (Closed by Default) */}
         {labOpen && (
           <AstrophysicsLab
+            mode={mode}
+            mergerScenario={mergerScenario}
             config={config}
             glowEnabled={glowEnabled}
             dustEnabled={dustEnabled}
             nebulaEnabled={nebulaEnabled}
+            activeRail={activeRail}
+            aspectRatio={aspectRatio}
+            isRecording={isRecording}
+            rogueArmed={rogueArmed}
             onUpdateConfig={handleUpdateConfig}
             onToggleGlow={handleToggleGlow}
             onToggleDust={handleToggleDust}
             onToggleNebula={handleToggleNebula}
-            onResetPreset={() => handleSelectPreset(config.presetId)}
+            onSelectMergerScenario={handleSelectMergerScenario}
+            onToggleRogueArm={handleToggleRogueArm}
+            onStartRail={handleStartRail}
+            onSetAspectRatio={setAspectRatio}
+            onToggleRecording={handleToggleRecording}
+            onResetPreset={() =>
+              mode === 'merger'
+                ? handleSelectMergerScenario(mergerScenario)
+                : handleSelectPreset(config.presetId)
+            }
             onClose={() => setLabOpen(false)}
           />
         )}
 
-        {/* Bottom Preset Selector */}
-        <div className="preset-dock-wrap hud-interactive">
-          <nav className="preset-dock glass-panel" aria-label="Galaxy Morphology Presets">
-            {GALAXY_PRESETS.map((preset) => {
-              const isActive = config.presetId === preset.id;
-              return (
+        {/* Slim Bottom Dock */}
+        <div className="bottom-dock-wrap hud-interactive">
+          {mode === 'observatory' ? (
+            <nav className="bottom-dock" aria-label="Galaxy Presets">
+              {GALAXY_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
-                  className={`preset-pill ${isActive ? 'active' : ''}`}
+                  className={`dock-btn ${config.presetId === preset.id ? 'active' : ''}`}
                   onClick={() => handleSelectPreset(preset.id)}
-                  title={preset.subtitle}
                 >
-                  <span
-                    className="preset-swatch"
-                    style={{
-                      background: PRESET_SWATCHES[preset.id] ?? '#63d2ff',
-                      boxShadow: isActive
-                        ? `0 0 10px ${PRESET_SWATCHES[preset.id] ?? '#63d2ff'}`
-                        : 'none',
-                    }}
-                  />
-                  <span>{preset.name}</span>
+                  {preset.name}
                 </button>
-              );
-            })}
-          </nav>
+              ))}
+            </nav>
+          ) : (
+            <div className="bottom-dock" role="toolbar" aria-label="Merger Sandbox Controls">
+              <button
+                type="button"
+                className={`dock-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
+                onClick={() => handleSelectMergerScenario('mw-andromeda')}
+              >
+                MW × Andromeda
+              </button>
+              <button
+                type="button"
+                className={`dock-btn ${mergerScenario === 'm51-flyby' ? 'active' : ''}`}
+                onClick={() => handleSelectMergerScenario('m51-flyby')}
+              >
+                M51 Flyby
+              </button>
+              <button
+                type="button"
+                className={`dock-btn ${rogueArmed ? 'active' : ''}`}
+                onClick={handleToggleRogueArm}
+              >
+                <Crosshair size={12} />
+                <span>{rogueArmed ? 'Drag on Disk…' : 'Launch Rogue BH'}</span>
+              </button>
+              <button
+                type="button"
+                className="dock-btn"
+                onClick={() => handleSelectMergerScenario(mergerScenario)}
+              >
+                Restart
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {hudHidden && (
+      {hudHidden && !isRecording && (
         <button
           type="button"
-          className="hud-btn glass-panel photo-restore-btn hud-interactive"
+          className="hud-btn photo-restore-btn hud-interactive"
           onClick={() => setHudHidden(false)}
-          title="Restore HUD (H)"
+          title="Show HUD (H)"
         >
-          <Eye size={15} />
-          <span>Show HUD (H)</span>
+          <Eye size={13} />
+          <span>HUD (H)</span>
         </button>
       )}
 
