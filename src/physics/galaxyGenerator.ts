@@ -5,11 +5,10 @@ import {
   computeSpiralAngle,
   createSeededRng,
   lerp,
-  rgbToHex,
   sampleExponentialRadius,
   temperatureToColor,
 } from './astrophysics';
-import type { GalaxyConfig, StarLandmark } from '../types/galaxy';
+import type { GalaxyConfig } from '../types/galaxy';
 
 export interface ParticleAttributeBuffers {
   count: number;
@@ -39,7 +38,6 @@ export interface GeneratedGalaxyData {
   nebulae: ParticleAttributeBuffers;
   dust: ParticleAttributeBuffers;
   background: BackgroundStarBuffers;
-  landmarks: StarLandmark[];
   totalParticles: number;
 }
 
@@ -486,9 +484,6 @@ export function generateGalaxyData(config: GalaxyConfig): GeneratedGalaxyData {
     bgTwinkle[i] = rng.range(0, Math.PI * 2);
   }
 
-  // 9. Inspectable Astronomical Landmarks
-  const landmarks = buildLandmarks(config);
-
   return {
     stars,
     nebulae,
@@ -500,118 +495,6 @@ export function generateGalaxyData(config: GalaxyConfig): GeneratedGalaxyData {
       size: bgSize,
       twinkle: bgTwinkle,
     },
-    landmarks,
     totalParticles: starCount + nebulaCount + dustCount + backgroundCount,
   };
-}
-
-function buildLandmarks(config: GalaxyConfig): StarLandmark[] {
-  const R = config.galaxyRadius;
-  const obRadius = R * 0.44;
-  const obAngle = computeSpiralAngle(
-    obRadius,
-    0,
-    config.numArms,
-    config.pitchAngleDeg,
-    config.barStrength,
-    config.bulgeRadius
-  );
-
-  const hiiRadius = R * 0.62;
-  const hiiAngle = computeSpiralAngle(
-    hiiRadius,
-    Math.min(1, config.numArms - 1),
-    config.numArms,
-    config.pitchAngleDeg,
-    config.barStrength,
-    config.bulgeRadius
-  );
-
-  const exoRadius = R * 0.52;
-  const exoAngle = obAngle + 0.85;
-
-  const haloRadius = R * 0.84;
-
-  return [
-    {
-      id: 'smbh-core',
-      name: 'Vortexia A*',
-      category: 'SMBH',
-      spectralClass: 'Kerr Singularity · Relativistic Accretion',
-      temperatureK: 14500,
-      massSolar: `${(config.blackHoleMass * 4.3).toFixed(1)} × 10⁶ M☉`,
-      distanceKly: 0.0,
-      orbitalVelocityKms: 0,
-      orbitRadius: 0,
-      orbitAngle: 0,
-      elevation: 0,
-      colorHex: '#ffb86c',
-      description:
-        'Supermassive black hole anchoring the galactic nucleus with a Doppler-beamed plasma accretion disk and Einstein gravitational lensing halo.',
-    },
-    {
-      id: 'ob-hypergiant',
-      name: 'Cygnus V-Hyperion',
-      category: 'OB Supergiant',
-      spectralClass: 'O4 Ia+ Blue Hypergiant',
-      temperatureK: Math.round(config.armTemperatureK + 6500),
-      massSolar: '68 M☉',
-      distanceKly: Number((obRadius * 1.04).toFixed(1)),
-      orbitalVelocityKms: 242,
-      orbitRadius: obRadius,
-      orbitAngle: obAngle,
-      elevation: 0.25,
-      colorHex: rgbToHex(temperatureToColor(config.armTemperatureK + 6500)),
-      description:
-        'Luminous young blue supergiant born inside the leading spiral density shock wave, radiating fierce ultraviolet stellar winds.',
-    },
-    {
-      id: 'hii-nursery',
-      name: 'Carina Ionization Front',
-      category: 'H-II Nursery',
-      spectralClass: 'Hα Nebular Complex',
-      temperatureK: 11200,
-      massSolar: '420,000 M☉ (Gas Cloud)',
-      distanceKly: Number((hiiRadius * 1.04).toFixed(1)),
-      orbitalVelocityKms: 229,
-      orbitRadius: hiiRadius,
-      orbitAngle: hiiAngle,
-      elevation: -0.18,
-      colorHex: '#ff5ca8',
-      description:
-        'Compressed molecular hydrogen cloud ignited by newborn OB clusters along the spiral arm crest, glowing crimson-magenta.',
-    },
-    {
-      id: 'exo-host',
-      name: 'Kepler-Vortex 442',
-      category: 'Exoplanet Host',
-      spectralClass: 'G2V Main Sequence (Solar Twin)',
-      temperatureK: 5780,
-      massSolar: '1.03 M☉',
-      distanceKly: Number((exoRadius * 1.04).toFixed(1)),
-      orbitalVelocityKms: 224,
-      orbitRadius: exoRadius,
-      orbitAngle: exoAngle,
-      elevation: 0.1,
-      colorHex: rgbToHex(temperatureToColor(5780)),
-      description:
-        'Co-orbital Galactic Habitable Zone star located safely between spiral shock fronts where heavy elements and low radiation favor rocky worlds.',
-    },
-    {
-      id: 'halo-cluster',
-      name: 'Omega Halo M-13',
-      category: 'Globular Cluster',
-      spectralClass: 'Pop II K-Giant Cluster',
-      temperatureK: 4150,
-      massSolar: '850,000 M☉',
-      distanceKly: Number((haloRadius * 1.04).toFixed(1)),
-      orbitalVelocityKms: 178,
-      orbitRadius: haloRadius,
-      orbitAngle: 2.35,
-      elevation: 11.5,
-      colorHex: rgbToHex(temperatureToColor(4150)),
-      description:
-        'Ancient metal-poor stellar swarm orbiting high above the galactic plane on an inclined halo trajectory.',
-    },
-  ];
 }
