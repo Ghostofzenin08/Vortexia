@@ -1,17 +1,37 @@
 import React from 'react';
-import { Dices, RotateCcw, X } from 'lucide-react';
+import { Dices, Film, RotateCcw, Video, X } from 'lucide-react';
+import { DIRECTOR_RAILS } from '../engine/directorSplines';
+import type { MergerScenarioId } from '../physics/nbodySolver';
 import { QUALITY_PARTICLE_COUNTS } from '../physics/presets';
-import type { GalaxyConfig, QualityTier } from '../types/galaxy';
+import type {
+  DirectorRailId,
+  GalaxyConfig,
+  QualityTier,
+  RecordAspectRatio,
+  SimulationMode,
+} from '../types/galaxy';
+import { RotationCurvePlot } from './RotationCurvePlot';
 
 interface AstrophysicsLabProps {
+  mode: SimulationMode;
+  mergerScenario: MergerScenarioId;
   config: GalaxyConfig;
   glowEnabled: boolean;
   dustEnabled: boolean;
   nebulaEnabled: boolean;
+  activeRail: DirectorRailId | null;
+  aspectRatio: RecordAspectRatio;
+  isRecording: boolean;
+  rogueArmed: boolean;
   onUpdateConfig: (partial: Partial<GalaxyConfig>, rebuild: boolean) => void;
   onToggleGlow: () => void;
   onToggleDust: () => void;
   onToggleNebula: () => void;
+  onSelectMergerScenario: (scenario: MergerScenarioId) => void;
+  onToggleRogueArm: () => void;
+  onStartRail: (railId: DirectorRailId, record: boolean) => void;
+  onSetAspectRatio: (ratio: RecordAspectRatio) => void;
+  onToggleRecording: () => void;
   onResetPreset: () => void;
   onClose: () => void;
 }
@@ -53,14 +73,25 @@ const SliderControl: React.FC<SliderControlProps> = ({
 );
 
 export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
+  mode,
+  mergerScenario,
   config,
   glowEnabled,
   dustEnabled,
   nebulaEnabled,
+  activeRail,
+  aspectRatio,
+  isRecording,
+  rogueArmed,
   onUpdateConfig,
   onToggleGlow,
   onToggleDust,
   onToggleNebula,
+  onSelectMergerScenario,
+  onToggleRogueArm,
+  onStartRail,
+  onSetAspectRatio,
+  onToggleRecording,
   onResetPreset,
   onClose,
 }) => {
@@ -72,14 +103,14 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
         : 'ultra';
 
   return (
-    <aside className="lab-drawer glass-panel hud-interactive" aria-label="Astrophysics Lab">
+    <aside className="lab-drawer hud-interactive" aria-label="Astrophysics Lab">
       <div className="lab-header">
         <span className="lab-title">Astrophysics Lab</span>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 4 }}>
           <button
             type="button"
             className="hud-btn icon-only"
-            title="Randomize Cosmic Seed"
+            title="New Seed"
             onClick={() =>
               onUpdateConfig(
                 { seed: Math.floor(100_000 + Math.random() * 899_999) },
@@ -87,52 +118,46 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
               )
             }
           >
-            <Dices size={15} />
+            <Dices size={14} />
           </button>
           <button
             type="button"
             className="hud-btn icon-only"
-            title="Restore Preset Defaults"
+            title="Reset Defaults"
             onClick={onResetPreset}
           >
-            <RotateCcw size={15} />
+            <RotateCcw size={14} />
           </button>
           <button
             type="button"
             className="hud-btn icon-only"
-            title="Close Lab"
+            title="Close Lab (L)"
             onClick={onClose}
           >
-            <X size={15} />
+            <X size={14} />
           </button>
         </div>
       </div>
 
       <div className="lab-scroll">
-        {/* Particle Fidelity */}
+        {/* Rotation Curve & Potential */}
         <section className="lab-section">
-          <div className="lab-section-title">GPU Particle Density</div>
-          <div className="tier-row">
-            {(['performance', 'ultra', 'extreme'] as QualityTier[]).map((tier) => (
-              <button
-                key={tier}
-                type="button"
-                className={`tier-btn ${currentTier === tier ? 'active' : ''}`}
-                onClick={() =>
-                  onUpdateConfig({ starCount: QUALITY_PARTICLE_COUNTS[tier] }, true)
-                }
-              >
-                {`${Math.round(QUALITY_PARTICLE_COUNTS[tier] / 1000)}K`}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* Density-Wave & Dark Matter Physics */}
-        <section className="lab-section">
-          <div className="lab-section-title">Orbital &amp; Density-Wave Physics</div>
+          <div className="lab-section-title">Gravitational Potential (Hernquist + MN + NFW)</div>
+          <RotationCurvePlot
+            darkMatterHalo={config.darkMatterHalo}
+            blackHoleMass={config.blackHoleMass}
+          />
           <SliderControl
-            label="Time Dilation"
+            label="NFW Dark Matter Halo"
+            value={config.darkMatterHalo}
+            displayValue={`${config.darkMatterHalo.toFixed(2)}×`}
+            min={0}
+            max={1.5}
+            step={0.05}
+            onChange={(v) => onUpdateConfig({ darkMatterHalo: v }, mode === 'observatory')}
+          />
+          <SliderControl
+            label="Time Scale"
             value={config.rotationSpeed}
             displayValue={`${config.rotationSpeed.toFixed(2)}×`}
             min={0}
@@ -140,194 +165,235 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
             step={0.05}
             onChange={(v) => onUpdateConfig({ rotationSpeed: v }, false)}
           />
-          <SliderControl
-            label="Density-Wave Lock"
-            value={config.densityWaveStrength}
-            displayValue={`${Math.round(config.densityWaveStrength * 100)}%`}
-            min={0}
-            max={1.3}
-            step={0.02}
-            onChange={(v) => onUpdateConfig({ densityWaveStrength: v }, false)}
-          />
-          <p className="lab-hint">
-            Set Density-Wave Lock to 0% to observe raw differential winding, or 100%
-            for Lin–Shu quasi-stationary spiral shock stabilization.
-          </p>
-          <SliderControl
-            label="Dark Matter Halo"
-            value={config.darkMatterHalo}
-            displayValue={`${config.darkMatterHalo.toFixed(2)}`}
-            min={0}
-            max={1.5}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ darkMatterHalo: v }, true)}
-          />
         </section>
 
-        {/* Black Hole & AGN */}
+        {/* Merger Sandbox Controls */}
+        {mode === 'merger' && (
+          <section className="lab-section">
+            <div className="lab-section-title">Leapfrog Merger Sandbox</div>
+            <div className="btn-row-2">
+              <button
+                type="button"
+                className={`seg-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
+                onClick={() => onSelectMergerScenario('mw-andromeda')}
+              >
+                MW × Andromeda
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${mergerScenario === 'm51-flyby' ? 'active' : ''}`}
+                onClick={() => onSelectMergerScenario('m51-flyby')}
+              >
+                M51 Tidal Flyby
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`seg-btn ${rogueArmed ? 'active' : ''}`}
+              onClick={onToggleRogueArm}
+            >
+              {rogueArmed
+                ? 'Armed: Drag on disk to launch Rogue BH'
+                : 'Launch Rogue Black Hole (Plummer)'}
+            </button>
+            <p className="lab-note">
+              Fixed-step Velocity-Verlet (dt = 0.32 Myr) with Chandrasekhar dynamical
+              friction between galactic cores.
+            </p>
+          </section>
+        )}
+
+        {/* Observatory Mode Controls */}
+        {mode === 'observatory' && (
+          <>
+            <section className="lab-section">
+              <div className="lab-section-title">Star Particle Tier</div>
+              <div className="btn-row">
+                {(['performance', 'ultra', 'extreme'] as QualityTier[]).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={`seg-btn ${currentTier === tier ? 'active' : ''}`}
+                    onClick={() =>
+                      onUpdateConfig({ starCount: QUALITY_PARTICLE_COUNTS[tier] }, true)
+                    }
+                  >
+                    {`${Math.round(QUALITY_PARTICLE_COUNTS[tier] / 1000)}K`}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="lab-section">
+              <div className="lab-section-title">Spiral Structure &amp; Density Wave</div>
+              <SliderControl
+                label="Lin–Shu Phase Lock"
+                value={config.densityWaveStrength}
+                displayValue={`${Math.round(config.densityWaveStrength * 100)}%`}
+                min={0}
+                max={1.3}
+                step={0.02}
+                onChange={(v) => onUpdateConfig({ densityWaveStrength: v }, false)}
+              />
+              <SliderControl
+                label="Spiral Arms"
+                value={config.numArms}
+                displayValue={`${config.numArms}`}
+                min={1}
+                max={6}
+                step={1}
+                onChange={(v) => onUpdateConfig({ numArms: v }, true)}
+              />
+              <SliderControl
+                label="Pitch Angle"
+                value={config.pitchAngleDeg}
+                displayValue={`${config.pitchAngleDeg}°`}
+                min={7}
+                max={36}
+                step={1}
+                onChange={(v) => onUpdateConfig({ pitchAngleDeg: v }, true)}
+              />
+              <SliderControl
+                label="Arm Scatter"
+                value={config.armSpread}
+                displayValue={`${config.armSpread.toFixed(2)}`}
+                min={0.14}
+                max={0.85}
+                step={0.02}
+                onChange={(v) => onUpdateConfig({ armSpread: v }, true)}
+              />
+            </section>
+
+            <section className="lab-section">
+              <div className="lab-section-title">Schwarzschild Core (Vortexia A*)</div>
+              <SliderControl
+                label="Core Scale"
+                value={config.blackHoleMass}
+                displayValue={`${config.blackHoleMass.toFixed(2)}×`}
+                min={0.4}
+                max={2.6}
+                step={0.05}
+                onChange={(v) => onUpdateConfig({ blackHoleMass: v }, true)}
+              />
+              <div className="toggle-grid">
+                <button
+                  type="button"
+                  className={`toggle-pill ${config.agnJets ? 'active' : ''}`}
+                  onClick={() => onUpdateConfig({ agnJets: !config.agnJets }, false)}
+                >
+                  <span>AGN Jets</span>
+                  <span className="toggle-dot" />
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-pill ${config.diffractionSpikes ? 'active' : ''}`}
+                  onClick={() =>
+                    onUpdateConfig({ diffractionSpikes: !config.diffractionSpikes }, false)
+                  }
+                >
+                  <span>PSF Spikes</span>
+                  <span className="toggle-dot" />
+                </button>
+              </div>
+            </section>
+
+            <section className="lab-section">
+              <div className="lab-section-title">Rendering Layers</div>
+              <div className="toggle-grid">
+                <button
+                  type="button"
+                  className={`toggle-pill ${glowEnabled ? 'active' : ''}`}
+                  onClick={onToggleGlow}
+                >
+                  <span>Bloom (G)</span>
+                  <span className="toggle-dot" />
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-pill ${dustEnabled ? 'active' : ''}`}
+                  onClick={onToggleDust}
+                >
+                  <span>Dust (D)</span>
+                  <span className="toggle-dot" />
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-pill ${nebulaEnabled ? 'active' : ''}`}
+                  onClick={onToggleNebula}
+                >
+                  <span>Nebulae</span>
+                  <span className="toggle-dot" />
+                </button>
+                <button
+                  type="button"
+                  className={`toggle-pill ${config.twinkleEnabled ? 'active' : ''}`}
+                  onClick={() =>
+                    onUpdateConfig({ twinkleEnabled: !config.twinkleEnabled }, false)
+                  }
+                >
+                  <span>Twinkle</span>
+                  <span className="toggle-dot" />
+                </button>
+              </div>
+              <SliderControl
+                label="Bloom Strength"
+                value={config.bloomStrength}
+                displayValue={`${config.bloomStrength.toFixed(2)}`}
+                min={0}
+                max={1.8}
+                step={0.05}
+                onChange={(v) => onUpdateConfig({ bloomStrength: v }, false)}
+              />
+            </section>
+          </>
+        )}
+
+        {/* Director Splines & Video Capture (Milestone 3) */}
         <section className="lab-section">
-          <div className="lab-section-title">Supermassive Black Hole (Vortexia A*)</div>
-          <SliderControl
-            label="Singularity Mass"
-            value={config.blackHoleMass}
-            displayValue={`${(config.blackHoleMass * 4.3).toFixed(1)}M M☉`}
-            min={0.4}
-            max={2.6}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ blackHoleMass: v }, true)}
-          />
-          <div className="toggle-grid">
-            <button
-              type="button"
-              className={`toggle-pill ${config.agnJets ? 'active' : ''}`}
-              onClick={() => onUpdateConfig({ agnJets: !config.agnJets }, false)}
-            >
-              <span>AGN Relativistic Jets</span>
-              <span className="toggle-indicator" />
-            </button>
-            <button
-              type="button"
-              className={`toggle-pill ${config.diffractionSpikes ? 'active' : ''}`}
-              onClick={() =>
-                onUpdateConfig(
-                  { diffractionSpikes: !config.diffractionSpikes },
-                  false
-                )
-              }
-            >
-              <span>Starburst Spikes</span>
-              <span className="toggle-indicator" />
-            </button>
+          <div className="lab-section-title">Director Splines &amp; Capture</div>
+          <div className="btn-row">
+            {(['native', '16:9', '9:16'] as RecordAspectRatio[]).map((ratio) => (
+              <button
+                key={ratio}
+                type="button"
+                className={`seg-btn ${aspectRatio === ratio ? 'active' : ''}`}
+                onClick={() => onSetAspectRatio(ratio)}
+              >
+                {ratio}
+              </button>
+            ))}
           </div>
-          {config.agnJets && (
-            <SliderControl
-              label="Jet Power"
-              value={config.jetIntensity}
-              displayValue={`${config.jetIntensity.toFixed(2)}`}
-              min={0.2}
-              max={2.0}
-              step={0.05}
-              onChange={(v) => onUpdateConfig({ jetIntensity: v }, false)}
-            />
-          )}
-        </section>
 
-        {/* Morphology */}
-        <section className="lab-section">
-          <div className="lab-section-title">Galactic Morphology</div>
-          <SliderControl
-            label="Spiral Arms"
-            value={config.numArms}
-            displayValue={`${config.numArms}`}
-            min={1}
-            max={6}
-            step={1}
-            onChange={(v) => onUpdateConfig({ numArms: v }, true)}
-          />
-          <SliderControl
-            label="Arm Pitch Angle"
-            value={config.pitchAngleDeg}
-            displayValue={`${config.pitchAngleDeg}°`}
-            min={7}
-            max={36}
-            step={1}
-            onChange={(v) => onUpdateConfig({ pitchAngleDeg: v }, true)}
-          />
-          <SliderControl
-            label="Arm Scatter"
-            value={config.armSpread}
-            displayValue={`${config.armSpread.toFixed(2)}`}
-            min={0.14}
-            max={0.85}
-            step={0.02}
-            onChange={(v) => onUpdateConfig({ armSpread: v }, true)}
-          />
-          <SliderControl
-            label="Core Bulge Radius"
-            value={config.bulgeRadius}
-            displayValue={`${config.bulgeRadius.toFixed(1)} kly`}
-            min={3.5}
-            max={18}
-            step={0.5}
-            onChange={(v) => onUpdateConfig({ bulgeRadius: v }, true)}
-          />
-          <SliderControl
-            label="Disk Thickness"
-            value={config.diskThickness}
-            displayValue={`${config.diskThickness.toFixed(1)} kly`}
-            min={0.8}
-            max={5.0}
-            step={0.1}
-            onChange={(v) => onUpdateConfig({ diskThickness: v }, true)}
-          />
-        </section>
+          {DIRECTOR_RAILS.map((rail) => (
+            <div key={rail.id} className="btn-row-2">
+              <button
+                type="button"
+                className={`seg-btn ${activeRail === rail.id ? 'active' : ''}`}
+                onClick={() => onStartRail(rail.id, false)}
+                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+              >
+                <Film size={12} />
+                <span>{rail.name}</span>
+              </button>
+              <button
+                type="button"
+                className="seg-btn"
+                onClick={() => onStartRail(rail.id, true)}
+                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+              >
+                <Video size={12} />
+                <span>Rec {rail.durationSec}s</span>
+              </button>
+            </div>
+          ))}
 
-        {/* Optics & Layers */}
-        <section className="lab-section">
-          <div className="lab-section-title">Optics &amp; Interstellar Medium</div>
-          <div className="toggle-grid">
-            <button
-              type="button"
-              className={`toggle-pill ${glowEnabled ? 'active' : ''}`}
-              onClick={onToggleGlow}
-            >
-              <span>HDR Bloom (G)</span>
-              <span className="toggle-indicator" />
-            </button>
-            <button
-              type="button"
-              className={`toggle-pill ${dustEnabled ? 'active' : ''}`}
-              onClick={onToggleDust}
-            >
-              <span>Dust Lanes (D)</span>
-              <span className="toggle-indicator" />
-            </button>
-            <button
-              type="button"
-              className={`toggle-pill ${nebulaEnabled ? 'active' : ''}`}
-              onClick={onToggleNebula}
-            >
-              <span>H-II Nebulae</span>
-              <span className="toggle-indicator" />
-            </button>
-            <button
-              type="button"
-              className={`toggle-pill ${config.twinkleEnabled ? 'active' : ''}`}
-              onClick={() =>
-                onUpdateConfig({ twinkleEnabled: !config.twinkleEnabled }, false)
-              }
-            >
-              <span>Scintillation</span>
-              <span className="toggle-indicator" />
-            </button>
-          </div>
-          <SliderControl
-            label="Bloom Intensity"
-            value={config.bloomStrength}
-            displayValue={`${config.bloomStrength.toFixed(2)}`}
-            min={0}
-            max={1.9}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ bloomStrength: v }, false)}
-          />
-          <SliderControl
-            label="Nebula Luminance"
-            value={config.nebulaIntensity}
-            displayValue={`${config.nebulaIntensity.toFixed(2)}`}
-            min={0}
-            max={1.9}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ nebulaIntensity: v }, false)}
-          />
-          <SliderControl
-            label="Dust Absorption"
-            value={config.dustOpacity}
-            displayValue={`${config.dustOpacity.toFixed(2)}`}
-            min={0}
-            max={1.6}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ dustOpacity: v }, false)}
-          />
+          <button
+            type="button"
+            className={`seg-btn ${isRecording ? 'active' : ''}`}
+            onClick={onToggleRecording}
+          >
+            {isRecording ? 'Stop Recording (V)' : 'Record Canvas WebM (V)'}
+          </button>
         </section>
       </div>
     </aside>
