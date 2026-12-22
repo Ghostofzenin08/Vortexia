@@ -199,6 +199,8 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSchwarzschildR;
   uniform float uBlackHoleBoundR;
   uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
   uniform sampler2D uDiskMap;
   uniform float uHasDiskMap;
   uniform float uInvMapDiameter;
@@ -321,6 +323,16 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
       bhShadowHit = smoothstep(uSchwarzschildR * 2.95, uSchwarzschildR * 2.40, impactR);
     }
 
+    float lumaTrans = 0.0;
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
+
     // 2. Exact ray intersection with the thin galactic disk/dust slab |y| <= slabHalfH
     float slabHalfH = isSombrero
       ? max(1.85, uDiskThickness * 1.45)
@@ -392,6 +404,18 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
             cloudTex = dSample.g;
             knotMask = dSample.b;
             armWave = dSample.a;
+
+            // Zoom-adaptive procedural micro-detail: sharpens dust veins & gas filaments up close
+            float closeDetail = smoothstep(42.0, 9.0, t);
+            if (closeDetail > 0.01) {
+              if (dust2D > 0.02) {
+                float fineVein = ridgedDust2(coXZ * 0.78 + vec2(3.1, -4.7));
+                dust2D *= mix(1.0, 0.56 + 0.96 * fineVein, closeDetail * 0.75);
+              }
+              float fineGas = noise2Dust(coXZ * 1.35 + vec2(-2.4, 5.2));
+              cloudTex = mix(cloudTex, clamp(cloudTex * 0.65 + fineGas * 0.55, 0.0, 1.0), closeDetail * 0.6);
+              knotMask = mix(knotMask, smoothstep(0.46, 0.84, knotMask * 0.65 + fineGas * 0.45), closeDetail * 0.5);
+            }
           } else {
             if (uDustOpacity > 0.01 && vertDust > 0.01) {
               dust2D = sampleDiskDustDensity(
@@ -431,24 +455,31 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           }
 
           // Suppress diffuse self-emission where dense optical dust sits so dark lanes stay crisp
-          float opticalDustSuppress = mix(1.0 / (1.0 + dust2D * 1.35), 1.0, uInfraredBlend);
-          vec3 armTint = mix(uArmColor, uArmColor * vec3(0.86, 0.96, 1.12), (1.0 - uInfraredBlend) * 0.65);
+          float opticalDustSuppress = mix(1.0 / (1.0 + dust2D * 1.35), 1.0, effectiveIr);
+          vec3 armTint = mix(uArmColor, uArmColor * vec3(0.86, 0.96, 1.12), (1.0 - effectiveIr) * 0.65);
           vec3 diskCol = mix(uCoreColor * vec3(1.0, 0.85, 0.65), armTint, smoothstep(0.14, 0.56, rNorm));
           vec3 irDiskCol = mix(vec3(0.95, 0.42, 0.14), vec3(0.75, 0.84, 1.0), smoothstep(0.20, 0.72, rNorm) * 0.55);
-          diskCol = mix(diskCol, irDiskCol, uInfraredBlend * 0.65);
+          diskCol = mix(diskCol, irDiskCol, effectiveIr * 0.65);
           emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.026 + 0.036 * uNebulaIntensity);
 
           // Optical: localized H-alpha crimson-magenta knots; JWST Mid-IR: ionized star-forming hot spots
-          vec3 hiiCol = mix(vec3(1.0, 0.06, 0.28), vec3(1.0, 0.46, 0.14), uInfraredBlend);
+          vec3 hiiCol = mix(vec3(1.0, 0.06, 0.28), vec3(1.0, 0.46, 0.14), effectiveIr);
           emit += hiiCol * hiiSignal * opticalDustSuppress * 0.088 * uNebulaIntensity;
 
-          // JWST Mid-IR PAH emission: the exact filamentary dust network glows fiery crimson-amber
+          // JWST Mid-IR PAH emission + Optical forward-scattered dust rim illumination
           if (dust2D > 1e-4) {
-            if (uInfraredBlend > 0.005) {
+            if (effectiveIr < 0.995) {
+              // Warm bulge & spiral starlight scattering softly along translucent rims of dark dust veins
+              float rimEdge = smoothstep(0.12, 0.95, dust2D) * exp(-dust2D * 0.58);
+              float coreLit = exp(-rNorm * 2.35) * 0.75 + 0.25 * armWave;
+              vec3 rimTint = mix(vec3(0.45, 0.62, 0.95), vec3(1.0, 0.60, 0.28), exp(-rNorm * 2.1));
+              emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.044;
+            }
+            if (effectiveIr > 0.005) {
               float pahFil = pow(clamp(dust2D * 0.62, 0.0, 1.6), 1.24);
               vec3 pahCol = mix(vec3(0.74, 0.032, 0.005), vec3(1.0, 0.32, 0.024), clamp(pahFil * 0.70, 0.0, 1.0));
               float pahGain = isSombrero ? 0.155 : 0.115;
-              emit += pahCol * pahFil * vertDust * uDustOpacity * uInfraredBlend * pahGain;
+              emit += pahCol * pahFil * vertDust * uDustOpacity * effectiveIr * pahGain;
             }
 
             // Optical Beer-Lambert dust extinction fades toward IR transparency under JWST filter
@@ -456,7 +487,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
             float dustSigma = dust2D * vertDust * uDustOpacity * dustGain;
             vec3 opticalExt = exp(-dustSigma * dt * vec3(0.72, 1.0, 1.38));
             vec3 irExt = exp(-dustSigma * dt * vec3(0.08, 0.12, 0.18));
-            vec3 stepExt = mix(opticalExt, irExt, uInfraredBlend);
+            vec3 stepExt = mix(opticalExt, irExt, effectiveIr);
 
             vec3 absorbedEmit = emit * clearMask * camFade * dt * mix(vec3(1.0), stepExt, 0.50);
             accumLight += transmittance * absorbedEmit;
@@ -477,7 +508,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
-    float lumaTrans = dot(transmittance, vec3(0.299, 0.587, 0.114));
+    lumaTrans = dot(transmittance, vec3(0.299, 0.587, 0.114));
     float alpha = clamp(1.0 - lumaTrans, 0.0, 1.0);
     float maxEmit = max(accumLight.r, max(accumLight.g, accumLight.b));
     if (alpha < 0.002 && maxEmit < 0.001) discard;
