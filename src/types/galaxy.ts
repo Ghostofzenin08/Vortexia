@@ -82,3 +82,17 @@ export interface SimTelemetry {
 }
 
 export type CameraMode = 'orbit' | 'director' | 'core' | 'edge';
+
+export interface ProjectedLandmark {
+  id: string;
+  name: string;
+  category: string;
+  spectralClass: string;
+  summary: string;
+  radiusKpc: number;
+  orbitalVelocityKms: number;
+  /** Screen position in percentage [0..100] */
+  xPct: number;
+  yPct: number;
+  visible: boolean;
+}
