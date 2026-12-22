@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   Camera,
   ChevronDown,
+  Columns2,
   Crosshair,
   Eye,
   EyeOff,
@@ -23,6 +24,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Tag,
   Video,
   X,
 } from 'lucide-react';
@@ -41,6 +43,7 @@ import type {
   DirectorRailId,
   GalaxyConfig,
   MergerPhaseId,
+  ProjectedLandmark,
   QualityTier,
   RecordAspectRatio,
   SimTelemetry,
@@ -190,12 +193,92 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
   }
 );
 
+interface LandmarkOverlayProps {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ProjectedLandmark[];
+  selectedId: string | null;
+  onSelectLandmark: (landmark: ProjectedLandmark) => void;
+  onClearSelected: () => void;
+}
+
+const LandmarkOverlay: React.FC<LandmarkOverlayProps> = React.memo(
+  ({ subscribe, getSnapshot, selectedId, onSelectLandmark, onClearSelected }) => {
+    const landmarks = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    if (landmarks.length === 0) return null;
+
+    const selected = selectedId
+      ? landmarks.find((item) => item.id === selectedId) ?? null
+      : null;
+
+    return (
+      <>
+        <div className="landmark-layer" aria-label="Celestial Landmarks">
+          {landmarks.map(
+            (lm) =>
+              lm.visible && (
+                <button
+                  key={lm.id}
+                  type="button"
+                  className={`landmark-pin hud-interactive ${
+                    selectedId === lm.id ? 'active' : ''
+                  }`}
+                  style={{ left: `${lm.xPct}%`, top: `${lm.yPct}%` }}
+                  onClick={() => onSelectLandmark(lm)}
+                  title={`${lm.name} (${lm.spectralClass}) — Click to fly here`}
+                >
+                  <span className={`landmark-dot cat-${lm.category}`} />
+                  <span className="landmark-label">{lm.name}</span>
+                </button>
+              )
+          )}
+        </div>
+
+        {selected && (
+          <div
+            className="landmark-card hud-interactive"
+            role="region"
+            aria-label={selected.name}
+          >
+            <div className="landmark-card-head">
+              <div>
+                <div className="landmark-card-name">{selected.name}</div>
+                <div className="landmark-card-meta">
+                  <span>{selected.spectralClass}</span>
+                  {selected.radiusKpc > 0.3 && (
+                    <>
+                      <span>·</span>
+                      <span>r = {selected.radiusKpc.toFixed(1)} kpc</span>
+                      <span>·</span>
+                      <span>v = {selected.orbitalVelocityKms} km/s</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="pill-dismiss-btn"
+                onClick={onClearSelected}
+                aria-label="Close star info"
+                title="Close"
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <p className="landmark-card-body">{selected.summary}</p>
+          </div>
+        )}
+      </>
+    );
+  }
+);
+
 interface ContextualBottomBarProps {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => SimTelemetry;
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
   infraredBlend: number;
+  splitEnabled: boolean;
   labOpen: boolean;
   showFirstVisitHint: boolean;
   isCoarsePointer: boolean;
@@ -213,6 +296,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     mode,
     mergerScenario,
     infraredBlend,
+    splitEnabled,
     labOpen,
     showFirstVisitHint,
     isCoarsePointer,
@@ -228,7 +312,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     const isInCoreView = mode === 'observatory' && telemetry.cameraDistanceKpc <= 15.5;
     const isJwst = infraredBlend >= 0.5;
 
-    let momentKey: 'core' | 'merger' | 'jwst' | null = null;
+    let momentKey: 'core' | 'merger' | 'split' | 'jwst' | null = null;
     let caption: { title: string; body: string } | null = null;
 
     if (isInCoreView) {
@@ -243,8 +327,14 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
         telemetry.mergerPhase,
         telemetry.coreSeparationKpc,
         mergerScenario,
-        isJwst
+        isJwst || splitEnabled
       );
+    } else if (splitEnabled) {
+      momentKey = 'split';
+      caption = {
+        title: 'Hubble Optical ↔ JWST Split',
+        body: 'Drag the center handle to compare optical silicate dust absorption (left) against mid-IR PAH glow & 6-point spikes (right).',
+      };
     } else if (isJwst) {
       momentKey = 'jwst';
       caption = {
@@ -343,6 +433,7 @@ export function App(): React.ReactElement {
     [initialConfig.presetId]
   );
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<VortexiaEngine | null>(null);
   const recorderRef = useRef<ActiveRecorderHandle | null>(null);
@@ -359,6 +450,8 @@ export function App(): React.ReactElement {
   const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
   const latestTelemetryRef = useRef<SimTelemetry>(INITIAL_TELEMETRY);
   const telemetryListenersRef = useRef<Set<() => void>>(new Set());
+  const latestLandmarksRef = useRef<ProjectedLandmark[]>([]);
+  const landmarkListenersRef = useRef<Set<() => void>>(new Set());
   const [contextLost, setContextLost] = useState(false);
 
   const subscribeTelemetry = useCallback((listener: () => void) => {
@@ -369,10 +462,24 @@ export function App(): React.ReactElement {
   }, []);
 
   const getTelemetrySnapshot = useCallback(() => latestTelemetryRef.current, []);
+
+  const subscribeLandmarks = useCallback((listener: () => void) => {
+    landmarkListenersRef.current.add(listener);
+    return () => {
+      landmarkListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getLandmarksSnapshot = useCallback(() => latestLandmarksRef.current, []);
+
   const [paused, setPaused] = useState(false);
   const [glowEnabled, setGlowEnabled] = useState(true);
   const [dustEnabled, setDustEnabled] = useState(true);
   const [nebulaEnabled, setNebulaEnabled] = useState(true);
+  const [labelsEnabled, setLabelsEnabled] = useState(true);
+  const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitPosition, setSplitPosition] = useState(0.5);
   const [labOpen, setLabOpen] = useState(false);
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -482,6 +589,10 @@ export function App(): React.ReactElement {
           );
           telemetryListenersRef.current.forEach((listener) => listener());
         },
+        onLandmarks: (nextLandmarks: ProjectedLandmark[]) => {
+          latestLandmarksRef.current = nextLandmarks;
+          landmarkListenersRef.current.forEach((listener) => listener());
+        },
         onError: setWebglError,
         allowStartupAutoTier: !initialQuery.has('n'),
         onAutoTierChange: (tier: QualityTier, reason: string) => {
@@ -544,6 +655,7 @@ export function App(): React.ReactElement {
         dismissFirstVisitHint();
       }
       setMode(nextMode);
+      setSelectedLandmarkId(null);
       setRogueArmed(false);
       setActiveRail(null);
       engineRef.current?.stopDirectorRail();
@@ -609,6 +721,7 @@ export function App(): React.ReactElement {
         infraredBlend: keepSpectral ? config.infraredBlend : 0.0,
       };
       setConfig(nextConfig);
+      setSelectedLandmarkId(null);
       setActiveRail(null);
       engineRef.current?.stopDirectorRail();
       engineRef.current?.updateConfig(nextConfig, true);
@@ -647,6 +760,8 @@ export function App(): React.ReactElement {
       if (clamped >= 0.5) {
         dismissFirstVisitHint();
       }
+      setSplitEnabled(false);
+      engineRef.current?.setSpectralSplit(null);
       const nextConfig: GalaxyConfig = {
         ...config,
         infraredBlend: clamped,
@@ -660,6 +775,41 @@ export function App(): React.ReactElement {
       );
     },
     [autoQuality, config, dismissFirstVisitHint]
+  );
+
+  const handleToggleSplit = useCallback(() => {
+    dismissFirstVisitHint();
+    setSplitEnabled((prev) => {
+      const next = !prev;
+      engineRef.current?.setSpectralSplit(next ? splitPosition : null);
+      return next;
+    });
+  }, [dismissFirstVisitHint, splitPosition]);
+
+  const handleSplitPointerMove = useCallback((clientX: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const nextPos = Math.max(0.08, Math.min(0.92, (clientX - rect.left) / rect.width));
+    setSplitPosition(nextPos);
+    engineRef.current?.setSpectralSplit(nextPos);
+  }, []);
+
+  const handleToggleLabels = useCallback(() => {
+    setLabelsEnabled((prev) => {
+      const next = !prev;
+      if (!next) setSelectedLandmarkId(null);
+      engineRef.current?.setLabelsEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleSelectLandmark = useCallback(
+    (landmark: ProjectedLandmark) => {
+      dismissFirstVisitHint();
+      setSelectedLandmarkId(landmark.id);
+      engineRef.current?.flyToLandmark(landmark.id);
+    },
+    [dismissFirstVisitHint]
   );
 
   const handleToggleInfrared = useCallback(() => {
@@ -795,6 +945,8 @@ export function App(): React.ReactElement {
         handleToggleDust();
       } else if (e.key === 'i' || e.key === 'I') {
         handleToggleInfrared();
+      } else if (e.key === 'n' || e.key === 'N') {
+        handleToggleLabels();
       } else if (e.key === 'h' || e.key === 'H') {
         setMoreMenuOpen(false);
         setHudHidden((prev) => !prev);
@@ -811,6 +963,7 @@ export function App(): React.ReactElement {
         setQualityMenuOpen(false);
         setShortcutsOpen(false);
         setLabOpen(false);
+        setSelectedLandmarkId(null);
         setHudHidden(false);
         if (rogueArmed) handleToggleRogueArm();
       }
@@ -825,6 +978,7 @@ export function App(): React.ReactElement {
     handleToggleDust,
     handleToggleGlow,
     handleToggleInfrared,
+    handleToggleLabels,
     handleTogglePause,
     handleToggleRecording,
     handleToggleRogueArm,
@@ -873,6 +1027,16 @@ export function App(): React.ReactElement {
         icon: <Orbit size={13} />,
         active: false,
         onClick: handleDiveToCore,
+      },
+      {
+        id: 'labels',
+        label: labelsEnabled ? 'Hide Star Labels' : 'Show Star Labels',
+        shortLabel: 'Labels',
+        title: 'Toggle Star & Region Labels (N)',
+        shortcut: 'N',
+        icon: <Tag size={13} />,
+        active: labelsEnabled,
+        onClick: handleToggleLabels,
       },
       {
         id: 'record',
@@ -933,8 +1097,10 @@ export function App(): React.ReactElement {
       handleResetCamera,
       handleShare,
       handleSnapshot,
+      handleToggleLabels,
       handleToggleRecording,
       isRecording,
+      labelsEnabled,
     ]
   );
 
@@ -947,8 +1113,44 @@ export function App(): React.ReactElement {
 
   return (
     <div className="vortexia-shell">
-      <div className={`vortexia-stage ${stageAspectClass}`}>
+      <div ref={stageRef} className={`vortexia-stage ${stageAspectClass}`}>
         <canvas ref={canvasRef} className="vortexia-canvas" />
+
+        {splitEnabled && !hudHidden && !isRecording && (
+          <div
+            className="split-wipe-line"
+            style={{ left: `${splitPosition * 100}%` }}
+            aria-label="Optical and JWST split divider"
+          >
+            <span className="split-wipe-tag split-wipe-left">Optical</span>
+            <span className="split-wipe-tag split-wipe-right">JWST IR</span>
+            <button
+              type="button"
+              className="split-wipe-handle hud-interactive"
+              aria-label="Drag to compare Optical and JWST view"
+              title="Drag left or right to compare Optical vs JWST Mid-IR"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                handleSplitPointerMove(e.clientX);
+              }}
+              onPointerMove={(e) => {
+                if (e.buttons === 0 && e.pointerType === 'mouse') return;
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.stopPropagation();
+                  handleSplitPointerMove(e.clientX);
+                }
+              }}
+              onPointerUp={(e) => {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              }}
+            >
+              <Columns2 size={13} />
+            </button>
+          </div>
+        )}
       </div>
 
       {(webglError || contextLost) && (
@@ -988,6 +1190,16 @@ export function App(): React.ReactElement {
       {toast && <div className="toast-banner">{toast}</div>}
 
       <div className={`hud-layer ${hudHidden ? 'hud-hidden' : ''}`}>
+        {labelsEnabled && mode === 'observatory' && !hudHidden && !isRecording && !labOpen && (
+          <LandmarkOverlay
+            subscribe={subscribeLandmarks}
+            getSnapshot={getLandmarksSnapshot}
+            selectedId={selectedLandmarkId}
+            onSelectLandmark={handleSelectLandmark}
+            onClearSelected={() => setSelectedLandmarkId(null)}
+          />
+        )}
+
         {/* Minimal Corner Top Bar */}
         <div className="hud-topbar">
           <div className="minimal-bar hud-interactive">
@@ -1149,6 +1361,7 @@ export function App(): React.ReactElement {
             mode={mode}
             mergerScenario={mergerScenario}
             infraredBlend={config.infraredBlend}
+            splitEnabled={splitEnabled}
             labOpen={labOpen}
             showFirstVisitHint={showFirstVisitHint}
             isCoarsePointer={isCoarsePointer}
@@ -1215,7 +1428,7 @@ export function App(): React.ReactElement {
               >
                 <button
                   type="button"
-                  className={`spectral-btn ${config.infraredBlend < 0.5 ? 'active' : ''}`}
+                  className={`spectral-btn ${!splitEnabled && config.infraredBlend < 0.5 ? 'active' : ''}`}
                   onClick={() => handleSetInfraredBlend(0.0)}
                   title="Hubble Optical View (I)"
                 >
@@ -1223,7 +1436,15 @@ export function App(): React.ReactElement {
                 </button>
                 <button
                   type="button"
-                  className={`spectral-btn ${config.infraredBlend >= 0.5 ? 'active' : ''}`}
+                  className={`spectral-btn ${splitEnabled ? 'active' : ''}`}
+                  onClick={handleToggleSplit}
+                  title="Live Optical ↔ JWST Split-Screen Wipe"
+                >
+                  Split
+                </button>
+                <button
+                  type="button"
+                  className={`spectral-btn ${!splitEnabled && config.infraredBlend >= 0.5 ? 'active' : ''}`}
                   onClick={() => handleSetInfraredBlend(1.0)}
                   title="JWST Infrared PAH View (I)"
                 >
