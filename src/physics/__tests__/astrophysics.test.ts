@@ -131,6 +131,7 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
       alwaysShowCore: true,
       agnJets: true,
       densityWaveStrength: 0.45,
+      infraredBlend: 0.75,
     };
     const query = encodeConfigToQuery(base);
     const decoded = decodeConfigFromQuery(query);
@@ -142,5 +143,6 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
     expect(decoded.alwaysShowCore).toBe(true);
     expect(decoded.agnJets).toBe(true);
     expect(decoded.densityWaveStrength).toBeCloseTo(0.45, 2);
+    expect(decoded.infraredBlend).toBeCloseTo(0.75, 2);
   });
 });
