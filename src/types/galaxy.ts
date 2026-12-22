@@ -38,6 +38,7 @@ export interface GalaxyConfig {
   diffractionSpikes: boolean;
   coreTemperatureK: number;
   armTemperatureK: number;
+  infraredBlend: number;
 }
 
 export interface GalaxyPreset {
