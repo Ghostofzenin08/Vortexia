@@ -6,6 +6,7 @@ export interface GraphicsCapabilities {
   supportsHalfFloatRenderTarget: boolean;
   supportsVertexTextures: boolean;
   maxTextureSize: number;
+  isMobileDevice: boolean;
   isMobileOrLowEnd: boolean;
   recommendedTier: QualityTier;
   recommendedCubeSize: number;
@@ -55,18 +56,25 @@ export function probeGraphicsCapabilities(
       rendererStr
     );
 
+  const isMobileDevice = isMobileUa || coarsePointer;
   const isMobileOrLowEnd =
-    isMobileUa ||
-    coarsePointer ||
+    isMobileDevice ||
     lowCores ||
     !isWebGL2 ||
     (isIntegratedOrSoftware && !isDiscreteGpu);
 
-  const recommendedTier: QualityTier = isMobileOrLowEnd ? 'performance' : 'ultra';
-  const recommendedCubeSize = isMobileOrLowEnd ? 256 : 512;
-  // Cap DPR at 1.55 (desktop) / 1.35 (mobile) to cut fragment fill by ~40% while keeping stars crisp
+  const recommendedTier: QualityTier = isMobileDevice
+    ? 'eco'
+    : isMobileOrLowEnd
+      ? 'balanced'
+      : 'ultra';
+  const recommendedCubeSize = isMobileDevice ? 192 : isMobileOrLowEnd ? 256 : 512;
+  // Cap DPR at 1.55 (desktop) / 1.35 (low-end) / 1.2 (mobile) to cut fragment fill while keeping stars crisp
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const cappedPixelRatio = Math.min(rawDpr, isMobileOrLowEnd ? 1.35 : 1.55);
+  const cappedPixelRatio = Math.min(
+    rawDpr,
+    isMobileDevice ? 1.2 : isMobileOrLowEnd ? 1.35 : 1.55
+  );
 
   return {
     isWebGL2,
@@ -74,6 +82,7 @@ export function probeGraphicsCapabilities(
     supportsHalfFloatRenderTarget,
     supportsVertexTextures,
     maxTextureSize,
+    isMobileDevice,
     isMobileOrLowEnd,
     recommendedTier,
     recommendedCubeSize,
