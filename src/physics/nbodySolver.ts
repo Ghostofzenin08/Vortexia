@@ -535,6 +535,8 @@ export function computeAllStarAccelerations(state: NBodySandboxState): void {
  * Velocity-Verlet step of fixed duration dt (symplectic only with friction = 0
  * and no active one-way rogue perturbers).
  */
+const TMP_ROGUE_ACC = new Float64Array(3);
+
 export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt): void {
   const halfDt = 0.5 * dt;
   const c0 = state.cores[0];
@@ -557,17 +559,36 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
   c1.z += c1.vz * dt;
 
   // Advance rogue black holes (KDK under both galactic potentials)
-  const tmpAcc = new Float64Array(3);
   for (let i = 0; i < rogues.length; i++) {
     const rogue = rogues[i]!;
-    tmpAcc[0] = 0;
-    tmpAcc[1] = 0;
-    tmpAcc[2] = 0;
-    addGalaxyAcceleration(rogue.x, rogue.y, rogue.z, c0.x, c0.y, c0.z, c0.potential, tmpAcc, 0);
-    addGalaxyAcceleration(rogue.x, rogue.y, rogue.z, c1.x, c1.y, c1.z, c1.potential, tmpAcc, 0);
-    rogue.vx += tmpAcc[0]! * halfDt;
-    rogue.vy += tmpAcc[1]! * halfDt;
-    rogue.vz += tmpAcc[2]! * halfDt;
+    TMP_ROGUE_ACC[0] = 0;
+    TMP_ROGUE_ACC[1] = 0;
+    TMP_ROGUE_ACC[2] = 0;
+    addGalaxyAcceleration(
+      rogue.x,
+      rogue.y,
+      rogue.z,
+      c0.x,
+      c0.y,
+      c0.z,
+      c0.potential,
+      TMP_ROGUE_ACC,
+      0
+    );
+    addGalaxyAcceleration(
+      rogue.x,
+      rogue.y,
+      rogue.z,
+      c1.x,
+      c1.y,
+      c1.z,
+      c1.potential,
+      TMP_ROGUE_ACC,
+      0
+    );
+    rogue.vx += TMP_ROGUE_ACC[0]! * halfDt;
+    rogue.vy += TMP_ROGUE_ACC[1]! * halfDt;
+    rogue.vz += TMP_ROGUE_ACC[2]! * halfDt;
     rogue.x += rogue.vx * dt;
     rogue.y += rogue.vy * dt;
     rogue.z += rogue.vz * dt;
@@ -595,14 +616,34 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
 
   for (let i = 0; i < rogues.length; i++) {
     const rogue = rogues[i]!;
-    tmpAcc[0] = 0;
-    tmpAcc[1] = 0;
-    tmpAcc[2] = 0;
-    addGalaxyAcceleration(rogue.x, rogue.y, rogue.z, c0.x, c0.y, c0.z, c0.potential, tmpAcc, 0);
-    addGalaxyAcceleration(rogue.x, rogue.y, rogue.z, c1.x, c1.y, c1.z, c1.potential, tmpAcc, 0);
-    rogue.vx += tmpAcc[0]! * halfDt;
-    rogue.vy += tmpAcc[1]! * halfDt;
-    rogue.vz += tmpAcc[2]! * halfDt;
+    TMP_ROGUE_ACC[0] = 0;
+    TMP_ROGUE_ACC[1] = 0;
+    TMP_ROGUE_ACC[2] = 0;
+    addGalaxyAcceleration(
+      rogue.x,
+      rogue.y,
+      rogue.z,
+      c0.x,
+      c0.y,
+      c0.z,
+      c0.potential,
+      TMP_ROGUE_ACC,
+      0
+    );
+    addGalaxyAcceleration(
+      rogue.x,
+      rogue.y,
+      rogue.z,
+      c1.x,
+      c1.y,
+      c1.z,
+      c1.potential,
+      TMP_ROGUE_ACC,
+      0
+    );
+    rogue.vx += TMP_ROGUE_ACC[0]! * halfDt;
+    rogue.vy += TMP_ROGUE_ACC[1]! * halfDt;
+    rogue.vz += TMP_ROGUE_ACC[2]! * halfDt;
   }
 
   for (let i = 0; i < starCount * 3; i++) {
