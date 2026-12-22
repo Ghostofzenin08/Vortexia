@@ -61,6 +61,10 @@ export interface SimTelemetry {
   fps: number;
   simTimeMyr: number;
   totalParticles: number;
+  starParticles: number;
+  nebulaParticles: number;
+  dustParticles: number;
+  backgroundParticles: number;
   cameraDistanceKpc: number;
   coreRadiusKpc: number;
   solarCircleVelocityKms: number;
