@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advanceMergerPhaseTracker,
   computeAllStarAccelerations,
   computeCorePairAccelerations,
   computeCorePairEnergy,
   computeCorePairMomentum,
+  createMergerPhaseTracker,
   createMergerSandbox,
   spawnRogueBlackHole,
   stepVelocityVerlet,
@@ -404,5 +406,32 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
     expect(stars).toBeGreaterThan(3_000);
     expect(gas).toBeGreaterThan(50);
     expect(hii).toBeGreaterThan(30);
+  });
+
+  it('tracks merger encounter phases from initial infall through pericenter and tidal tails', () => {
+    const state = createMergerSandbox({
+      scenario: 'mw-andromeda',
+      starCount: 4_000,
+      darkMatterHalo: 1.0,
+      blackHoleMass: 1.0,
+      dynamicalFriction: 0.55,
+      seed: 202612,
+    });
+
+    const c0 = state.cores[0];
+    const c1 = state.cores[1];
+    const initSep = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
+    const tracker = createMergerPhaseTracker(initSep);
+    const seen = new Set<string>([tracker.phase]);
+
+    for (let i = 0; i < 650; i++) {
+      stepVelocityVerlet(state, 0.032);
+      const sep = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
+      seen.add(advanceMergerPhaseTracker(tracker, sep, state.simTime));
+    }
+
+    expect(seen.has('approach')).toBe(true);
+    expect(seen.has('pericenter')).toBe(true);
+    expect(seen.has('tidal-tails') || seen.has('coalescence')).toBe(true);
   });
 });
