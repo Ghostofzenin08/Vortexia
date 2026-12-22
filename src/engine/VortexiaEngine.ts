@@ -454,7 +454,7 @@ export class VortexiaEngine {
   private updateBlackHoleScale(): void {
     if (!this.blackHoleSphere || !this.blackHoleMat || !this.jetGroup) return;
     const mass = clamp(this.config.blackHoleMass, 0.3, 3.0);
-    // Schwarzschild radius in world units (scaled cleanly for interactive visual inspection)
+    // Intentionally enlarged ~10^8-10^9x physical SMBH scale (0.31-0.93 kpc) for visibility inside the disk
     const rs = 0.62 * mass;
     const boundR = rs * 14.2;
 
@@ -644,6 +644,7 @@ export class VortexiaEngine {
     } else {
       this.envCubeDirty = true;
     }
+    this.emitTelemetryNow();
   }
 
   public initMergerSimulation(scenario: MergerScenarioId): void {
@@ -710,6 +711,7 @@ export class VortexiaEngine {
     const c0 = this.fallbackSandbox.cores[0];
     const c1 = this.fallbackSandbox.cores[1];
     this.updateCoreMarkers([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z]);
+    this.emitTelemetryNow();
   }
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
@@ -719,6 +721,7 @@ export class VortexiaEngine {
       this.sandboxBarycenter.set(...msg.barycenter);
       this.sandboxSimTime = msg.simTime;
       this.workerBusy = false;
+      this.emitTelemetryNow();
       return;
     }
 
@@ -954,6 +957,7 @@ export class VortexiaEngine {
     }
     this.updateBlackHoleScale();
     this.syncUniforms();
+    this.emitTelemetryNow();
 
     // Propagate dark matter halo changes live into Merger Sandbox
     if (this.mode === 'merger') {
@@ -1124,19 +1128,27 @@ export class VortexiaEngine {
     );
     const v8 = Math.round(computeCircularVelocityKms(8.2, params));
 
+    const isMerger = this.mode === 'merger';
+    const starParticles = isMerger
+      ? this.sandboxPoints?.geometry.getAttribute('position')?.count ?? this.sandboxStarCount
+      : this.generatedData?.stars.count ?? 0;
+    const nebulaParticles = isMerger ? 0 : this.generatedData?.nebulae.count ?? 0;
+    const dustParticles = isMerger ? 0 : this.generatedData?.dust.count ?? 0;
+    const backgroundParticles = this.generatedData?.background.count ?? 0;
     const totalParticles =
-      this.mode === 'merger'
-        ? (this.sandboxPoints?.geometry.getAttribute('position')?.count ?? this.sandboxStarCount) +
-          (this.generatedData?.background.count ?? 0)
-        : this.generatedData?.totalParticles ?? 0;
+      starParticles + nebulaParticles + dustParticles + backgroundParticles;
 
     const currentTimeMyr =
-      (this.mode === 'merger' ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
+      (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
     this.callbacks.onTelemetry({
       fps: this.currentFps,
       simTimeMyr: Number(currentTimeMyr.toFixed(1)),
       totalParticles,
+      starParticles,
+      nebulaParticles,
+      dustParticles,
+      backgroundParticles,
       cameraDistanceKpc: Number((camDist * WORLD_TO_KPC).toFixed(1)),
       coreRadiusKpc: Number((0.62 * this.config.blackHoleMass * WORLD_TO_KPC).toFixed(2)),
       solarCircleVelocityKms: v8,
