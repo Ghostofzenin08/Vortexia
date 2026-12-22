@@ -104,7 +104,7 @@ function setRgb(
 export function generateGalaxyData(config: GalaxyConfig): GeneratedGalaxyData {
   const rng = createSeededRng(config.seed);
   const starCount = Math.max(10_000, Math.floor(config.starCount));
-  const nebulaCount = clamp(Math.round(starCount * 0.026), 2_200, 6_000);
+  const nebulaCount = clamp(Math.round(starCount * 0.026), 780, 6_000);
   // Filamentary Beer-Lambert dust is rendered volumetrically + analytically in shaders (zero circular dust sprites)
   const dustCount = 0;
   const backgroundCount = 3_400;
