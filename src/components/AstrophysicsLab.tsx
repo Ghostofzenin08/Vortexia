@@ -170,6 +170,40 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
           />
         </section>
 
+        {/* Spectral Filter (Hubble Optical <-> JWST Infrared) */}
+        <section className="lab-section">
+          <div className="lab-section-title">Spectral Filter (Hubble ↔ JWST)</div>
+          <div className="btn-row">
+            {[
+              { label: 'Optical', val: 0.0 },
+              { label: 'Composite', val: 0.5 },
+              { label: 'JWST IR', val: 1.0 },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className={`seg-btn ${Math.abs(config.infraredBlend - item.val) < 0.08 ? 'active' : ''}`}
+                onClick={() => onUpdateConfig({ infraredBlend: item.val }, false)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <SliderControl
+            label="Infrared Blend (I)"
+            value={config.infraredBlend}
+            displayValue={`${Math.round(config.infraredBlend * 100)}%`}
+            min={0}
+            max={1}
+            step={0.02}
+            onChange={(v) => onUpdateConfig({ infraredBlend: v }, false)}
+          />
+          <p className="lab-note">
+            Optical highlights dark silicate dust absorption and blue starlight; JWST
+            penetrates dust to ignite fiery PAH filaments and 6-point hexagonal spikes.
+          </p>
+        </section>
+
         {/* Merger Sandbox Controls */}
         {mode === 'merger' && (
           <section className="lab-section">
@@ -201,10 +235,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
             </button>
             <p className="lab-note">
               Toomre &amp; Toomre style restricted N-body (
-              {telemetry.starParticles.toLocaleString()} tracer stars +{' '}
-              {telemetry.backgroundParticles.toLocaleString()} background): stars feel both
+              {telemetry.starParticles.toLocaleString()} tracer stars/gas +{' '}
+              {telemetry.backgroundParticles.toLocaleString()} deep-field): stars feel both
               galaxies (full Hernquist + MN + NFW) and rogue BHs, with no star-star
-              self-gravity.
+              self-gravity. Tidal H-II knots ignite at pericenter inside volumetric cores.
             </p>
             <p className="lab-note">
               Cores attract each other as softened point-like masses using 35% of the NFW
