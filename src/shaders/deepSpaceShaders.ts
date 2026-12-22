@@ -139,6 +139,17 @@ export const DEEP_SPACE_DOME_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+export const DEEP_SPACE_DOME_SAMPLE_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform samplerCube uSkyCube;
+  varying vec3 vDir;
+
+  void main() {
+    gl_FragColor = textureCube(uSkyCube, normalize(vDir));
+  }
+`;
+
 export const DISTANT_GALAXY_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
