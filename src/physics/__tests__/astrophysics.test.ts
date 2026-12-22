@@ -5,7 +5,9 @@ import {
   createSeededRng,
   evaluateParticlePosition,
   sampleExponentialRadius,
+  srgbToLinearChannel,
   temperatureToColor,
+  temperatureToLinearColor,
 } from '../astrophysics';
 import { generateGalaxyData } from '../galaxyGenerator';
 import { GALAXY_PRESETS, getPresetById } from '../presets';
@@ -22,6 +24,17 @@ describe('Astrophysics & Blackbody Mapping', () => {
     expect(solar[1]).toBeGreaterThan(0.75);
     expect(hot[2]).toBe(1);
     expect(hot[2]).toBeGreaterThan(hot[0]);
+  });
+
+  it('converts sRGB blackbody colors to linear-light RGB cleanly', () => {
+    expect(srgbToLinearChannel(0)).toBe(0);
+    expect(srgbToLinearChannel(1)).toBeCloseTo(1, 5);
+    expect(srgbToLinearChannel(0.5)).toBeCloseTo(0.214, 2);
+
+    const coolLin = temperatureToLinearColor(3400);
+    const hotLin = temperatureToLinearColor(22000);
+    expect(coolLin[0]).toBeGreaterThan(coolLin[2] * 3);
+    expect(hotLin[2]).toBeGreaterThan(hotLin[0] * 2);
   });
 
   it('produces deterministic seeded sequences for shareable galaxy URLs', () => {
@@ -79,6 +92,8 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
 
       expect(data.stars.count).toBe(12_000);
       expect(data.totalParticles).toBeGreaterThan(14_000);
+      expect(data.distantGalaxies.count).toBeGreaterThan(0);
+      expect(data.background.spike.length).toBe(data.background.count);
 
       let invalidCount = 0;
       for (let i = 0; i < data.stars.count; i++) {
@@ -91,6 +106,20 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
       }
       expect(invalidCount).toBe(0);
     }
+
+    // Whirlpool M51 includes its co-rotating NGC 5195 companion beyond the outer arm tip
+    const m51 = getPresetById('whirlpool-m51').config;
+    const m51Data = generateGalaxyData({ ...m51, starCount: 12_000 });
+    let companionMatches = 0;
+    for (let i = 0; i < m51Data.stars.count; i++) {
+      if (
+        Math.abs((m51Data.stars.orbitSpeed[i] ?? 0) - m51.patternSpeed) < 1e-5 &&
+        (m51Data.stars.orbitRadius[i] ?? 0) > m51.galaxyRadius * 0.95
+      ) {
+        companionMatches++;
+      }
+    }
+    expect(companionMatches).toBeGreaterThan(200);
   });
 
   it('roundtrips customized galaxy config through URL query string', () => {
@@ -99,6 +128,7 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
       seed: 777123,
       numArms: 4,
       pitchAngleDeg: 24,
+      alwaysShowCore: true,
       agnJets: true,
       densityWaveStrength: 0.45,
     };
@@ -109,6 +139,7 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
     expect(decoded.seed).toBe(777123);
     expect(decoded.numArms).toBe(4);
     expect(decoded.pitchAngleDeg).toBe(24);
+    expect(decoded.alwaysShowCore).toBe(true);
     expect(decoded.agnJets).toBe(true);
     expect(decoded.densityWaveStrength).toBeCloseTo(0.45, 2);
   });
