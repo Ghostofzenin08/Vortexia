@@ -151,6 +151,10 @@ body,
   color: var(--text-primary);
 }
 
+.telemetry-dim {
+  color: var(--text-muted);
+}
+
 .toolbar-bar {
   display: inline-flex;
   flex-wrap: wrap;
