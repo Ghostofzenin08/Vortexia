@@ -96,6 +96,45 @@ export function temperatureToColor(kelvin: number): [number, number, number] {
   ];
 }
 
+/** Exact IEC 61966-2-1 sRGB [0..1] to linear-light transfer. */
+export function srgbToLinearChannel(c: number): number {
+  const clamped = clamp(c, 0, 1);
+  return clamped <= 0.04045
+    ? clamped / 12.92
+    : Math.pow((clamped + 0.055) / 1.055, 2.4);
+}
+
+/** Converts an sRGB [0..1] triple to linear-light RGB for HDR WebGL rendering. */
+export function srgbToLinearColor(
+  rgb: [number, number, number]
+): [number, number, number] {
+  return [
+    srgbToLinearChannel(rgb[0]),
+    srgbToLinearChannel(rgb[1]),
+    srgbToLinearChannel(rgb[2]),
+  ];
+}
+
+/**
+ * Converts a blackbody Kelvin temperature into linear-light RGB suitable for
+ * Three.js HalfFloat Linear + AgX tone mapping without double-gamma washout.
+ */
+export function temperatureToLinearColor(
+  kelvin: number,
+  chromaBoost = 1.15
+): [number, number, number] {
+  const [sr, sg, sb] = temperatureToColor(kelvin);
+  const luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+  const br = clamp(luma + (sr - luma) * chromaBoost, 0, 1);
+  const bg = clamp(luma + (sg - luma) * chromaBoost, 0, 1);
+  const bb = clamp(luma + (sb - luma) * chromaBoost, 0, 1);
+  return [
+    srgbToLinearChannel(br),
+    srgbToLinearChannel(bg),
+    srgbToLinearChannel(bb),
+  ];
+}
+
 export function rgbToHex(rgb: [number, number, number]): string {
   const toHex = (c: number) =>
     Math.round(clamp(c, 0, 1) * 255)
@@ -216,17 +255,17 @@ export function evaluateParticlePosition(params: {
   const diffAngle = baseAngle + orbitSpeed * simTime;
 
   // Rigid pattern rotation of the spiral density wave
-  const waveAngle =
-    armPhase +
-    pitchK * Math.log(1.0 + orbitRadius / Math.max(barRadius * 0.65, 2.2)) +
-    patternSpeed * simTime;
+  const ridgeAtZero =
+    armPhase + pitchK * Math.log(1.0 + orbitRadius / Math.max(barRadius * 0.65, 2.2));
+  const waveAngle = ridgeAtZero + patternSpeed * simTime;
 
-  // Epicyclic phase trapping keeps spiral arms crisp without winding up
+  // Epicyclic phase trapping keeps spiral arms crisp and aligned with the spiral ridge
   const waveDelta = Math.sin(numArms * (diffAngle - waveAngle));
+  const baseOffset = baseAngle - ridgeAtZero;
   const lockedAngle =
     waveAngle +
-    (baseAngle - armPhase) * 0.35 +
-    0.18 * Math.sin(orbitSpeed * simTime + armPhase);
+    baseOffset * 0.48 +
+    0.14 * Math.sin(orbitSpeed * simTime + armPhase);
 
   const lockBlend = clamp(densityWaveStrength, 0, 1) * densityWaveAmp;
   const angle = lerp(
