@@ -146,6 +146,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
   uniform float uCoreReveal;
   uniform float uSchwarzschildR;
   uniform float uBlackHoleBoundR;
+  uniform float uInfraredBlend;
 
   varying vec3 vWorldPos;
 
@@ -252,6 +253,8 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
     if (tNear >= tFar) discard;
 
     float patternAngle = uPatternSpeed * uTime;
+    float patCos = cos(patternAngle);
+    float patSin = sin(patternAngle);
     bool isSombrero = (uMorphologyMode > 0.5 && uMorphologyMode < 1.5);
     float bulgeFlatten = isSombrero ? 0.56 : 0.44;
     float dither = ign(gl_FragCoord.xy);
@@ -335,41 +338,62 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           }
 
           // Subtle diffuse unresolved stellar disk & spiral continuum (avoids milky airbrushed look)
-          float diskBase = exp(-rNorm * 2.25) * outerFade * vertDisk;
+          float diskBase = exp(-rNorm * 1.72) * outerFade * vertDisk;
           float armMod = 1.0;
           float hiiSignal = 0.0;
 
           if (isSombrero) {
             float rim = exp(-pow((rNorm - 0.74) / 0.14, 2.0));
-            diskBase = (diskBase * 0.20 + rim * 0.48 * vertDisk) * outerFade;
+            diskBase = (diskBase * 0.18 + rim * 0.50 * vertDisk) * outerFade;
           } else if (uMorphologyMode > 1.5 && uMorphologyMode < 2.5) {
             float ring = exp(-pow((rNorm - 0.66) / 0.10, 2.0));
             diskBase = ring * 0.65 * vertDisk * outerFade;
-            hiiSignal = ring * 0.28 * vertDisk;
+            vec2 rotXZ = vec2(p.x * patCos + p.z * patSin, -p.x * patSin + p.z * patCos);
+            float ringKnot = smoothstep(0.52, 0.84, noise2Dust(rotXZ * 0.34));
+            hiiSignal = ring * 0.34 * ringKnot * vertDisk;
           } else {
             float theta = atan(p.z, p.x);
             float logTerm = uPitchK * log(1.0 + r / max(uBulgeRadius * 0.65, 2.2));
             float phase = theta - logTerm - patternAngle;
             float armWave = 0.5 + 0.5 * cos(uNumArms * phase);
-            float ridge = pow(armWave, 2.4);
-            // Reuse dust2D texture variation at zero extra noise cost for organic arm clumping
-            float clump = 0.65 + 0.55 * clamp(dust2D * 0.5, 0.0, 1.0);
-            armMod = 0.18 + 1.25 * ridge * clump;
-            hiiSignal = pow(armWave, 5.0) * exp(-rNorm * 1.35) * vertDisk * outerFade * clump;
+            float ridge = pow(armWave, 2.8);
+            // Co-rotating cloud clumpiness & localized H-II knots (no smooth pink ribbon)
+            vec2 rotXZ = vec2(p.x * patCos + p.z * patSin, -p.x * patSin + p.z * patCos);
+            float cloudTex = noise2Dust(rotXZ * 0.24);
+            float clump = 0.40 + 0.88 * cloudTex;
+            armMod = 0.10 + 1.38 * ridge * clump;
+            float knotMask = smoothstep(0.58, 0.86, noise2Dust(rotXZ * 0.38 + vec2(4.3, -2.9)));
+            hiiSignal = pow(armWave, 7.0) * exp(-rNorm * 1.30) * vertDisk * outerFade * knotMask * (0.45 + 0.75 * cloudTex);
           }
 
-          vec3 diskCol = mix(uCoreColor * vec3(1.0, 0.85, 0.65), uArmColor, smoothstep(0.16, 0.62, rNorm));
-          emit += diskCol * diskBase * armMod * (0.024 + 0.032 * uNebulaIntensity);
+          // Suppress diffuse self-emission where dense optical dust sits so dark lanes stay crisp
+          float opticalDustSuppress = mix(1.0 / (1.0 + dust2D * 1.35), 1.0, uInfraredBlend);
+          vec3 armTint = mix(uArmColor, uArmColor * vec3(0.86, 0.96, 1.12), (1.0 - uInfraredBlend) * 0.65);
+          vec3 diskCol = mix(uCoreColor * vec3(1.0, 0.85, 0.65), armTint, smoothstep(0.14, 0.56, rNorm));
+          vec3 irDiskCol = mix(vec3(0.95, 0.42, 0.14), vec3(0.75, 0.84, 1.0), smoothstep(0.20, 0.72, rNorm) * 0.55);
+          diskCol = mix(diskCol, irDiskCol, uInfraredBlend * 0.65);
+          emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.026 + 0.036 * uNebulaIntensity);
 
-          // Vivid H-alpha crimson-magenta emission along spiral shock fronts
-          vec3 hiiCol = vec3(1.0, 0.06, 0.28);
-          emit += hiiCol * hiiSignal * 0.072 * uNebulaIntensity;
+          // Optical: localized H-alpha crimson-magenta knots; JWST Mid-IR: ionized star-forming hot spots
+          vec3 hiiCol = mix(vec3(1.0, 0.06, 0.28), vec3(1.0, 0.46, 0.14), uInfraredBlend);
+          emit += hiiCol * hiiSignal * opticalDustSuppress * 0.088 * uNebulaIntensity;
 
-          // Physical Beer-Lambert filamentary dust extinction with wavelength reddening
+          // JWST Mid-IR PAH emission: the exact filamentary dust network glows fiery crimson-amber
           if (dust2D > 1e-4) {
+            if (uInfraredBlend > 0.005) {
+              float pahFil = pow(clamp(dust2D * 0.62, 0.0, 1.6), 1.24);
+              vec3 pahCol = mix(vec3(0.74, 0.032, 0.005), vec3(1.0, 0.32, 0.024), clamp(pahFil * 0.70, 0.0, 1.0));
+              float pahGain = isSombrero ? 0.155 : 0.115;
+              emit += pahCol * pahFil * vertDust * uDustOpacity * uInfraredBlend * pahGain;
+            }
+
+            // Optical Beer-Lambert dust extinction fades toward IR transparency under JWST filter
             float dustGain = isSombrero ? 0.92 : 0.68;
             float dustSigma = dust2D * vertDust * uDustOpacity * dustGain;
-            vec3 stepExt = exp(-dustSigma * dt * vec3(0.72, 1.0, 1.38));
+            vec3 opticalExt = exp(-dustSigma * dt * vec3(0.72, 1.0, 1.38));
+            vec3 irExt = exp(-dustSigma * dt * vec3(0.08, 0.12, 0.18));
+            vec3 stepExt = mix(opticalExt, irExt, uInfraredBlend);
+
             vec3 absorbedEmit = emit * clearMask * camFade * dt * mix(vec3(1.0), stepExt, 0.50);
             accumLight += transmittance * absorbedEmit;
             transmittance *= stepExt;
