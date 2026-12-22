@@ -16,8 +16,10 @@
 import {
   clamp,
   createSeededRng,
+  lerp,
   sampleExponentialRadius,
-  temperatureToColor,
+  srgbToLinearColor,
+  temperatureToLinearColor,
 } from './astrophysics';
 import {
   addGalaxyAcceleration,
@@ -86,6 +88,8 @@ export interface NBodySandboxState {
   brightness: Float32Array;
   /** 0 = primary galaxy, 1 = companion galaxy */
   galaxyIndex: Uint8Array;
+  /** 0 = star, 1 = diffuse nebular/gas cloud, 2 = H-II starburst seed */
+  particleKind: Float32Array;
 }
 
 const CORE_PAIR_SOFTENING = 2.8; // world units (1.4 kpc)
@@ -232,15 +236,16 @@ function populateGalaxyStars(
     let temp: number;
     let size: number;
     let bright: number;
+    let kind = 0;
 
     if (isBulge) {
-      const r = 0.8 + Math.pow(rng.next(), 1.25) * (maxRadius * 0.24);
+      const r = 0.75 + Math.pow(rng.next(), 1.35) * (maxRadius * 0.24);
       const theta = rng.range(0, Math.PI * 2);
       const cosPhi = rng.range(-1, 1);
       const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
       lx = r * sinPhi * Math.cos(theta);
       lz = r * sinPhi * Math.sin(theta);
-      ly = r * cosPhi * 0.55;
+      ly = r * cosPhi * 0.52;
 
       const vc = computeCircularVelocitySim(Math.max(0.6, Math.hypot(lx, lz)), core.potential);
       const speed = vc * rng.range(0.55, 0.92);
@@ -248,22 +253,27 @@ function populateGalaxyStars(
       lvx = -Math.sin(phi) * speed + rng.gaussian(0, vc * 0.22);
       lvz = Math.cos(phi) * speed + rng.gaussian(0, vc * 0.22);
       lvy = rng.gaussian(0, vc * 0.24);
-      temp = rng.range(3800, 6200);
-      size = rng.range(1.1, 2.0);
-      bright = rng.range(0.45, 0.88);
+      const coreFrac = 1.0 - clamp(r / (maxRadius * 0.25), 0, 1);
+      temp = rng.range(3500, 4900) + coreFrac * 1100;
+      size = rng.range(0.65, 1.35);
+      // Restrained bulge particle brightness so the volumetric golden core halo shines cleanly without blowing out
+      bright = lerp(0.16, 0.42, Math.pow(rng.next(), 1.6));
     } else {
       const r = clamp(
-        sampleExponentialRadius(rng, maxRadius * 0.36, maxRadius),
+        sampleExponentialRadius(rng, maxRadius * 0.38, maxRadius),
         1.1,
         maxRadius
       );
       const armOffset = (i % 2) * Math.PI;
-      const spiralPerturb = rng.next() < 0.62 ? armOffset + 2.4 * Math.log(1 + r / 3.5) + rng.gaussian(0, 0.45) : rng.range(0, Math.PI * 2);
+      const inArm = rng.next() < 0.78;
+      const spiralPerturb = inArm
+        ? armOffset + 2.65 * Math.log(1 + r / 3.0) + rng.gaussian(0, 0.26)
+        : rng.range(0, Math.PI * 2);
       const angle = spiralPerturb;
 
       lx = Math.cos(angle) * r;
       lz = Math.sin(angle) * r;
-      ly = rng.gaussian(0, 0.42 * (1 - 0.5 * (r / maxRadius)));
+      ly = rng.gaussian(0, 0.38 * (1 - 0.5 * (r / maxRadius)));
 
       // Exact circular speed from Hernquist + Miyamoto-Nagai + NFW potential!
       const vc = computeCircularVelocitySim(r, core.potential);
@@ -272,16 +282,33 @@ function populateGalaxyStars(
 
       lvx = -Math.sin(angle) * vTangential + Math.cos(angle) * vRadial;
       lvz = Math.cos(angle) * vTangential + Math.sin(angle) * vRadial;
-      lvy = rng.gaussian(0, vc * 0.035);
+      lvy = rng.gaussian(0, vc * 0.032);
 
-      // Young hot stars in outer spiral disk, warmer inner disk; companion tinted slightly warmer/cooler for visual clarity
       const rNorm = r / maxRadius;
-      temp =
-        coreIndex === 0
-          ? rng.range(4200, 17500) * (0.65 + 0.55 * rNorm)
-          : rng.range(3600, 13500) * (0.68 + 0.48 * rNorm);
-      size = rng.range(0.75, 1.75);
-      bright = rng.range(0.32, 0.92);
+      const lumTail = Math.pow(rng.next(), 1.9);
+      const gasRoll = inArm ? rng.next() : 1.0;
+
+      if (gasRoll < 0.032) {
+        // Starburst H-II seed (ignites vividly during pericenter tidal compression)
+        kind = 2;
+        temp = 19000;
+        size = rng.range(2.2, 4.0);
+        bright = rng.range(0.35, 0.72);
+      } else if (gasRoll < 0.078) {
+        // Diffuse spiral gas / reflection nebula cloud
+        kind = 1;
+        temp = coreIndex === 0 ? rng.range(12000, 21000) : rng.range(9500, 17500);
+        size = rng.range(2.8, 5.2);
+        bright = rng.range(0.08, 0.18);
+      } else {
+        // Primary: sapphire-blue arms; Companion: warmer gold-ivory inner disk + cool cyan outer spurs
+        temp =
+          coreIndex === 0
+            ? lerp(rng.range(4200, 6800), rng.range(11000, 24000), Math.pow(rNorm, 0.65))
+            : lerp(rng.range(3600, 5400), rng.range(8800, 17500), Math.pow(rNorm, 0.75));
+        size = rng.range(0.60, 1.55) + lumTail * 0.65;
+        bright = lerp(0.22, 0.95, lumTail) * (inArm ? 1.05 : 0.62);
+      }
     }
 
     const [wx, wy, wz] = rotateByTilt(lx, ly, lz, tiltX, tiltZ);
@@ -295,7 +322,10 @@ function populateGalaxyStars(
     state.velocities[o3 + 1] = core.vy + wvy;
     state.velocities[o3 + 2] = core.vz + wvz;
 
-    const [cr, cg, cb] = temperatureToColor(temp);
+    const [cr, cg, cb] =
+      kind === 2
+        ? srgbToLinearColor([1.0, rng.range(0.16, 0.34), rng.range(0.46, 0.70)])
+        : temperatureToLinearColor(temp, 1.28);
     state.colors[o3] = cr;
     state.colors[o3 + 1] = cg;
     state.colors[o3 + 2] = cb;
@@ -303,6 +333,7 @@ function populateGalaxyStars(
     state.sizes[idx] = size;
     state.brightness[idx] = bright;
     state.galaxyIndex[idx] = coreIndex;
+    state.particleKind[idx] = kind;
   }
 }
 
@@ -423,6 +454,7 @@ export function createMergerSandbox(options: {
     sizes: new Float32Array(starCount),
     brightness: new Float32Array(starCount),
     galaxyIndex: new Uint8Array(starCount),
+    particleKind: new Float32Array(starCount),
   };
 
   const primaryStars = Math.floor(starCount * (options.scenario === 'm51-flyby' ? 0.68 : 0.58));
