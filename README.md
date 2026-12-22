@@ -1,12 +1,10 @@
 # Vortexia
 
-**[Live Demo — https://vortexia-ten.vercel.app](https://vortexia-ten.vercel.app)**
+**[Live Demo — https://vortexia-ten.vercel.app](https://vortexia-ten.vercel.app)** · **[GitHub Pages Mirror](https://ghostofzenin08.github.io/Vortexia/)**
 
 ![Vortexia Preview](public/og-preview.png)
 
-<!-- Drop recorded Director Mode WebM/GIF showcase clip here -->
-
-Real-time WebGL2 galactic dynamics simulator with an analytic **Observatory Mode** (up to 340K GPU stars plus nebulae, dust, and background stars), a **restricted N-body Merger Sandbox Mode** (Toomre & Toomre style fixed-step Velocity-Verlet tidal collisions + interactive Plummer perturber), and an **RK4 Schwarzschild geodesic raymarched core**.
+Real-time WebGL2 galactic dynamics simulator with a **Linear HDR (`AgX`) Hybrid Volumetric + Particle Observatory** (up to 340K GPU stars, Beer–Lambert dust extinction, deep-field cosmos), an **RK4 Schwarzschild geodesic raymarched core**, and a **restricted N-body Merger Sandbox** (Toomre & Toomre style).
 
 ---
 
@@ -20,37 +18,44 @@ Real-time WebGL2 galactic dynamics simulator with an analytic **Observatory Mode
 - Gravitational constant: `G_sim = 35.9862` (derived directly from `G = 43,007.1 kpc (km/s)² / 10¹⁰ M☉`)
 
 ### Three-Component Galactic Potential
-Both Observatory angular speeds, the live `v(r)` rotation curve plot (`src/components/RotationCurvePlot.tsx`), and Merger Sandbox accelerations evaluate the exact 3D gradient of:
+Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotation curve (`src/components/RotationCurvePlot.tsx`), and Merger Sandbox accelerations (`addGalaxyAcceleration`) evaluate the exact 3D gradient of:
 1. **Hernquist Bulge**: $\Phi_b(r) = -\frac{G M_b}{r + a_b}$
 2. **Miyamoto–Nagai Disk**: $\Phi_d(R, y) = -\frac{G M_d}{\sqrt{R^2 + \left(a_d + \sqrt{y^2 + b_d^2}\right)^2}}$
 3. **NFW Dark Matter Halo**: $M_{\text{NFW}}(<r) = M_h \left[\ln(1 + r/r_s) - \frac{r/r_s}{1 + r/r_s}\right]$, scaled live by the Dark Matter Halo slider
 
-### Observatory Mode (`src/shaders/galaxyShaders.ts`)
-- GPU vertex kinematics with Lin–Shu quasi-stationary spiral density-wave phase locking (`0%` exhibits differential winding; `100%` locks logarithmic arms at rigid pattern speed $\Omega_p$).
-- Tanner Helland Planckian blackbody RGB mapping (`temperatureToColor`), truncated exponential Freeman radial disk sampling, Airy-disk PSF fragments, volumetric H-II nebulae, and trailing absorption dust lanes.
-- Quality tiers (`90K` / `190K` / `340K`) configure galactic star count; the HUD particle total (`pts`) also counts volumetric nebulae (`~2.8%`), dust lanes (`~2.6%`), and `2.8K` deep-field background stars (e.g., `90K` stars = `98K` total particles).
+### Linear HDR Pipeline & Tone Mapping (`src/physics/astrophysics.ts`, `src/engine/VortexiaEngine.ts`)
+- **Linear-Light Color Pipeline**: Planckian blackbody temperatures convert through exact IEC 61966-2-1 `sRGB -> Linear` transfer (`temperatureToLinearColor`), rendering into a `HalfFloatType` linear buffer (`NoToneMapping` intermediate) before calibrated `UnrealBloomPass` (`threshold = 0.90`, `radius = 0.52`) and `OutputPass`.
+- **`THREE.AgXToneMapping`**: Prevents double-gamma washout and ACES hue skew, desaturating intense star cores and Doppler-boosted accretion plasma naturally toward white while preserving outer spectral chroma.
 
-### Merger Sandbox Mode (`src/physics/nbodySolver.ts`, `src/workers/nbodyWorker.ts`)
-- **Restricted N-body (Toomre & Toomre style)**: An off-thread Web Worker runs fixed-step (`dt = 0.32 Myr`) **Kick-Drift-Kick Velocity-Verlet (Leapfrog)** integration over 24K–48K tracer stars (plus `2.8K` static background stars). Tracer stars feel the combined analytic gravitational potentials of both tilted galaxies and any injected rogue black holes, **without star-star self-gravity**.
-- **Core-Core Effective Mass Approximation**: While stars experience the full extended Hernquist + tilted Miyamoto–Nagai + NFW halo potential of each galaxy, the two galactic cores attract each other as softened point-like masses ($\epsilon = 1.4\text{ kpc}$) using an effective enclosed core mass ($M_{\text{bulge}} + M_{\text{disk}} + 0.35 M_{\text{halo}} + M_{\text{SMBH}}$) so core-core forces stay symmetric and conserve core-pair momentum.
-- **Dynamical Friction & Symplecticity**: Optional **Chandrasekhar dynamical friction** uses local overlapping NFW density $\rho_{\text{NFW}}(r)$ and the Maxwellian bracket $\operatorname{erf}(X) - \frac{2X}{\sqrt{\pi}}e^{-X^2}$. Integration is strictly symplectic and energy-conserving only with dynamical friction set to `0` (and no active rogues); enabling friction dissipates orbital energy while keeping core-pair linear momentum balanced.
-- **One-Way Rogue Perturbers**: The **Launch Rogue Black Hole** tool injects moving Plummer potentials $\Phi_p(r) = -\frac{G M_p}{\sqrt{r^2 + \epsilon^2}}$ that orbit under both galactic cores and scatter tracer stars, without exerting gravitational back-reaction on the two cores (total linear momentum is not conserved while rogues are active).
+### Hybrid Volumetric Continuum + Particle Observatory (`src/shaders/galaxyVolumeShaders.ts`, `src/shaders/galaxyShaders.ts`, `src/physics/galaxyGenerator.ts`)
+- **Split-Slab Volumetric Disk & Golden Bulge**: A single `BackSide` bounding-box pass splits each ray into three segments—analytical scale-invariant golden bulge/bar continuum in front of and behind the plane, plus `10–14` IGN-dithered steps across `|y| <= slabHalfH` sampling 2-octave 2D spiral-sheared ridged noise (`ridgedDust2`) modulated by `sech²(y/h)`.
+- **Beer–Lambert Dust Extinction & Shared Star Reddening**: Filamentary dust attenuates continuum emission with wavelength-dependent reddening (`vec3(0.72, 1.0, 1.38)`). `STAR_VERTEX_SHADER` and `NEBULA_VERTEX_SHADER` compute the exact analytical ray–midplane (`y = 0`) crossing plus local self-embedding column density (`computeStarDustExtinction`) so stars behind edge-on belts (such as Sombrero M104) dim and redden consistently.
+- **Organic Morphology & Presets**: GPU Lin–Shu density-wave phase locking (`computeGalacticPosition`), `18–24` branching spiral spurs, `76–150` clustered OB supergiant + H-α / O-III star-forming nurseries, IMF-like power-law brightness distribution, Whirlpool M51 co-rotating golden companion **`NGC 5195`** + tidal star bridge, and `280` Sombrero M104 halo globular clusters.
+- **Particle Tiers & HUD Breakdown**: Tiers (`90K` / `190K` / `340K`) configure galactic stars; the HUD `pts` readout totals stars plus volumetric H-II/reflection nebulae (`~2.6%`) and `3,464` deep-field stars & galaxies (`dustCount = 0`, dust rendered volumetrically). Hover the HUD count or open **Astrophysics Lab** (`L`) for exact layer counts.
 
-### Schwarzschild Geodesic Raymarcher (`src/shaders/blackHoleShaders.ts`)
-- Bounding-sphere fragment shader integrating null geodesics in the 2D orbital plane via 4th-order Runge-Kutta on the Binet equation in dimensionless Schwarzschild units ($R_s = 2M = 1$, $u = 1/r$):
-  $$\frac{d^2 u}{d\varphi^2} + u = \frac{3}{2} u^2$$
-- **Visual Scale Note**: The rendered Schwarzschild radius ($R_s \approx 0.31\text{–}0.93\text{ kpc}$) and accretion disk are intentionally enlarged by $\sim 10^8\text{–}10^9\times$ physical SMBH scales so the event horizon shadow, photon ring, and disk remain inspectable inside a kpc-scale galaxy.
-- **True Background Lensing**: Samples an offscreen `CubeCamera` render of the live starfield along the deflected escape tangent vector, producing an Einstein ring around the event horizon shadow.
-- **Relativistic Thin Accretion Disk** ($r_{\text{ISCO}} = 3 R_s$ to $10.8 R_s$): Shakura–Sunyaev radial temperature profile, Keplerian sheared multi-octave FBM plasma, gravitational redshift and Doppler factor $g = \frac{\sqrt{1 - 1/r}}{\gamma (1 - \boldsymbol{\beta} \cdot \hat{\mathbf{n}})}$, radiance boosted by $g^{3.5}$, and shifted blackbody temperature $T_{\text{obs}} = g T_{\text{emit}}$.
+### Procedural Deep-Space Cosmos (`src/shaders/deepSpaceShaders.ts`)
+- **Infinite Sky Dome**: Translation-free sky shader (`pos.xyww`) rendering a faint tilted Milky Way starlight band, dark molecular absorption rift, faint Integrated Flux Nebula cirrus, and procedural micro-stars with zero external textures.
+- **Hubble Deep Field Background**: `64` inclined procedural distant background galaxies (ellipticals, 2-arm spirals, edge-on disks) plus `3,400` power-law chromatic background stars (`42` bright field stars with 4-point diffraction spikes).
+
+### Schwarzschild Geodesic Raymarcher & Core Reveal (`src/shaders/blackHoleShaders.ts`, `src/engine/VortexiaEngine.ts`)
+- **Multi-Scale Optical Crossfade**: Above `18 kpc` the center renders as a natural golden galactic nucleus, crossfading smoothly (`18 kpc -> 9.5 kpc`) into the raymarched Schwarzschild core on zoom or **Core Dive** (`C`), with an optional **Always Show Enlarged Core** Lab toggle (`?ac=1`, off by default).
+- **Visual Scale Note**: The rendered Schwarzschild radius ($R_s \approx 0.31\text{–}0.93\text{ kpc}$) and accretion disk are intentionally enlarged by $\sim 10^8\text{–}10^9\times$ relative to physical SMBHs so the shadow, photon ring, and disk remain inspectable inside a kpc-scale galaxy.
+- **RK4 Geodesics, Photon Ring & Clean Lensing**: IGN-dithered adaptive 4th-order Runge–Kutta integration of $\frac{d^2 u}{d\varphi^2} + u = \frac{3}{2} u^2$, photon-sphere rim capture guard, escaping Einstein photon ring ($r_{\text{photon}} = 1.5 R_s$), linear-light thermal accretion disk ($3 R_s$–$10.8 R_s$, $g^{3.5}$ Doppler beaming), and clean `CubeCamera` starfield lensing (volumetric slab, nebulae, and dust hidden during capture).
+
+### Restricted N-Body Merger Sandbox (`src/physics/nbodySolver.ts`, `src/workers/nbodyWorker.ts`)
+- **Restricted N-body (Toomre & Toomre style)**: Off-thread Web Worker running fixed-step (`dt = 0.32 Myr`) **Kick-Drift-Kick Velocity-Verlet** over `24K–48K` tracer stars (plus `3,464` deep-field stars & galaxies) with transferable `Float32Array` buffers. Stars feel both tilted galaxy potentials (`addGalaxyAcceleration` transforms offsets into each galaxy's tilted frame and accelerations back) and rogue black holes, with **no star-star self-gravity**.
+- **Core-Core Effective Mass Approximation**: While stars sample the full extended Hernquist + tilted Miyamoto–Nagai + NFW halo potential, galactic cores attract each other as softened point-like masses ($\epsilon = 1.4\text{ kpc}$) using an effective enclosed mass ($M_{\text{bulge}} + M_{\text{disk}} + 0.35 M_{\text{halo}} + M_{\text{SMBH}}$) so pairwise core forces obey Newton's third law and conserve core-pair momentum.
+- **Dynamical Friction & Symplecticity**: Optional **Chandrasekhar dynamical friction** uses overlapping NFW density $\rho_{\text{NFW}}(r)$ and the Maxwellian bracket $\operatorname{erf}(X) - \frac{2X}{\sqrt{\pi}}e^{-X^2}$. Integration is strictly symplectic and energy-conserving only when friction is `0` (with no active rogues); enabling friction dissipates orbital energy while keeping core-pair momentum balanced.
+- **One-Way Rogue Perturbers**: **Launch Rogue Black Hole** injects moving Plummer potentials $\Phi_p(r) = -\frac{G M_p}{\sqrt{r^2 + \epsilon^2}}$ that orbit under both cores and scatter tracer stars without back-reaction on the cores (total momentum is not conserved while rogues are active).
 
 ### Director Mode, Capture & Resilience (`src/engine/directorSplines.ts`, `src/utils/videoRecorder.ts`, `src/utils/capabilities.ts`)
-- Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`).
-- Clean `MediaRecorder` `.webm` capture (`V`) with HUD auto-hide and selectable `native` / `16:9` / `9:16` frame aspect ratio.
-- `devicePixelRatio` capped at `2`, WebGL2/float-FBO capability probing with `90K` fallback on mobile/low-core GPUs, rolling FPS watchdog (`< 28 FPS` for 3s steps tier down), and `webglcontextlost`/`webglcontextrestored` recovery.
+- Interruptible `1.8s` quintic ease-out opening arrival glide on fresh loads (skipped when URL parameters or `mode=merger` are present).
+- Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`), clean `MediaRecorder` `.webm` capture (`V`) with `native` / `16:9` / `9:16` framing, PNG export (`P`), and URL-serialized configs (`p`, `s`, `n`, `ac`, `mode`, `hud`, etc.).
+- Mobile `<= 680px` overflow menu, portrait FOV widening, `devicePixelRatio` capped at `2`, low-end/mobile fallback (`90K` Observatory / `24K` Merger stars, `10` volumetric ray steps), rolling FPS watchdog (`< 28 FPS` for 3s), and `webglcontextlost`/`webglcontextrestored` recovery.
 
 ---
 
-## Controls
+## Controls & Workflow
 
 | Action | Key / Input |
 | --- | --- |
@@ -58,18 +63,23 @@ Both Observatory angular speeds, the live `v(r)` rotation curve plot (`src/compo
 | Pause / Resume | `Space` |
 | Dive to Schwarzschild Core | `C` |
 | Reset Camera | `R` |
-| Toggle Bloom / Dust | `G` · `D` |
+| Toggle Bloom / Dust Lanes | `G` · `D` |
 | Hide / Show HUD | `H` |
 | Record Clean WebM Video | `V` |
 | Capture PNG Frame | `P` |
 | Toggle Astrophysics Lab | `L` |
 | Controls Dialog | `?` |
+| Close Modal / Menu / Lab, Restore HUD, or Cancel Rogue BH | `Esc` |
+
+Shareable query parameters (`src/utils/urlState.ts`, `src/App.tsx`): `?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`), `?mode=merger`, `?hud=0`, `?ac=1` (always show enlarged core), `?n=` star count, plus spiral, potential, and rendering parameters.
 
 ---
 
 ## Development
 
 ```bash
+git clone https://github.com/Ghostofzenin08/Vortexia.git
+cd Vortexia
 npm install
 npm run dev
 ```
