@@ -27,6 +27,10 @@ import {
   type NBodySandboxState,
 } from '../physics/nbodySolver';
 import {
+  evaluateLandmarkWorldPosition,
+  getLandmarksForPreset,
+} from '../physics/landmarks';
+import {
   buildPotentialParams,
   computeCircularVelocityKms,
   SIM_TIME_TO_MYR,
@@ -71,6 +75,7 @@ import type {
   DirectorRailId,
   GalaxyConfig,
   GalaxyMorphology,
+  ProjectedLandmark,
   QualityTier,
   SimTelemetry,
   SimulationMode,
@@ -105,6 +110,7 @@ interface CameraFlight {
 
 export interface EngineCallbacks {
   onTelemetry: (telemetry: SimTelemetry) => void;
+  onLandmarks?: (landmarks: ProjectedLandmark[]) => void;
   onError: (message: string) => void;
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
   onDirectorFinished: () => void;
@@ -259,6 +265,8 @@ export class VortexiaEngine {
   private glowEnabled = true;
   private dustEnabled = true;
   private nebulaEnabled = true;
+  private labelsEnabled = true;
+  private splitX = -1.0;
   private cameraMode: CameraMode = 'orbit';
   private directorTrack: ActiveDirectorTrack | null = null;
 
@@ -273,12 +281,14 @@ export class VortexiaEngine {
   private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
   private lastTelemetryTimeMs = 0;
+  private lastLandmarksTimeMs = 0;
   private rafId: number | null = null;
   private disposed = false;
   private contextLost = false;
   private isDragging = false;
   private flight: CameraFlight | null = null;
   private readonly tmpOffset = new THREE.Vector3();
+  private readonly tmpLandmarkVec = new THREE.Vector3();
   private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   private readonly resizeObserver: ResizeObserver;
@@ -624,6 +634,8 @@ export class VortexiaEngine {
         uSchwarzschildR: { value: 0.65 },
         uBlackHoleBoundR: { value: 9.2 },
         uInfraredBlend: { value: this.config.infraredBlend },
+        uSplitX: { value: this.splitX },
+        uViewportWidth: { value: this.renderer ? this.renderer.domElement.width : 1280 },
         uDiskMap: { value: this.diskMapRT?.texture ?? null },
         uHasDiskMap: { value: this.diskMapRT ? 1.0 : 0.0 },
         uInvMapDiameter: { value: invMapDiameter },
@@ -747,6 +759,8 @@ export class VortexiaEngine {
           uInvRotMat: { value: buildTiltInvMatrix3(tiltX, tiltZ) },
           uCoreBrightness: { value: brightness },
           uInfraredBlend: { value: this.config.infraredBlend },
+          uSplitX: { value: this.splitX },
+          uViewportWidth: { value: this.renderer ? this.renderer.domElement.width : 1280 },
         },
         transparent: true,
         depthWrite: false,
@@ -825,6 +839,8 @@ export class VortexiaEngine {
       uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
       uDustOpacity: { value: this.dustEnabled ? this.config.dustOpacity : 0.0 },
       uInfraredBlend: { value: this.config.infraredBlend },
+      uSplitX: { value: this.splitX },
+      uViewportWidth: { value: this.renderer ? this.renderer.domElement.width : 1280 },
       uDiskMap: { value: this.diskMapRT?.texture ?? null },
       uHasVertexDiskMap: {
         value: this.diskMapRT && this.capabilities.supportsVertexTextures ? 1.0 : 0.0,
@@ -936,6 +952,8 @@ export class VortexiaEngine {
         uTime: { value: this.visualTime },
         uPixelRatio: { value: this.renderer.getPixelRatio() },
         uInfraredBlend: { value: this.config.infraredBlend },
+        uSplitX: { value: this.splitX },
+        uViewportWidth: { value: this.renderer.domElement.width },
       },
       transparent: true,
       depthWrite: false,
@@ -1085,6 +1103,7 @@ export class VortexiaEngine {
     } else {
       this.envCubeDirty = true;
     }
+    this.emitLandmarksNow();
     this.emitTelemetryNow();
   }
 
@@ -1247,6 +1266,8 @@ export class VortexiaEngine {
         uCoreSep: { value: this.sandboxCoreSep },
         uSimTime: { value: this.sandboxSimTime },
         uInfraredBlend: { value: this.config.infraredBlend },
+        uSplitX: { value: this.splitX },
+        uViewportWidth: { value: this.renderer.domElement.width },
       },
       transparent: true,
       depthWrite: false,
@@ -1478,7 +1499,8 @@ export class VortexiaEngine {
     ) {
       return 10.0;
     }
-    return 14.0;
+    const camDist = this.camera ? this.camera.position.length() : 80;
+    return camDist < 28.0 ? 16.0 : 14.0;
   }
 
   private getBlackHoleMaxSteps(): number {
@@ -1550,6 +1572,96 @@ export class VortexiaEngine {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+  }
+
+  public setLabelsEnabled(enabled: boolean): void {
+    this.labelsEnabled = enabled;
+    if (!enabled) {
+      this.callbacks.onLandmarks?.([]);
+    } else {
+      this.emitLandmarksNow();
+    }
+  }
+
+  public setSpectralSplit(splitX: number | null): void {
+    this.splitX = splitX === null ? -1.0 : clamp(splitX, 0.05, 0.95);
+    this.syncUniforms();
+  }
+
+  public flyToLandmark(landmarkId: string): void {
+    if (this.mode !== 'observatory' || !this.camera) return;
+    const camDistKpc = this.camera.position.length() * WORLD_TO_KPC;
+    const list = getLandmarksForPreset(this.config.presetId, camDistKpc <= 15.5);
+    const lm = list.find((item) => item.id === landmarkId);
+    if (!lm) return;
+
+    if (lm.isCoreDiveTarget) {
+      this.diveToCore();
+      return;
+    }
+
+    const [wx, wy, wz] = evaluateLandmarkWorldPosition(lm, this.config, this.simTime);
+    const rHoriz = Math.hypot(wx, wz);
+    const dirX = rHoriz > 0.5 ? wx / rHoriz : 0.55;
+    const dirZ = rHoriz > 0.5 ? wz / rHoriz : 0.83;
+    const dist = lm.inspectDistance;
+    const camPos: [number, number, number] = [
+      wx + dirX * dist * 0.72 + -dirZ * dist * 0.35,
+      wy + Math.max(4.8, dist * 0.48),
+      wz + dirZ * dist * 0.72 + dirX * dist * 0.35,
+    ];
+    this.flyTo(camPos, [wx, wy, wz], 1200);
+  }
+
+  private emitLandmarksNow(): void {
+    if (!this.callbacks.onLandmarks) return;
+    if (!this.labelsEnabled || this.mode !== 'observatory' || !this.camera) {
+      this.callbacks.onLandmarks([]);
+      return;
+    }
+
+    const camDistKpc = this.camera.position.length() * WORLD_TO_KPC;
+    const inCore = camDistKpc <= 15.5;
+    const list = getLandmarksForPreset(this.config.presetId, inCore);
+    const params = buildPotentialParams(
+      this.config.darkMatterHalo,
+      this.config.blackHoleMass,
+      1.0
+    );
+
+    const projected: ProjectedLandmark[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const lm = list[i]!;
+      const [wx, wy, wz] = evaluateLandmarkWorldPosition(lm, this.config, this.simTime);
+      this.tmpLandmarkVec.set(wx, wy, wz).project(this.camera);
+
+      const inBounds =
+        this.tmpLandmarkVec.z >= -1 &&
+        this.tmpLandmarkVec.z <= 1 &&
+        this.tmpLandmarkVec.x >= -0.92 &&
+        this.tmpLandmarkVec.x <= 0.92 &&
+        this.tmpLandmarkVec.y >= -0.78 &&
+        this.tmpLandmarkVec.y <= 0.82;
+
+      const radiusKpc = Number((Math.hypot(wx, wz) * WORLD_TO_KPC).toFixed(1));
+      const orbitalVelocityKms =
+        radiusKpc > 0.3 ? Math.round(computeCircularVelocityKms(radiusKpc, params)) : 0;
+
+      projected.push({
+        id: lm.id,
+        name: lm.name,
+        category: lm.category,
+        spectralClass: lm.spectralClass,
+        summary: lm.summary,
+        radiusKpc,
+        orbitalVelocityKms,
+        xPct: Number(((this.tmpLandmarkVec.x * 0.5 + 0.5) * 100).toFixed(2)),
+        yPct: Number(((-this.tmpLandmarkVec.y * 0.5 + 0.5) * 100).toFixed(2)),
+        visible: inBounds,
+      });
+    }
+
+    this.callbacks.onLandmarks(projected);
   }
 
   public setLayerToggles(options: {
@@ -1635,6 +1747,7 @@ export class VortexiaEngine {
     const activeNebula = this.nebulaEnabled ? this.config.nebulaIntensity : 0.0;
     const orbitalMaterials = [this.starMaterial, this.nebulaMaterial, this.dustMaterial];
 
+    const vpWidth = this.renderer ? this.renderer.domElement.width : 1280;
     for (const mat of orbitalMaterials) {
       if (!mat) continue;
       setUniform(mat, 'uTime', this.simTime);
@@ -1650,6 +1763,8 @@ export class VortexiaEngine {
       setUniform(mat, 'uMorphologyMode', morphMode);
       setUniform(mat, 'uDustOpacity', activeDust);
       setUniform(mat, 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(mat, 'uSplitX', this.splitX);
+      setUniform(mat, 'uViewportWidth', vpWidth);
     }
 
     if (this.galaxyVolumeMat) {
@@ -1681,6 +1796,8 @@ export class VortexiaEngine {
       );
       setUniform(this.galaxyVolumeMat, 'uRaySteps', this.getVolumetricRaySteps(this.isDragging));
       setUniform(this.galaxyVolumeMat, 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(this.galaxyVolumeMat, 'uSplitX', this.splitX);
+      setUniform(this.galaxyVolumeMat, 'uViewportWidth', vpWidth);
       setUniform(
         this.galaxyVolumeMat,
         'uInvMapDiameter',
@@ -1690,10 +1807,18 @@ export class VortexiaEngine {
     }
 
     setUniform(this.bgMaterial, 'uInfraredBlend', this.config.infraredBlend);
+    setUniform(this.bgMaterial, 'uSplitX', this.splitX);
+    setUniform(this.bgMaterial, 'uViewportWidth', vpWidth);
     setUniform(this.sandboxMaterial, 'uInfraredBlend', this.config.infraredBlend);
+    setUniform(this.sandboxMaterial, 'uSplitX', this.splitX);
+    setUniform(this.sandboxMaterial, 'uViewportWidth', vpWidth);
     if (this.coreHaloMats) {
       setUniform(this.coreHaloMats[0], 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(this.coreHaloMats[0], 'uSplitX', this.splitX);
+      setUniform(this.coreHaloMats[0], 'uViewportWidth', vpWidth);
       setUniform(this.coreHaloMats[1], 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(this.coreHaloMats[1], 'uSplitX', this.splitX);
+      setUniform(this.coreHaloMats[1], 'uViewportWidth', vpWidth);
     }
 
     setUniform(this.nebulaMaterial, 'uBrightnessScale', activeNebula);
@@ -1743,6 +1868,7 @@ export class VortexiaEngine {
     this.composer.setSize(width, height);
     this.bloomPass.resolution.set(width, height);
 
+    const vpWidth = this.renderer.domElement.width;
     for (const mat of [
       this.starMaterial,
       this.nebulaMaterial,
@@ -1750,8 +1876,11 @@ export class VortexiaEngine {
       this.bgMaterial,
       this.distantGalaxyMat,
       this.sandboxMaterial,
+      this.galaxyVolumeMat,
+      ...(this.coreHaloMats ?? []),
     ]) {
       setUniform(mat, 'uPixelRatio', pixelRatio);
+      setUniform(mat, 'uViewportWidth', vpWidth);
     }
     this.composer.render();
   }
@@ -2030,6 +2159,11 @@ export class VortexiaEngine {
     }
 
     this.composer.render();
+
+    if (nowMs - this.lastLandmarksTimeMs >= 33) {
+      this.lastLandmarksTimeMs = nowMs;
+      this.emitLandmarksNow();
+    }
 
     if (nowMs - this.lastTelemetryTimeMs >= 200) {
       this.lastTelemetryTimeMs = nowMs;
