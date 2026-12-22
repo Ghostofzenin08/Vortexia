@@ -1,8 +1,16 @@
 /**
- * Symplectic Velocity-Verlet (Leapfrog KDK) N-body sandbox integrator for two
- * mutually gravitating galaxies (Hernquist + Miyamoto-Nagai + NFW potentials),
- * Chandrasekhar dynamical friction between galactic cores, and interactive
- * Plummer-potential rogue black hole perturbers.
+ * Restricted N-body sandbox integrator (Toomre & Toomre style) using fixed-step
+ * Kick-Drift-Kick Velocity-Verlet:
+ *   - Tracer stars move in the combined analytic potentials of both galaxies
+ *     (Hernquist bulge + Miyamoto-Nagai disk + full NFW halo + central SMBH)
+ *     and any rogue black holes, with no star-star self-gravity.
+ *   - Galactic cores attract each other as softened point-like masses using an
+ *     effective enclosed core mass (bulge + disk + 0.35 * halo + SMBH) so pair
+ *     orbits conserve momentum, rather than integrating the extended halo force.
+ *   - Integration is symplectic only when Chandrasekhar dynamical friction is off
+ *     (0) and no rogues are active; friction dissipates core orbital energy.
+ *   - Rogue Plummer black holes respond to both cores and perturb stars one-way
+ *     without gravitational back-reaction on the cores (momentum not conserved).
  */
 
 import {
@@ -83,13 +91,19 @@ export interface NBodySandboxState {
 const CORE_PAIR_SOFTENING = 2.8; // world units (1.4 kpc)
 const COULOMB_LOG = 3.2;
 
+/**
+ * Effective enclosed core mass approximation for point-like core-core attraction:
+ * includes 35% of the NFW halo characteristic mass (while stars feel the full
+ * extended NFW profile) to keep mutual core forces symmetric and momentum-conserving.
+ */
 function computeEffectiveCoreMass(p: GalaxyPotentialParams): number {
   return p.bulgeMass + p.diskMass + 0.35 * p.haloMass + p.smbhMass;
 }
 
 /**
  * Evaluates mutual gravitational acceleration + optional Chandrasekhar dynamical
- * friction between the two galactic cores. Conserves linear momentum exactly.
+ * friction between the two galactic cores. Conserves core-pair linear momentum
+ * (dissipates orbital energy when dynamicalFriction > 0, breaking symplecticity).
  */
 export function computeCorePairAccelerations(
   c0: GalaxyCoreState,
@@ -485,8 +499,9 @@ export function computeAllStarAccelerations(state: NBodySandboxState): void {
 }
 
 /**
- * Advances the entire two-galaxy + rogue-black-hole system by one symplectic
- * Kick-Drift-Kick Velocity-Verlet step of fixed duration dt.
+ * Advances the two-galaxy + rogue-black-hole system by one Kick-Drift-Kick
+ * Velocity-Verlet step of fixed duration dt (symplectic only with friction = 0
+ * and no active one-way rogue perturbers).
  */
 export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt): void {
   const halfDt = 0.5 * dt;
@@ -565,6 +580,11 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
   state.simTime += dt;
 }
 
+/**
+ * Spawns a moving Plummer-potential rogue black hole. It orbits under both galactic
+ * potentials and perturbs stars one-way without pulling back on the galaxy cores
+ * (total momentum is not conserved while rogues are active).
+ */
 export function spawnRogueBlackHole(
   state: NBodySandboxState,
   x: number,
