@@ -289,13 +289,137 @@ body,
   justify-content: center;
 }
 
-/* Minimal bottom preset / scenario bar + spectral toggle pill */
-.bottom-dock-wrap {
+/* Minimal bottom HUD stack: contextual caption/hint + preset/merger dock + utility pills */
+.bottom-hud-stack {
   margin-top: auto;
   align-self: center;
   flex-shrink: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  z-index: 22;
+}
+
+.contextual-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.back-galaxy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.back-galaxy-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.52);
+}
+
+.wow-caption-pill,
+.first-visit-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(620px, 100%);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.wow-caption-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wow-caption-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.wow-caption-body {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.first-visit-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.hint-text {
+  text-align: center;
+}
+
+.hint-link {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.34);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.hint-link:hover {
+  text-decoration-color: var(--text-primary);
+}
+
+.pill-dismiss-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pill-dismiss-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Minimal bottom preset / scenario bar + spectral & quality pills */
+.bottom-dock-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
   max-width: 100%;
 }
@@ -315,6 +439,13 @@ body,
   scrollbar-width: none;
 }
 
+.bottom-utility-pills {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .spectral-pill {
   flex-shrink: 0;
   display: inline-flex;
@@ -324,6 +455,94 @@ body,
   border-radius: 7px;
   background: var(--surface);
   border: 1px solid var(--border);
+}
+
+.quality-pill-wrap {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.quality-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quality-pill-btn:hover,
+.quality-pill-btn.active {
+  color: var(--text-primary);
+  border-color: var(--border-active);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.quality-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 36;
+  min-width: 184px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quality-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quality-menu-item:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.quality-menu-item.active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.13);
+  border-color: var(--border-active);
+}
+
+.quality-menu-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.quality-menu-sep {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--border);
 }
 
 .spectral-btn {
@@ -470,6 +689,12 @@ body,
   color: var(--text-primary);
   background: rgba(255, 255, 255, 0.14);
   border-color: var(--border-active);
+}
+
+.seg-btn.current-auto {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .slider-row {
@@ -667,13 +892,15 @@ body,
 
 .toast-banner {
   position: absolute;
-  bottom: 54px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   padding: 6px 12px;
   border-radius: 6px;
   font-family: var(--font-mono);
   font-size: 11px;
+  text-align: center;
   color: var(--text-primary);
   background: var(--surface-panel);
   border: 1px solid var(--border-active);
@@ -742,11 +969,16 @@ body,
   .telemetry-secondary {
     display: none;
   }
+
+  .bottom-dock-wrap {
+    flex-wrap: wrap;
+  }
 }
 
 @media (max-width: 680px) {
   .hud-layer {
     padding: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
 
   .hud-topbar {
@@ -796,12 +1028,56 @@ body,
     width: 100%;
   }
 
-  .rogue-hint-banner {
+  .rogue-hint-banner,
+  .toast-banner {
+    top: 48px;
     max-width: calc(100vw - 16px);
   }
 
+  .bottom-hud-stack {
+    width: 100%;
+    gap: 5px;
+  }
+
+  .wow-caption-pill,
+  .first-visit-hint {
+    width: 100%;
+    justify-content: space-between;
+    padding: 6px 9px;
+  }
+
+  .wow-caption-body,
+  .first-visit-hint {
+    font-size: 11px;
+  }
+
   .bottom-dock-wrap {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 5px;
+  }
+
+  .bottom-dock {
+    flex: 0 0 auto;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow-x: visible;
+    padding: 4px;
     gap: 4px;
+  }
+
+  .dock-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .bottom-utility-pills {
+    width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 5px;
   }
 
   .spectral-pill {
@@ -809,7 +1085,34 @@ body,
   }
 
   .spectral-btn {
-    padding: 4px 6px;
+    padding: 4px 7px;
     font-size: 10px;
+  }
+
+  .quality-pill-btn {
+    height: 27px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 390px) {
+  .brand-wordmark {
+    font-size: 11px;
+    letter-spacing: 0.09em;
+  }
+
+  .minimal-bar {
+    padding: 4px 7px;
+  }
+
+  .mode-tab {
+    padding: 4px 6px;
+    font-size: 10.5px;
+  }
+
+  .dock-btn {
+    padding: 4px 7px;
+    font-size: 10.5px;
   }
 }
