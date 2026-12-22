@@ -39,6 +39,7 @@ const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
   ps: 'patternSpeed',
   dm: 'darkMatterHalo',
   bh: 'blackHoleMass',
+  ac: 'alwaysShowCore',
   aj: 'agnJets',
   ji: 'jetIntensity',
   bl: 'bloomStrength',
