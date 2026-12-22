@@ -372,4 +372,37 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
     ).toBeLessThan(0.5);
     expect(after.rmsThickness).toBeLessThan(before.rmsThickness * 1.4);
   });
+
+  it('populates linear spectral colors plus gas and H-II starburst tracer kinds in Merger sandbox', () => {
+    const state = createMergerSandbox({
+      scenario: 'mw-andromeda',
+      starCount: 4_000,
+      darkMatterHalo: 1.0,
+      blackHoleMass: 1.0,
+      seed: 4242,
+    });
+
+    let stars = 0;
+    let gas = 0;
+    let hii = 0;
+    let invalid = 0;
+    for (let i = 0; i < state.starCount; i++) {
+      const k = state.particleKind[i];
+      if (k === 0) stars++;
+      else if (k === 1) gas++;
+      else if (k === 2) hii++;
+      const o3 = i * 3;
+      if (
+        !Number.isFinite(state.colors[o3]) ||
+        !Number.isFinite(state.colors[o3 + 1]) ||
+        !Number.isFinite(state.colors[o3 + 2])
+      ) {
+        invalid++;
+      }
+    }
+    expect(invalid).toBe(0);
+    expect(stars).toBeGreaterThan(3_000);
+    expect(gas).toBeGreaterThan(50);
+    expect(hii).toBeGreaterThan(30);
+  });
 });
