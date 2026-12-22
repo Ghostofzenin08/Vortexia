@@ -22,6 +22,7 @@ const NUMERIC_BOUNDS: Partial<Record<keyof GalaxyConfig, [number, number]>> = {
   nebulaIntensity: [0, 2.0],
   coreTemperatureK: [2800, 14000],
   armTemperatureK: [6000, 32000],
+  infraredBlend: [0, 1],
 };
 
 const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
@@ -49,6 +50,7 @@ const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
   sp: 'diffractionSpikes',
   ct: 'coreTemperatureK',
   at: 'armTemperatureK',
+  ir: 'infraredBlend',
 };
 
 export function encodeConfigToQuery(config: GalaxyConfig): string {
