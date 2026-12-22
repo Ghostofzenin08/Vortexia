@@ -237,9 +237,12 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
               <p className="lab-note">
                 Tier sets galactic stars ({telemetry.starParticles.toLocaleString()}). HUD
                 total ({telemetry.totalParticles.toLocaleString()}) also includes{' '}
-                {telemetry.nebulaParticles.toLocaleString()} nebulae,{' '}
-                {telemetry.dustParticles.toLocaleString()} dust, and{' '}
-                {telemetry.backgroundParticles.toLocaleString()} background stars.
+                {telemetry.nebulaParticles.toLocaleString()} nebulae
+                {telemetry.dustParticles > 0
+                  ? `, ${telemetry.dustParticles.toLocaleString()} dust,`
+                  : ''}{' '}
+                and {telemetry.backgroundParticles.toLocaleString()} deep-field stars &amp;
+                galaxies (dust lanes are volumetric).
               </p>
             </section>
 
@@ -314,9 +317,21 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   <span className="toggle-dot" />
                 </button>
               </div>
+              <button
+                type="button"
+                className={`toggle-pill ${config.alwaysShowCore ? 'active' : ''}`}
+                onClick={() =>
+                  onUpdateConfig({ alwaysShowCore: !config.alwaysShowCore }, false)
+                }
+                style={{ width: '100%' }}
+              >
+                <span>Always Show Enlarged Core</span>
+                <span className="toggle-dot" />
+              </button>
               <p className="lab-note">
-                Rendered event horizon (R_s ≈ {telemetry.coreRadiusKpc.toFixed(2)} kpc) and
-                accretion disk are hugely enlarged (~10⁸–10⁹× physical scale) for visibility.
+                Shows a natural golden nucleus above 18 kpc, smoothly revealing the enlarged
+                raymarched horizon (R_s ≈ {telemetry.coreRadiusKpc.toFixed(2)} kpc, ~10⁸–10⁹×
+                physical scale) on zoom or Core Dive (C).
               </p>
             </section>
 
