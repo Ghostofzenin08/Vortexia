@@ -27,9 +27,10 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 - **Linear-Light Color Pipeline**: Planckian blackbody temperatures convert through exact IEC 61966-2-1 `sRGB -> Linear` transfer (`temperatureToLinearColor`), rendering into a `HalfFloatType` linear buffer (`NoToneMapping` intermediate) before calibrated `UnrealBloomPass` (`threshold = 0.90`, `radius = 0.52`) and `OutputPass`.
 - **`THREE.AgXToneMapping`**: Prevents double-gamma washout and ACES hue skew, desaturating intense star cores and Doppler-boosted accretion plasma naturally toward white while preserving outer spectral chroma.
 
-### Hybrid Volumetric Continuum + Particle Observatory (`src/shaders/galaxyVolumeShaders.ts`, `src/shaders/galaxyShaders.ts`, `src/physics/galaxyGenerator.ts`)
+### Hybrid Volumetric Continuum, Spectral Filter & Particle Observatory (`src/shaders/galaxyVolumeShaders.ts`, `src/shaders/galaxyShaders.ts`, `src/physics/galaxyGenerator.ts`)
 - **Split-Slab Volumetric Disk & Golden Bulge**: A single `BackSide` bounding-box pass splits each ray into three segments—analytical scale-invariant golden bulge/bar continuum in front of and behind the plane, plus `10–14` IGN-dithered steps across `|y| <= slabHalfH` sampling 2-octave 2D spiral-sheared ridged noise (`ridgedDust2`) modulated by `sech²(y/h)`.
 - **Beer–Lambert Dust Extinction & Shared Star Reddening**: Filamentary dust attenuates continuum emission with wavelength-dependent reddening (`vec3(0.72, 1.0, 1.38)`). `STAR_VERTEX_SHADER` and `NEBULA_VERTEX_SHADER` compute the exact analytical ray–midplane (`y = 0`) crossing plus local self-embedding column density (`computeStarDustExtinction`) so stars behind edge-on belts (such as Sombrero M104) dim and redden consistently.
+- **Real-Time Hubble Optical ↔ JWST Infrared Filter (`I`, `?ir=`)**: `uInfraredBlend` (`0.0 -> 1.0`) smoothly shifts optical silicate absorption toward infrared transparency while igniting the same filamentary dust map into glowing crimson-amber PAH mid-IR emission and transitioning bright diffraction spikes from 4-point Hubble axes to 6-point JWST hexagonal spikes (accessible via the bottom-bar `Optical | JWST` pill, keyboard `I`, or Astrophysics Lab presets & slider).
 - **Organic Morphology & Presets**: GPU Lin–Shu density-wave phase locking (`computeGalacticPosition`), `18–24` branching spiral spurs, `76–150` clustered OB supergiant + H-α / O-III star-forming nurseries, IMF-like power-law brightness distribution, Whirlpool M51 co-rotating golden companion **`NGC 5195`** + tidal star bridge, and `280` Sombrero M104 halo globular clusters.
 - **Particle Tiers & HUD Breakdown**: Tiers (`90K` / `190K` / `340K`) configure galactic stars; the HUD `pts` readout totals stars plus volumetric H-II/reflection nebulae (`~2.6%`) and `3,464` deep-field stars & galaxies (`dustCount = 0`, dust rendered volumetrically). Hover the HUD count or open **Astrophysics Lab** (`L`) for exact layer counts.
 
@@ -43,14 +44,14 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 - **RK4 Geodesics, Photon Ring & Clean Lensing**: IGN-dithered adaptive 4th-order Runge–Kutta integration of $\frac{d^2 u}{d\varphi^2} + u = \frac{3}{2} u^2$, photon-sphere rim capture guard, escaping Einstein photon ring ($r_{\text{photon}} = 1.5 R_s$), linear-light thermal accretion disk ($3 R_s$–$10.8 R_s$, $g^{3.5}$ Doppler beaming), and clean `CubeCamera` starfield lensing (volumetric slab, nebulae, and dust hidden during capture).
 
 ### Restricted N-Body Merger Sandbox (`src/physics/nbodySolver.ts`, `src/workers/nbodyWorker.ts`)
-- **Restricted N-body (Toomre & Toomre style)**: Off-thread Web Worker running fixed-step (`dt = 0.32 Myr`) **Kick-Drift-Kick Velocity-Verlet** over `24K–48K` tracer stars (plus `3,464` deep-field stars & galaxies) with transferable `Float32Array` buffers. Stars feel both tilted galaxy potentials (`addGalaxyAcceleration` transforms offsets into each galaxy's tilted frame and accelerations back) and rogue black holes, with **no star-star self-gravity**.
+- **Restricted N-body (Toomre & Toomre style)**: Off-thread Web Worker running fixed-step (`dt = 0.32 Myr`) **Kick-Drift-Kick Velocity-Verlet** over `24K–48K` tracer stars & gas/H-II knots (plus `3,464` deep-field stars & galaxies) with transferable `Float32Array` buffers. Particles render in linear HDR blackbody colors inside volumetric tilted golden core halos (`SANDBOX_CORE_FRAGMENT_SHADER`), and tagged H-II seeds ignite into crimson starbursts (or fiery IR PAH emission in JWST mode) along pericenter tidal shear bridges. Stars feel both tilted galaxy potentials (`addGalaxyAcceleration` transforms offsets into each galaxy's tilted frame and accelerations back) and rogue black holes, with **no star-star self-gravity**.
 - **Core-Core Effective Mass Approximation**: While stars sample the full extended Hernquist + tilted Miyamoto–Nagai + NFW halo potential, galactic cores attract each other as softened point-like masses ($\epsilon = 1.4\text{ kpc}$) using an effective enclosed mass ($M_{\text{bulge}} + M_{\text{disk}} + 0.35 M_{\text{halo}} + M_{\text{SMBH}}$) so pairwise core forces obey Newton's third law and conserve core-pair momentum.
 - **Dynamical Friction & Symplecticity**: Optional **Chandrasekhar dynamical friction** uses overlapping NFW density $\rho_{\text{NFW}}(r)$ and the Maxwellian bracket $\operatorname{erf}(X) - \frac{2X}{\sqrt{\pi}}e^{-X^2}$. Integration is strictly symplectic and energy-conserving only when friction is `0` (with no active rogues); enabling friction dissipates orbital energy while keeping core-pair momentum balanced.
 - **One-Way Rogue Perturbers**: **Launch Rogue Black Hole** injects moving Plummer potentials $\Phi_p(r) = -\frac{G M_p}{\sqrt{r^2 + \epsilon^2}}$ that orbit under both cores and scatter tracer stars without back-reaction on the cores (total momentum is not conserved while rogues are active).
 
 ### Director Mode, Capture & Resilience (`src/engine/directorSplines.ts`, `src/utils/videoRecorder.ts`, `src/utils/capabilities.ts`)
 - Interruptible `1.8s` quintic ease-out opening arrival glide on fresh loads (skipped when URL parameters or `mode=merger` are present).
-- Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`), clean `MediaRecorder` `.webm` capture (`V`) with `native` / `16:9` / `9:16` framing, PNG export (`P`), and URL-serialized configs (`p`, `s`, `n`, `ac`, `mode`, `hud`, etc.).
+- Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`), clean `MediaRecorder` `.webm` capture (`V`) with `native` / `16:9` / `9:16` framing, PNG export (`P`), and URL-serialized configs (`p`, `s`, `n`, `ac`, `ir`, `mode`, `hud`, etc.).
 - Mobile `<= 680px` overflow menu, portrait FOV widening, `devicePixelRatio` capped at `2`, low-end/mobile fallback (`90K` Observatory / `24K` Merger stars, `10` volumetric ray steps), rolling FPS watchdog (`< 28 FPS` for 3s), and `webglcontextlost`/`webglcontextrestored` recovery.
 
 ---
@@ -64,6 +65,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 | Dive to Schwarzschild Core | `C` |
 | Reset Camera | `R` |
 | Toggle Bloom / Dust Lanes | `G` · `D` |
+| Toggle Optical / JWST Infrared | `I` |
 | Hide / Show HUD | `H` |
 | Record Clean WebM Video | `V` |
 | Capture PNG Frame | `P` |
@@ -71,7 +73,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 | Controls Dialog | `?` |
 | Close Modal / Menu / Lab, Restore HUD, or Cancel Rogue BH | `Esc` |
 
-Shareable query parameters (`src/utils/urlState.ts`, `src/App.tsx`): `?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`), `?mode=merger`, `?hud=0`, `?ac=1` (always show enlarged core), `?n=` star count, plus spiral, potential, and rendering parameters.
+Shareable query parameters (`src/utils/urlState.ts`, `src/App.tsx`): `?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`), `?mode=merger`, `?hud=0`, `?ac=1` (always show enlarged core), `?ir=1` (JWST infrared blend `0..1`), `?n=` star count, plus spiral, potential, and rendering parameters.
 
 ---
 
