@@ -289,15 +289,20 @@ body,
   justify-content: center;
 }
 
-/* Minimal bottom preset / scenario bar */
+/* Minimal bottom preset / scenario bar + spectral toggle pill */
 .bottom-dock-wrap {
   margin-top: auto;
   align-self: center;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
 }
 
 .bottom-dock {
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -308,6 +313,41 @@ body,
   border: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.spectral-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.spectral-btn {
+  white-space: nowrap;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.spectral-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.spectral-btn.active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--border-active);
 }
 
 .bottom-dock::-webkit-scrollbar {
@@ -758,5 +798,18 @@ body,
 
   .rogue-hint-banner {
     max-width: calc(100vw - 16px);
+  }
+
+  .bottom-dock-wrap {
+    gap: 4px;
+  }
+
+  .spectral-pill {
+    padding: 3px;
+  }
+
+  .spectral-btn {
+    padding: 4px 6px;
+    font-size: 10px;
   }
 }
