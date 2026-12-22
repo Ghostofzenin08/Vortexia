@@ -39,6 +39,10 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   fps: 60,
   simTimeMyr: 0,
   totalParticles: 0,
+  starParticles: 0,
+  nebulaParticles: 0,
+  dustParticles: 0,
+  backgroundParticles: 0,
   cameraDistanceKpc: 40.0,
   coreRadiusKpc: 0.36,
   solarCircleVelocityKms: 218,
@@ -525,6 +529,13 @@ export function App(): React.ReactElement {
     ]
   );
 
+  const extraParticles =
+    telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
+  const particleBreakdownTitle =
+    telemetry.mode === 'merger'
+      ? `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} tracer stars + ${telemetry.backgroundParticles.toLocaleString()} background)`
+      : `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} stars + ${telemetry.nebulaParticles.toLocaleString()} nebulae + ${telemetry.dustParticles.toLocaleString()} dust + ${telemetry.backgroundParticles.toLocaleString()} background)`;
+
   const stageAspectClass =
     aspectRatio === '16:9'
       ? 'aspect-16-9'
@@ -584,8 +595,16 @@ export function App(): React.ReactElement {
               <span>
                 <strong>{telemetry.fps}</strong> fps
               </span>
-              <span>
+              <span title={particleBreakdownTitle}>
                 <strong>{formatParticleCount(telemetry.totalParticles)}</strong> pts
+                {extraParticles > 0 && (
+                  <span className="telemetry-secondary telemetry-dim">
+                    {' '}
+                    ({formatParticleCount(telemetry.starParticles)}+
+                    {formatParticleCount(extraParticles)}{' '}
+                    {telemetry.mode === 'merger' ? 'bg' : 'neb/dust/bg'})
+                  </span>
+                )}
               </span>
               <span className="telemetry-secondary">
                 <strong>{telemetry.simTimeMyr.toFixed(1)}</strong> Myr
@@ -708,6 +727,7 @@ export function App(): React.ReactElement {
             mode={mode}
             mergerScenario={mergerScenario}
             config={config}
+            telemetry={telemetry}
             glowEnabled={glowEnabled}
             dustEnabled={dustEnabled}
             nebulaEnabled={nebulaEnabled}
