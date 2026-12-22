@@ -28,6 +28,7 @@ export interface GalaxyConfig {
   patternSpeed: number;
   darkMatterHalo: number;
   blackHoleMass: number;
+  alwaysShowCore: boolean;
   agnJets: boolean;
   jetIntensity: number;
   bloomStrength: number;
