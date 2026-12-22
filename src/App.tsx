@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  MoreHorizontal,
   Orbit,
   Pause,
   Play,
@@ -68,6 +69,7 @@ export function App(): React.ReactElement {
   const recorderRef = useRef<ActiveRecorderHandle | null>(null);
   const recTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [mode, setMode] = useState<SimulationMode>(
     initialQuery.get('mode') === 'merger' ? 'merger' : 'observatory'
@@ -82,6 +84,7 @@ export function App(): React.ReactElement {
   const [labOpen, setLabOpen] = useState(false);
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [rogueArmed, setRogueArmed] = useState(false);
   const [activeRail, setActiveRail] = useState<DirectorRailId | null>(null);
   const [aspectRatio, setAspectRatio] = useState<RecordAspectRatio>('native');
@@ -132,6 +135,7 @@ export function App(): React.ReactElement {
       setRecordSeconds(0);
       setHudHidden(true);
       setLabOpen(false);
+      setMoreMenuOpen(false);
       recTimerRef.current = window.setInterval(() => {
         setRecordSeconds((s) => s + 1);
       }, 1000);
@@ -392,6 +396,7 @@ export function App(): React.ReactElement {
       } else if (e.key === 'd' || e.key === 'D') {
         handleToggleDust();
       } else if (e.key === 'h' || e.key === 'H') {
+        setMoreMenuOpen(false);
         setHudHidden((prev) => !prev);
       } else if (e.key === 'v' || e.key === 'V') {
         handleToggleRecording();
@@ -402,6 +407,7 @@ export function App(): React.ReactElement {
       } else if (e.key === '?') {
         setShortcutsOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
         setShortcutsOpen(false);
         setLabOpen(false);
         setHudHidden(false);
@@ -422,6 +428,102 @@ export function App(): React.ReactElement {
     handleToggleRogueArm,
     rogueArmed,
   ]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onResize = () => {
+      if (window.innerWidth > 680) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [moreMenuOpen]);
+
+  const secondaryToolbarActions = useMemo(
+    () => [
+      {
+        id: 'core',
+        label: 'Dive to Core',
+        shortLabel: 'Core',
+        title: 'Dive to Raymarched Black Hole Core (C)',
+        shortcut: 'C',
+        icon: <Orbit size={13} />,
+        active: false,
+        onClick: handleDiveToCore,
+      },
+      {
+        id: 'record',
+        label: isRecording ? 'Stop Recording' : 'Record WebM',
+        title: 'Record Clean WebM (V)',
+        shortcut: 'V',
+        icon: <Video size={13} />,
+        active: isRecording,
+        onClick: handleToggleRecording,
+      },
+      {
+        id: 'snapshot',
+        label: 'PNG Snapshot',
+        title: 'PNG Snapshot (P)',
+        shortcut: 'P',
+        icon: <Camera size={13} />,
+        active: false,
+        onClick: () => void handleSnapshot(),
+      },
+      {
+        id: 'reset',
+        label: 'Reset View',
+        title: 'Reset View (R)',
+        shortcut: 'R',
+        icon: <RotateCcw size={13} />,
+        active: false,
+        onClick: handleResetCamera,
+      },
+      {
+        id: 'share',
+        label: 'Copy Share URL',
+        title: 'Copy Shareable URL',
+        icon: <Share2 size={13} />,
+        active: false,
+        onClick: () => void handleShare(),
+      },
+      {
+        id: 'hide-hud',
+        label: 'Hide HUD',
+        title: 'Hide HUD (H)',
+        shortcut: 'H',
+        icon: <EyeOff size={13} />,
+        active: false,
+        onClick: () => setHudHidden(true),
+      },
+      {
+        id: 'help',
+        label: 'Controls & Help',
+        title: 'Shortcuts (?)',
+        shortcut: '?',
+        icon: <HelpCircle size={13} />,
+        active: false,
+        onClick: () => setShortcutsOpen(true),
+      },
+    ],
+    [
+      handleDiveToCore,
+      handleResetCamera,
+      handleShare,
+      handleSnapshot,
+      handleToggleRecording,
+      isRecording,
+    ]
+  );
 
   const stageAspectClass =
     aspectRatio === '16:9'
@@ -521,83 +623,82 @@ export function App(): React.ReactElement {
               className={`hud-btn icon-only ${paused ? 'active' : ''}`}
               onClick={handleTogglePause}
               title="Pause / Resume (Space)"
+              aria-label={paused ? 'Resume simulation' : 'Pause simulation'}
             >
               {paused ? <Play size={13} /> : <Pause size={13} />}
             </button>
 
-            <button
-              type="button"
-              className="hud-btn"
-              onClick={handleDiveToCore}
-              title="Dive to Raymarched Black Hole Core (C)"
-            >
-              <Orbit size={13} />
-              <span className="hud-btn-label">Core</span>
-            </button>
+            {secondaryToolbarActions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                className={`hud-btn toolbar-secondary ${action.shortLabel ? '' : 'icon-only'} ${action.active ? 'active' : ''}`}
+                onClick={action.onClick}
+                title={action.title}
+                aria-label={action.shortLabel ? undefined : action.label}
+              >
+                {action.icon}
+                {action.shortLabel && (
+                  <span className="hud-btn-label">{action.shortLabel}</span>
+                )}
+              </button>
+            ))}
 
             <button
               type="button"
-              className={`hud-btn icon-only ${isRecording ? 'active' : ''}`}
-              onClick={handleToggleRecording}
-              title="Record Clean WebM (V)"
-            >
-              <Video size={13} />
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={() => void handleSnapshot()}
-              title="PNG Snapshot (P)"
-            >
-              <Camera size={13} />
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={handleResetCamera}
-              title="Reset View (R)"
-            >
-              <RotateCcw size={13} />
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={() => void handleShare()}
-              title="Copy Shareable URL"
-            >
-              <Share2 size={13} />
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={() => setHudHidden(true)}
-              title="Hide HUD (H)"
-            >
-              <EyeOff size={13} />
-            </button>
-
-            <button
-              type="button"
-              className="hud-btn icon-only"
-              onClick={() => setShortcutsOpen(true)}
-              title="Shortcuts (?)"
-            >
-              <HelpCircle size={13} />
-            </button>
-
-            <button
-              type="button"
-              className={`hud-btn ${labOpen ? 'active' : ''}`}
-              onClick={() => setLabOpen((prev) => !prev)}
+              className={`hud-btn toolbar-lab-btn ${labOpen ? 'active' : ''}`}
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setLabOpen((prev) => !prev);
+              }}
               title="Astrophysics Lab (L)"
             >
               <SlidersHorizontal size={13} />
               <span className="hud-btn-label">Lab</span>
             </button>
+
+            <div className="toolbar-more-wrap" ref={moreMenuRef}>
+              <button
+                type="button"
+                className={`hud-btn icon-only ${moreMenuOpen ? 'active' : ''}`}
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                title="More Tools"
+                aria-label="More tools"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+              >
+                <MoreHorizontal size={14} />
+              </button>
+
+              {moreMenuOpen && (
+                <div
+                  className="toolbar-menu"
+                  role="menu"
+                  aria-label="Secondary toolbar actions"
+                >
+                  {secondaryToolbarActions.map((action) => (
+                    <button
+                      key={action.id}
+                      type="button"
+                      role="menuitem"
+                      className={`toolbar-menu-item ${action.active ? 'active' : ''}`}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        action.onClick();
+                      }}
+                    >
+                      <span className="toolbar-menu-item-main">
+                        {action.icon}
+                        <span>{action.label}</span>
+                      </span>
+                      {action.shortcut && (
+                        <span className="kbd-key">{action.shortcut}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
