@@ -2,7 +2,11 @@ import React, { useSyncExternalStore } from 'react';
 import { Dices, Film, RotateCcw, Video, X } from 'lucide-react';
 import { DIRECTOR_RAILS } from '../engine/directorSplines';
 import type { MergerScenarioId } from '../physics/nbodySolver';
-import { QUALITY_PARTICLE_COUNTS } from '../physics/presets';
+import {
+  QUALITY_PARTICLE_COUNTS,
+  QUALITY_TIERS,
+  tierFromStarCount,
+} from '../physics/presets';
 import type {
   DirectorRailId,
   GalaxyConfig,
@@ -26,7 +30,10 @@ interface AstrophysicsLabProps {
   aspectRatio: RecordAspectRatio;
   isRecording: boolean;
   rogueArmed: boolean;
+  autoQuality: boolean;
   onUpdateConfig: (partial: Partial<GalaxyConfig>, rebuild: boolean) => void;
+  onSetAutoQuality: (enabled: boolean) => void;
+  onSelectQualityTier: (tier: QualityTier) => void;
   onToggleGlow: () => void;
   onToggleDust: () => void;
   onToggleNebula: () => void;
@@ -88,7 +95,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   aspectRatio,
   isRecording,
   rogueArmed,
+  autoQuality,
   onUpdateConfig,
+  onSetAutoQuality,
+  onSelectQualityTier,
   onToggleGlow,
   onToggleDust,
   onToggleNebula,
@@ -105,12 +115,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
     getTelemetrySnapshot,
     getTelemetrySnapshot
   );
-  const currentTier: QualityTier =
-    config.starCount <= 115_000
-      ? 'performance'
-      : config.starCount >= 260_000
-        ? 'extreme'
-        : 'ultra';
+  const currentTier = tierFromStarCount(config.starCount);
 
   return (
     <aside className="lab-drawer hud-interactive" aria-label="Astrophysics Lab">
@@ -262,22 +267,35 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
             <section className="lab-section">
               <div className="lab-section-title">Star Particle Tier</div>
               <div className="btn-row">
-                {(['performance', 'ultra', 'extreme'] as QualityTier[]).map((tier) => (
+                <button
+                  type="button"
+                  className={`seg-btn ${autoQuality ? 'active' : ''}`}
+                  onClick={() => onSetAutoQuality(!autoQuality)}
+                  title="Adapt particle tier and resolution scale to device & FPS"
+                >
+                  Auto
+                </button>
+                {QUALITY_TIERS.map((tier) => (
                   <button
                     key={tier}
                     type="button"
-                    className={`seg-btn ${currentTier === tier ? 'active' : ''}`}
-                    onClick={() =>
-                      onUpdateConfig({ starCount: QUALITY_PARTICLE_COUNTS[tier] }, true)
-                    }
+                    className={`seg-btn ${
+                      !autoQuality && currentTier === tier
+                        ? 'active'
+                        : autoQuality && currentTier === tier
+                          ? 'current-auto'
+                          : ''
+                    }`}
+                    onClick={() => onSelectQualityTier(tier)}
                   >
                     {`${Math.round(QUALITY_PARTICLE_COUNTS[tier] / 1000)}K`}
                   </button>
                 ))}
               </div>
               <p className="lab-note">
-                Tier sets galactic stars ({telemetry.starParticles.toLocaleString()}). HUD
-                total ({telemetry.totalParticles.toLocaleString()}) also includes{' '}
+                {autoQuality ? 'Auto mode active · ' : 'Manual tier · '}
+                Sets galactic stars ({telemetry.starParticles.toLocaleString()}). HUD total (
+                {telemetry.totalParticles.toLocaleString()}) also includes{' '}
                 {telemetry.nebulaParticles.toLocaleString()} nebulae
                 {telemetry.dustParticles > 0
                   ? `, ${telemetry.dustParticles.toLocaleString()} dust,`
