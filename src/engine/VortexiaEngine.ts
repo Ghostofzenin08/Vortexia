@@ -38,6 +38,7 @@ import {
 } from '../shaders/blackHoleShaders';
 import {
   DEEP_SPACE_DOME_FRAGMENT_SHADER,
+  DEEP_SPACE_DOME_SAMPLE_FRAGMENT_SHADER,
   DEEP_SPACE_DOME_VERTEX_SHADER,
   DISTANT_GALAXY_FRAGMENT_SHADER,
   DISTANT_GALAXY_VERTEX_SHADER,
@@ -57,6 +58,8 @@ import {
   STAR_VERTEX_SHADER,
 } from '../shaders/galaxyShaders';
 import {
+  DISK_MAP_FRAGMENT_SHADER,
+  DISK_MAP_VERTEX_SHADER,
   GALAXY_VOLUME_FRAGMENT_SHADER,
   GALAXY_VOLUME_VERTEX_SHADER,
 } from '../shaders/galaxyVolumeShaders';
@@ -73,6 +76,10 @@ import {
   probeGraphicsCapabilities,
   type GraphicsCapabilities,
 } from '../utils/capabilities';
+import type {
+  GalaxyWorkerRequest,
+  GalaxyWorkerResponse,
+} from '../workers/galaxyWorker';
 import type {
   WorkerInboundMessage,
   WorkerOutboundMessage,
@@ -99,6 +106,7 @@ export interface EngineCallbacks {
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
   onDirectorFinished: () => void;
   onRogueLaunched: (count: number) => void;
+  allowStartupAutoTier?: boolean;
 }
 
 function buildParticleGeometry(buffers: ParticleAttributeBuffers): THREE.BufferGeometry {
@@ -181,8 +189,15 @@ export class VortexiaEngine {
   private bloomPass!: UnrealBloomPass;
 
   // Deep-Space Backdrop & Observatory Mode GPU groups
+  private skyCubeRT: THREE.WebGLCubeRenderTarget | null = null;
   private deepSpaceDome: THREE.Mesh | null = null;
   private deepSpaceMat: THREE.ShaderMaterial | null = null;
+  private diskMapRT: THREE.WebGLRenderTarget | null = null;
+  private diskMapScene: THREE.Scene | null = null;
+  private diskMapCamera: THREE.OrthographicCamera | null = null;
+  private diskMapQuad: THREE.Mesh | null = null;
+  private diskMapMat: THREE.ShaderMaterial | null = null;
+  private lastDiskMapKey = '';
   private distantGalaxyPoints: THREE.Points | null = null;
   private distantGalaxyMat: THREE.ShaderMaterial | null = null;
   private observatoryGroup!: THREE.Group;
@@ -196,6 +211,8 @@ export class VortexiaEngine {
   private nebulaMaterial: THREE.ShaderMaterial | null = null;
   private dustMaterial: THREE.ShaderMaterial | null = null;
   private bgMaterial: THREE.ShaderMaterial | null = null;
+  private galaxyWorker: Worker | null = null;
+  private galaxyBuildRequestId = 0;
 
   // Relativistic Raymarched Core (Milestone 2)
   private blackHoleGroup: THREE.Group | null = null;
@@ -221,6 +238,7 @@ export class VortexiaEngine {
   private rogueLaunchLine: THREE.Line | null = null;
   private nbodyWorker: Worker | null = null;
   private workerBusy = false;
+  private sandboxSparePosBuffer: Float32Array | null = null;
   private fallbackSandbox: NBodySandboxState | null = null;
   private sandboxStarCount = 48_000;
   private sandboxScenario: MergerScenarioId = 'mw-andromeda';
@@ -253,12 +271,16 @@ export class VortexiaEngine {
   private fpsAccumulator = 0;
   private currentFps = 60;
   private lowFpsSeconds = 0;
+  private warmupSeconds = 0;
+  private adaptiveResolutionScale = 1.0;
   private lastTelemetryTimeMs = 0;
   private rafId: number | null = null;
   private disposed = false;
   private contextLost = false;
   private isDragging = false;
   private flight: CameraFlight | null = null;
+  private readonly tmpOffset = new THREE.Vector3();
+  private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   private readonly resizeObserver: ResizeObserver;
 
@@ -278,17 +300,21 @@ export class VortexiaEngine {
       return;
     }
 
-    // Apply capability-driven mobile tier fallback on startup
-    if (
-      this.capabilities.isMobileOrLowEnd &&
-      this.config.starCount > QUALITY_PARTICLE_COUNTS.performance
-    ) {
-      this.config.starCount = QUALITY_PARTICLE_COUNTS.performance;
-      this.sandboxStarCount = 24_000;
-      this.callbacks.onAutoTierChange('performance', 'Mobile/integrated GPU profile');
+    // Apply capability-driven mobile/integrated GPU tier on startup (unless ?n= explicitly overrides)
+    if (this.capabilities.isMobileOrLowEnd) {
+      this.sandboxStarCount = 26_000;
+      if (
+        this.callbacks.allowStartupAutoTier !== false &&
+        this.config.starCount > QUALITY_PARTICLE_COUNTS.performance
+      ) {
+        this.config.starCount = QUALITY_PARTICLE_COUNTS.performance;
+        this.callbacks.onAutoTierChange('performance', '');
+      }
     }
 
     this.buildDeepSpaceDome();
+    this.initDiskMapPipeline();
+    this.updateDiskMap(true);
     this.buildVolumetricGalaxyLayer();
     this.buildRaymarchedBlackHoleCore();
     this.buildSandboxSceneObjects();
@@ -301,7 +327,6 @@ export class VortexiaEngine {
       this.resizeObserver.observe(canvas.parentElement);
     }
     this.handleResize();
-    this.updateEnvCubemap();
 
     this.lastFrameTimeMs = performance.now();
     this.animate(this.lastFrameTimeMs);
@@ -314,7 +339,7 @@ export class VortexiaEngine {
     try {
       this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: true,
+        antialias: false,
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
@@ -424,13 +449,56 @@ export class VortexiaEngine {
     this.cubeCamera.position.set(0, 0, 0);
   }
 
-  private buildDeepSpaceDome(): void {
-    if (!this.scene) return;
-    const domeGeo = new THREE.SphereGeometry(1, 32, 24);
-    this.deepSpaceMat = new THREE.ShaderMaterial({
+  private bakeDeepSpaceSkyCube(): void {
+    if (!this.renderer) return;
+    const skyRes = this.capabilities.isMobileOrLowEnd ? 512 : 768;
+    const rtType = this.capabilities.supportsHalfFloatRenderTarget
+      ? THREE.HalfFloatType
+      : THREE.UnsignedByteType;
+
+    if (!this.skyCubeRT) {
+      this.skyCubeRT = new THREE.WebGLCubeRenderTarget(skyRes, {
+        type: rtType,
+        generateMipmaps: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+    }
+
+    const bakeScene = new THREE.Scene();
+    const bakeGeo = new THREE.SphereGeometry(10, 24, 16);
+    const bakeMat = new THREE.ShaderMaterial({
       vertexShader: DEEP_SPACE_DOME_VERTEX_SHADER,
       fragmentShader: DEEP_SPACE_DOME_FRAGMENT_SHADER,
       uniforms: {
+        uMobileProfile: { value: this.capabilities.isMobileOrLowEnd ? 1.0 : 0.0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+    });
+    bakeScene.add(new THREE.Mesh(bakeGeo, bakeMat));
+
+    const bakeCam = new THREE.CubeCamera(0.1, 100, this.skyCubeRT);
+    const prevTarget = this.renderer.getRenderTarget();
+    bakeCam.update(this.renderer, bakeScene);
+    this.renderer.setRenderTarget(prevTarget);
+
+    bakeGeo.dispose();
+    bakeMat.dispose();
+  }
+
+  private buildDeepSpaceDome(): void {
+    if (!this.scene) return;
+    this.bakeDeepSpaceSkyCube();
+    const domeGeo = new THREE.SphereGeometry(1, 24, 16);
+    this.deepSpaceMat = new THREE.ShaderMaterial({
+      vertexShader: DEEP_SPACE_DOME_VERTEX_SHADER,
+      fragmentShader: this.skyCubeRT
+        ? DEEP_SPACE_DOME_SAMPLE_FRAGMENT_SHADER
+        : DEEP_SPACE_DOME_FRAGMENT_SHADER,
+      uniforms: {
+        uSkyCube: { value: this.skyCubeRT?.texture ?? null },
         uMobileProfile: { value: this.capabilities.isMobileOrLowEnd ? 1.0 : 0.0 },
       },
       side: THREE.BackSide,
@@ -443,11 +511,92 @@ export class VortexiaEngine {
     this.scene.add(this.deepSpaceDome);
   }
 
+  private initDiskMapPipeline(): void {
+    const mapSize = this.capabilities.isMobileOrLowEnd ? 512 : 768;
+    this.diskMapRT = new THREE.WebGLRenderTarget(mapSize, mapSize, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      generateMipmaps: false,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+    this.diskMapScene = new THREE.Scene();
+    this.diskMapCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quadGeo = new THREE.PlaneGeometry(2, 2);
+    this.diskMapMat = new THREE.ShaderMaterial({
+      vertexShader: DISK_MAP_VERTEX_SHADER,
+      fragmentShader: DISK_MAP_FRAGMENT_SHADER,
+      uniforms: {
+        uGalaxyRadius: { value: this.config.galaxyRadius },
+        uBulgeRadius: { value: this.config.bulgeRadius },
+        uNumArms: { value: this.config.numArms },
+        uPitchK: { value: computePitchK(this.config.pitchAngleDeg) },
+        uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
+        uMapDiameter: { value: Math.max(this.config.galaxyRadius, 1) * 2.16 },
+      },
+      transparent: false,
+      blending: THREE.NoBlending,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.diskMapQuad = new THREE.Mesh(quadGeo, this.diskMapMat);
+    this.diskMapScene.add(this.diskMapQuad);
+  }
+
+  private updateDiskMap(force = false): void {
+    if (
+      !this.renderer ||
+      !this.diskMapRT ||
+      !this.diskMapScene ||
+      !this.diskMapCamera ||
+      !this.diskMapMat ||
+      this.contextLost
+    ) {
+      return;
+    }
+    const key = `${this.config.morphology}:${this.config.galaxyRadius}:${this.config.bulgeRadius}:${this.config.numArms}:${this.config.pitchAngleDeg}`;
+    if (!force && key === this.lastDiskMapKey) return;
+    this.lastDiskMapKey = key;
+
+    const mapDiameter = Math.max(this.config.galaxyRadius, 1) * 2.16;
+    const invDiameter = 1.0 / mapDiameter;
+    setUniform(this.diskMapMat, 'uGalaxyRadius', this.config.galaxyRadius);
+    setUniform(this.diskMapMat, 'uBulgeRadius', this.config.bulgeRadius);
+    setUniform(this.diskMapMat, 'uNumArms', this.config.numArms);
+    setUniform(this.diskMapMat, 'uPitchK', computePitchK(this.config.pitchAngleDeg));
+    setUniform(this.diskMapMat, 'uMorphologyMode', morphologyToMode(this.config.morphology));
+    setUniform(this.diskMapMat, 'uMapDiameter', mapDiameter);
+
+    const prevTarget = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.diskMapRT);
+    this.renderer.render(this.diskMapScene, this.diskMapCamera);
+    this.renderer.setRenderTarget(prevTarget);
+
+    setUniform(this.galaxyVolumeMat, 'uDiskMap', this.diskMapRT.texture);
+    setUniform(this.galaxyVolumeMat, 'uHasDiskMap', 1.0);
+    setUniform(this.galaxyVolumeMat, 'uInvMapDiameter', invDiameter);
+    for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
+      setUniform(mat, 'uDiskMap', this.diskMapRT.texture);
+      setUniform(
+        mat,
+        'uHasVertexDiskMap',
+        this.capabilities.supportsVertexTextures ? 1.0 : 0.0
+      );
+      setUniform(mat, 'uInvMapDiameter', invDiameter);
+    }
+  }
+
   private buildVolumetricGalaxyLayer(): void {
     if (!this.observatoryGroup) return;
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    // 12-sided prism matches the circular disk extent while skipping ~21% corner sky fragments
+    const volumeGeo = new THREE.CylinderGeometry(0.54, 0.54, 1, 12, 1, false);
     const [cr, cg, cb] = temperatureToLinearColor(this.config.coreTemperatureK, 1.15);
     const [ar, ag, ab] = temperatureToLinearColor(this.config.armTemperatureK, 1.25);
+    const invMapDiameter = 1.0 / (Math.max(this.config.galaxyRadius, 1) * 2.16);
 
     this.galaxyVolumeMat = new THREE.ShaderMaterial({
       vertexShader: GALAXY_VOLUME_VERTEX_SHADER,
@@ -473,6 +622,9 @@ export class VortexiaEngine {
         uSchwarzschildR: { value: 0.65 },
         uBlackHoleBoundR: { value: 9.2 },
         uInfraredBlend: { value: this.config.infraredBlend },
+        uDiskMap: { value: this.diskMapRT?.texture ?? null },
+        uHasDiskMap: { value: this.diskMapRT ? 1.0 : 0.0 },
+        uInvMapDiameter: { value: invMapDiameter },
       },
       transparent: true,
       depthWrite: false,
@@ -484,7 +636,7 @@ export class VortexiaEngine {
       blendEquation: THREE.AddEquation,
     });
 
-    this.galaxyVolumeMesh = new THREE.Mesh(boxGeo, this.galaxyVolumeMat);
+    this.galaxyVolumeMesh = new THREE.Mesh(volumeGeo, this.galaxyVolumeMat);
     this.galaxyVolumeMesh.renderOrder = 1;
     this.galaxyVolumeMesh.frustumCulled = false;
     this.observatoryGroup.add(this.galaxyVolumeMesh);
@@ -671,13 +823,60 @@ export class VortexiaEngine {
       uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
       uDustOpacity: { value: this.dustEnabled ? this.config.dustOpacity : 0.0 },
       uInfraredBlend: { value: this.config.infraredBlend },
+      uDiskMap: { value: this.diskMapRT?.texture ?? null },
+      uHasVertexDiskMap: {
+        value: this.diskMapRT && this.capabilities.supportsVertexTextures ? 1.0 : 0.0,
+      },
+      uInvMapDiameter: { value: 1.0 / (Math.max(this.config.galaxyRadius, 1) * 2.16) },
     };
   }
 
   public rebuildGalaxyGeometry(): void {
     if (!this.observatoryGroup || !this.scene) return;
+    this.updateDiskMap(false);
 
-    const data = generateGalaxyData(this.config);
+    const requestId = ++this.galaxyBuildRequestId;
+    if (typeof Worker !== 'undefined') {
+      try {
+        if (!this.galaxyWorker) {
+          this.galaxyWorker = new Worker(
+            new URL('../workers/galaxyWorker.ts', import.meta.url),
+            { type: 'module' }
+          );
+          this.galaxyWorker.onmessage = (event: MessageEvent<GalaxyWorkerResponse>) => {
+            const msg = event.data;
+            if (msg.type === 'generated' && msg.requestId === this.galaxyBuildRequestId) {
+              this.applyGeneratedGalaxyData(msg.data);
+            }
+          };
+          this.galaxyWorker.onerror = () => {
+            this.galaxyWorker?.terminate();
+            this.galaxyWorker = null;
+            this.applyGeneratedGalaxyData(generateGalaxyData(this.config));
+          };
+        }
+        // Hide prior galaxy particles cleanly when morphology swaps while off-thread build runs (~40ms)
+        for (const obj of [this.starPoints, this.nebulaPoints, this.dustPoints]) {
+          if (obj) obj.visible = false;
+        }
+        const req: GalaxyWorkerRequest = {
+          type: 'generate',
+          requestId,
+          config: { ...this.config },
+        };
+        this.galaxyWorker.postMessage(req);
+        return;
+      } catch {
+        this.galaxyWorker = null;
+      }
+    }
+
+    this.applyGeneratedGalaxyData(generateGalaxyData(this.config));
+  }
+
+  private applyGeneratedGalaxyData(data: GeneratedGalaxyData): void {
+    if (!this.observatoryGroup || !this.scene || this.disposed) return;
+
     this.generatedData = data;
 
     for (const obj of [
@@ -803,6 +1002,8 @@ export class VortexiaEngine {
     this.updateVolumetricBounds();
     this.updateBlackHoleScale();
     this.envCubeDirty = true;
+    this.syncUniforms();
+    this.emitTelemetryNow();
   }
 
   private updateEnvCubemap(): void {
@@ -904,6 +1105,7 @@ export class VortexiaEngine {
       this.nbodyWorker = null;
       this.workerBusy = false;
     }
+    this.sandboxSparePosBuffer = null;
     this.fallbackSandbox = null;
 
     if (typeof Worker !== 'undefined') {
@@ -962,6 +1164,7 @@ export class VortexiaEngine {
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
     if (msg.type === 'initialized') {
+      this.sandboxSparePosBuffer = new Float32Array(msg.positions.length);
       this.mountSandboxPoints(
         msg.positions,
         msg.colors,
@@ -988,6 +1191,10 @@ export class VortexiaEngine {
         const attr = this.sandboxPoints.geometry.getAttribute(
           'position'
         ) as THREE.BufferAttribute;
+        const oldArray = attr.array as Float32Array;
+        if (oldArray.length === msg.positions.length) {
+          this.sandboxSparePosBuffer = oldArray;
+        }
         attr.array = msg.positions;
         attr.needsUpdate = true;
       }
@@ -1049,13 +1256,21 @@ export class VortexiaEngine {
     if (this.coreMarkers && this.coreHaloMats) {
       this.coreMarkers[0].position.copy(this.sandboxCore0Pos);
       this.coreMarkers[1].position.copy(this.sandboxCore1Pos);
-      setUniform(this.coreHaloMats[0], 'uCoreCenter', this.sandboxCore0Pos.clone());
-      setUniform(this.coreHaloMats[1], 'uCoreCenter', this.sandboxCore1Pos.clone());
+      (this.coreHaloMats[0].uniforms.uCoreCenter?.value as THREE.Vector3 | undefined)?.copy(
+        this.sandboxCore0Pos
+      );
+      (this.coreHaloMats[1].uniforms.uCoreCenter?.value as THREE.Vector3 | undefined)?.copy(
+        this.sandboxCore1Pos
+      );
     }
 
     if (this.sandboxMaterial) {
-      setUniform(this.sandboxMaterial, 'uCore0Pos', this.sandboxCore0Pos.clone());
-      setUniform(this.sandboxMaterial, 'uCore1Pos', this.sandboxCore1Pos.clone());
+      (this.sandboxMaterial.uniforms.uCore0Pos?.value as THREE.Vector3 | undefined)?.copy(
+        this.sandboxCore0Pos
+      );
+      (this.sandboxMaterial.uniforms.uCore1Pos?.value as THREE.Vector3 | undefined)?.copy(
+        this.sandboxCore1Pos
+      );
       setUniform(this.sandboxMaterial, 'uCoreSep', this.sandboxCoreSep);
       setUniform(this.sandboxMaterial, 'uSimTime', this.sandboxSimTime);
     }
@@ -1206,6 +1421,8 @@ export class VortexiaEngine {
 
   private readonly onWebGLContextRestored = (): void => {
     this.contextLost = false;
+    this.bakeDeepSpaceSkyCube();
+    this.updateDiskMap(true);
     this.rebuildGalaxyGeometry();
     this.syncUniforms();
     this.envCubeDirty = true;
@@ -1355,6 +1572,7 @@ export class VortexiaEngine {
     }
 
     if (this.galaxyVolumeMat) {
+      this.updateDiskMap(false);
       const [cr, cg, cb] = temperatureToLinearColor(this.config.coreTemperatureK, 1.15);
       const [ar, ag, ab] = temperatureToLinearColor(this.config.armTemperatureK, 1.25);
       const isPerf =
@@ -1373,10 +1591,23 @@ export class VortexiaEngine {
       setUniform(this.galaxyVolumeMat, 'uMorphologyMode', morphMode);
       setUniform(this.galaxyVolumeMat, 'uDustOpacity', activeDust);
       setUniform(this.galaxyVolumeMat, 'uNebulaIntensity', activeNebula);
-      setUniform(this.galaxyVolumeMat, 'uCoreColor', new THREE.Vector3(cr, cg, cb));
-      setUniform(this.galaxyVolumeMat, 'uArmColor', new THREE.Vector3(ar, ag, ab));
+      (this.galaxyVolumeMat.uniforms.uCoreColor?.value as THREE.Vector3 | undefined)?.set(
+        cr,
+        cg,
+        cb
+      );
+      (this.galaxyVolumeMat.uniforms.uArmColor?.value as THREE.Vector3 | undefined)?.set(
+        ar,
+        ag,
+        ab
+      );
       setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerf ? 10.0 : 14.0);
       setUniform(this.galaxyVolumeMat, 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(
+        this.galaxyVolumeMat,
+        'uInvMapDiameter',
+        1.0 / (Math.max(this.config.galaxyRadius, 1) * 2.16)
+      );
       this.updateVolumetricBounds();
     }
 
@@ -1413,7 +1644,9 @@ export class VortexiaEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const rawDpr = window.devicePixelRatio || 1;
+    const baseCap = Math.min(rawDpr, this.capabilities.isMobileOrLowEnd ? 1.35 : 1.55);
+    const pixelRatio = Math.max(0.85, baseCap * this.adaptiveResolutionScale);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -1487,8 +1720,9 @@ export class VortexiaEngine {
 
     const rawDt = Math.max(0, Math.min((nowMs - this.lastFrameTimeMs) / 1000, 0.1));
     this.lastFrameTimeMs = nowMs;
+    this.warmupSeconds += rawDt;
 
-    // Rolling FPS + Silent Watchdog (Milestone 4)
+    // Rolling FPS + Silent Watchdog (smooth pixel-ratio step-down before geometry rebuild)
     this.fpsSamples++;
     this.fpsAccumulator += rawDt;
     if (this.fpsAccumulator >= 1.0) {
@@ -1497,14 +1731,25 @@ export class VortexiaEngine {
       this.fpsAccumulator = 0;
 
       if (
+        this.warmupSeconds >= 1.5 &&
         !this.paused &&
         !document.hidden &&
-        this.mode === 'observatory' &&
         this.currentFps > 0 &&
-        this.currentFps < 28
+        this.currentFps < 34
       ) {
         this.lowFpsSeconds++;
-        if (this.lowFpsSeconds >= 3) {
+        if (this.adaptiveResolutionScale > 0.72 && this.lowFpsSeconds >= 2) {
+          this.lowFpsSeconds = 0;
+          this.adaptiveResolutionScale = Math.max(
+            0.7,
+            Number((this.adaptiveResolutionScale - 0.15).toFixed(2))
+          );
+          this.handleResize();
+        } else if (
+          this.mode === 'observatory' &&
+          this.currentFps < 26 &&
+          this.lowFpsSeconds >= 3
+        ) {
           this.lowFpsSeconds = 0;
           const currentTier = tierFromStarCount(this.config.starCount);
           if (currentTier === 'extreme') {
@@ -1537,12 +1782,24 @@ export class VortexiaEngine {
         this.sandboxAccumulator -= stepsToRun * fixedDt;
         if (this.nbodyWorker && !this.workerBusy) {
           this.workerBusy = true;
-          const msg: WorkerInboundMessage = {
-            type: 'step',
-            steps: stepsToRun,
-            dt: fixedDt,
-          };
-          this.nbodyWorker.postMessage(msg);
+          const spare = this.sandboxSparePosBuffer;
+          this.sandboxSparePosBuffer = null;
+          if (spare) {
+            const msg: WorkerInboundMessage = {
+              type: 'step',
+              steps: stepsToRun,
+              dt: fixedDt,
+              buffer: spare,
+            };
+            this.nbodyWorker.postMessage(msg, [spare.buffer]);
+          } else {
+            const msg: WorkerInboundMessage = {
+              type: 'step',
+              steps: stepsToRun,
+              dt: fixedDt,
+            };
+            this.nbodyWorker.postMessage(msg);
+          }
         } else if (this.fallbackSandbox) {
           for (let s = 0; s < stepsToRun; s++) {
             stepVelocityVerlet(this.fallbackSandbox, fixedDt);
@@ -1601,9 +1858,9 @@ export class VortexiaEngine {
         this.flight = null;
       }
     } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed) {
-      const offset = this.camera.position.clone().sub(this.controls.target);
-      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.028 * rawDt);
-      this.camera.position.copy(this.controls.target).add(offset);
+      this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
+      this.tmpOffset.applyAxisAngle(this.yAxis, 0.028 * rawDt);
+      this.camera.position.copy(this.controls.target).add(this.tmpOffset);
     }
 
     this.controls.update();
@@ -1650,16 +1907,21 @@ export class VortexiaEngine {
       setUniform(mat, 'uTime', this.simTime);
       setUniform(mat, 'uCoreExposure', coreExposure);
     }
+    const isPerfSteps =
+      this.isDragging ||
+      this.capabilities.isMobileOrLowEnd ||
+      tierFromStarCount(this.config.starCount) === 'performance';
     setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
     setUniform(this.galaxyVolumeMat, 'uCoreReveal', coreReveal);
+    setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerfSteps ? 10.0 : 14.0);
     setUniform(this.bgMaterial, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uCoreReveal', coreReveal);
     setUniform(this.blackHoleMat, 'uLensingOpacity', 0.65 + 0.35 * coreReveal);
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
-    // Refresh live galaxy cubemap for crisp background Einstein lensing when core is revealed
-    if (this.mode === 'observatory') {
+    // Lazily capture live galaxy cubemap only once near or entering Core Dive (< 24 kpc)
+    if (this.mode === 'observatory' && (coreReveal > 0.005 || camDistKpc < 24.0)) {
       this.envCubeFrameCounter++;
       if (this.envCubeDirty || (coreReveal > 0.08 && this.envCubeFrameCounter % 24 === 0)) {
         this.updateEnvCubemap();
@@ -1686,10 +1948,18 @@ export class VortexiaEngine {
     this.canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onWebGLContextRestored);
 
+    this.galaxyWorker?.terminate();
+    this.galaxyWorker = null;
     this.nbodyWorker?.terminate();
     this.nbodyWorker = null;
     this.controls?.dispose();
     this.cubeRenderTarget?.dispose();
+    this.skyCubeRT?.dispose();
+    this.diskMapRT?.dispose();
+    if (this.diskMapQuad) {
+      this.diskMapQuad.geometry.dispose();
+    }
+    this.diskMapMat?.dispose();
 
     const disposables = [
       this.deepSpaceDome,
