@@ -7,7 +7,9 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import {
+  ArrowLeft,
   Camera,
+  ChevronDown,
   Crosshair,
   Eye,
   EyeOff,
@@ -19,17 +21,26 @@ import {
   RotateCcw,
   Share2,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Video,
+  X,
 } from 'lucide-react';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine } from './engine/VortexiaEngine';
 import type { MergerScenarioId } from './physics/nbodySolver';
-import { GALAXY_PRESETS, getPresetById, QUALITY_PARTICLE_COUNTS } from './physics/presets';
+import {
+  GALAXY_PRESETS,
+  getPresetById,
+  QUALITY_PARTICLE_COUNTS,
+  QUALITY_TIERS,
+  tierFromStarCount,
+} from './physics/presets';
 import type {
   DirectorRailId,
   GalaxyConfig,
+  MergerPhaseId,
   QualityTier,
   RecordAspectRatio,
   SimTelemetry,
@@ -41,6 +52,16 @@ import {
   startCanvasRecording,
   type ActiveRecorderHandle,
 } from './utils/videoRecorder';
+
+const HINT_STORAGE_KEY = 'vortexia:hint-dismissed:v1';
+
+const QUALITY_TIER_NOTES: Record<QualityTier, string> = {
+  eco: 'Mobile / Smooth',
+  balanced: 'Balanced',
+  performance: 'Standard',
+  ultra: 'High Detail',
+  extreme: 'Max Density',
+};
 
 const INITIAL_TELEMETRY: SimTelemetry = {
   fps: 60,
@@ -55,9 +76,67 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   solarCircleVelocityKms: 218,
   mode: 'observatory',
   activeTier: 'ultra',
+  autoQuality: true,
+  coreSeparationKpc: 23.4,
+  mergerPhase: 'approach',
   rogueCount: 0,
   contextLost: false,
 };
+
+function readInitialHintState(): boolean {
+  try {
+    return window.localStorage.getItem(HINT_STORAGE_KEY) !== '1';
+  } catch {
+    return true;
+  }
+}
+
+function persistHintDismissed(): void {
+  try {
+    window.localStorage.setItem(HINT_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage errors in private browsing or restricted embeds
+  }
+}
+
+function formatMergerCaption(
+  phase: MergerPhaseId,
+  separationKpc: number,
+  scenario: MergerScenarioId,
+  isInfrared: boolean
+): { title: string; body: string } {
+  const sep = `${separationKpc.toFixed(1)} kpc`;
+  if (phase === 'pericenter') {
+    return {
+      title: `Phase 2 · Pericenter Starburst (${sep})`,
+      body: isInfrared
+        ? 'Closest pass drives intense tidal shear, lighting PAH dust & starburst knots along the bridge.'
+        : 'Closest pass drives intense tidal shear, igniting crimson H-II starburst knots along the bridge.',
+    };
+  }
+  if (phase === 'tidal-tails') {
+    return {
+      title:
+        scenario === 'm51-flyby'
+          ? `Phase 3 · Tidal Bridge & Tail (${sep})`
+          : `Phase 3 · Tidal Tails & Turnaround (${sep})`,
+      body:
+        scenario === 'm51-flyby'
+          ? 'Tidal torque strips outer spiral arms into sweeping Toomre tails and a luminous bridge.'
+          : 'Stripped stars arc into Toomre tidal tails as dynamical friction drains orbital energy.',
+    };
+  }
+  if (phase === 'coalescence') {
+    return {
+      title: `Phase 4 · Core Coalescence (${sep})`,
+      body: 'Orbital decay draws both galactic nuclei together into a dynamically mixed merger remnant.',
+    };
+  }
+  return {
+    title: `Phase 1 · Initial Infall (${sep})`,
+    body: 'Mutual dark-matter and disk gravity pulls both galaxies inward before tidal disruption begins.',
+  };
+}
 
 function formatParticleCount(n: number): string {
   if (n >= 1000) return `${Math.round(n / 1000)}K`;
@@ -111,6 +190,148 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
   }
 );
 
+interface ContextualBottomBarProps {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => SimTelemetry;
+  mode: SimulationMode;
+  mergerScenario: MergerScenarioId;
+  infraredBlend: number;
+  labOpen: boolean;
+  showFirstVisitHint: boolean;
+  isCoarsePointer: boolean;
+  onBackToGalaxy: () => void;
+  onTryCore: () => void;
+  onTryJwst: () => void;
+  onTryMerger: () => void;
+  onDismissHint: () => void;
+}
+
+const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
+  ({
+    subscribe,
+    getSnapshot,
+    mode,
+    mergerScenario,
+    infraredBlend,
+    labOpen,
+    showFirstVisitHint,
+    isCoarsePointer,
+    onBackToGalaxy,
+    onTryCore,
+    onTryJwst,
+    onTryMerger,
+    onDismissHint,
+  }) => {
+    const telemetry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const [dismissedMoments, setDismissedMoments] = useState<Record<string, boolean>>({});
+
+    const isInCoreView = mode === 'observatory' && telemetry.cameraDistanceKpc <= 15.5;
+    const isJwst = infraredBlend >= 0.5;
+
+    let momentKey: 'core' | 'merger' | 'jwst' | null = null;
+    let caption: { title: string; body: string } | null = null;
+
+    if (isInCoreView) {
+      momentKey = 'core';
+      caption = {
+        title: 'Schwarzschild Core · 1.5 R_s Photon Ring',
+        body: 'Gravity bends rear accretion-disk light over & under the shadow; Doppler beaming boosts approaching gas.',
+      };
+    } else if (mode === 'merger') {
+      momentKey = 'merger';
+      caption = formatMergerCaption(
+        telemetry.mergerPhase,
+        telemetry.coreSeparationKpc,
+        mergerScenario,
+        isJwst
+      );
+    } else if (isJwst) {
+      momentKey = 'jwst';
+      caption = {
+        title: 'JWST Mid-IR',
+        body: 'Infrared penetrates silicate dust lanes to unveil obscured stars, glowing PAH filaments, and 6-point spikes.',
+      };
+    }
+
+    const showCaption = Boolean(
+      caption && momentKey && !dismissedMoments[momentKey] && !labOpen
+    );
+    const showHint = !isInCoreView && !showCaption && showFirstVisitHint && !labOpen;
+
+    if (!isInCoreView && !showCaption && !showHint) {
+      return null;
+    }
+
+    return (
+      <div className="contextual-stack">
+        {isInCoreView && (
+          <button
+            type="button"
+            className="back-galaxy-btn hud-interactive"
+            onClick={onBackToGalaxy}
+            title="Return to full galaxy framing (R)"
+          >
+            <ArrowLeft size={13} />
+            <span>Back to galaxy</span>
+          </button>
+        )}
+
+        {showCaption && caption && momentKey && (
+          <div
+            className="wow-caption-pill hud-interactive"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="wow-caption-copy">
+              <span className="wow-caption-title">{caption.title}</span>
+              <span className="wow-caption-body">{caption.body}</span>
+            </div>
+            <button
+              type="button"
+              className="pill-dismiss-btn"
+              onClick={() =>
+                setDismissedMoments((prev) => ({ ...prev, [momentKey]: true }))
+              }
+              aria-label="Dismiss caption"
+              title="Dismiss caption"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        {showHint && (
+          <div className="first-visit-hint hud-interactive" role="note">
+            <span className="hint-text">
+              Drag to orbit · {isCoarsePointer ? 'Pinch' : 'Scroll'} to zoom · Try{' '}
+              <button type="button" className="hint-link" onClick={onTryCore}>
+                Core
+              </button>
+              {' / '}
+              <button type="button" className="hint-link" onClick={onTryJwst}>
+                JWST
+              </button>
+              {' / '}
+              <button type="button" className="hint-link" onClick={onTryMerger}>
+                Merger
+              </button>
+            </span>
+            <button
+              type="button"
+              className="pill-dismiss-btn"
+              onClick={onDismissHint}
+              aria-label="Dismiss hint"
+              title="Dismiss hint"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
 export function App(): React.ReactElement {
   const initialQuery = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialConfig = useMemo(
@@ -128,12 +349,14 @@ export function App(): React.ReactElement {
   const recTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const qualityMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [mode, setMode] = useState<SimulationMode>(
     initialQuery.get('mode') === 'merger' ? 'merger' : 'observatory'
   );
   const [mergerScenario, setMergerScenario] = useState<MergerScenarioId>('mw-andromeda');
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
+  const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
   const latestTelemetryRef = useRef<SimTelemetry>(INITIAL_TELEMETRY);
   const telemetryListenersRef = useRef<Set<() => void>>(new Set());
   const [contextLost, setContextLost] = useState(false);
@@ -154,6 +377,8 @@ export function App(): React.ReactElement {
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [showFirstVisitHint, setShowFirstVisitHint] = useState<boolean>(readInitialHintState);
   const [rogueArmed, setRogueArmed] = useState(false);
   const [activeRail, setActiveRail] = useState<DirectorRailId | null>(null);
   const [aspectRatio, setAspectRatio] = useState<RecordAspectRatio>('native');
@@ -161,6 +386,21 @@ export function App(): React.ReactElement {
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  const isCoarsePointer = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches,
+    []
+  );
+
+  const dismissFirstVisitHint = useCallback(() => {
+    setShowFirstVisitHint((prev) => {
+      if (prev) persistHintDismissed();
+      return false;
+    });
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -300,13 +540,16 @@ export function App(): React.ReactElement {
 
   const handleSwitchMode = useCallback(
     (nextMode: SimulationMode) => {
+      if (nextMode === 'merger') {
+        dismissFirstVisitHint();
+      }
       setMode(nextMode);
       setRogueArmed(false);
       setActiveRail(null);
       engineRef.current?.stopDirectorRail();
       engineRef.current?.setSimulationMode(nextMode, mergerScenario);
     },
-    [mergerScenario]
+    [dismissFirstVisitHint, mergerScenario]
   );
 
   const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
@@ -334,6 +577,28 @@ export function App(): React.ReactElement {
     []
   );
 
+  const handleSetAutoQuality = useCallback(
+    (enabled: boolean) => {
+      setAutoQuality(enabled);
+      setQualityMenuOpen(false);
+      engineRef.current?.setAutoQualityEnabled(enabled);
+      if (enabled) {
+        showToast('Auto quality enabled');
+      }
+    },
+    [showToast]
+  );
+
+  const handleSelectQualityTier = useCallback(
+    (tier: QualityTier) => {
+      setAutoQuality(false);
+      setQualityMenuOpen(false);
+      engineRef.current?.setAutoQualityEnabled(false);
+      handleUpdateConfig({ starCount: QUALITY_PARTICLE_COUNTS[tier] }, true);
+    },
+    [handleUpdateConfig]
+  );
+
   const handleSelectPreset = useCallback(
     (presetId: string) => {
       const preset = getPresetById(presetId);
@@ -352,9 +617,13 @@ export function App(): React.ReactElement {
         preset.defaultCamera.target,
         1250
       );
-      window.history.replaceState(null, '', encodeConfigToQuery(nextConfig));
+      window.history.replaceState(
+        null,
+        '',
+        encodeConfigToQuery(nextConfig, { omitStarCount: autoQuality })
+      );
     },
-    [config.infraredBlend, config.presetId, config.starCount]
+    [autoQuality, config.infraredBlend, config.presetId, config.starCount]
   );
 
   const handleResetCamera = useCallback(() => {
@@ -374,15 +643,23 @@ export function App(): React.ReactElement {
 
   const handleSetInfraredBlend = useCallback(
     (nextBlend: number) => {
+      const clamped = Math.max(0, Math.min(1, nextBlend));
+      if (clamped >= 0.5) {
+        dismissFirstVisitHint();
+      }
       const nextConfig: GalaxyConfig = {
         ...config,
-        infraredBlend: Math.max(0, Math.min(1, nextBlend)),
+        infraredBlend: clamped,
       };
       setConfig(nextConfig);
       engineRef.current?.updateConfig(nextConfig, false);
-      window.history.replaceState(null, '', encodeConfigToQuery(nextConfig));
+      window.history.replaceState(
+        null,
+        '',
+        encodeConfigToQuery(nextConfig, { omitStarCount: autoQuality })
+      );
     },
-    [config]
+    [autoQuality, config, dismissFirstVisitHint]
   );
 
   const handleToggleInfrared = useCallback(() => {
@@ -434,14 +711,16 @@ export function App(): React.ReactElement {
   }, [dustEnabled, glowEnabled]);
 
   const handleDiveToCore = useCallback(() => {
+    dismissFirstVisitHint();
     setMode('observatory');
     setActiveRail(null);
     setRogueArmed(false);
     engineRef.current?.diveToCore();
-  }, []);
+  }, [dismissFirstVisitHint]);
 
   const handleStartRail = useCallback(
     (railId: DirectorRailId, record: boolean) => {
+      dismissFirstVisitHint();
       if (railId === 'merger-timelapse') {
         setMode('merger');
       } else {
@@ -454,7 +733,7 @@ export function App(): React.ReactElement {
         startRecordingCleanly(railId);
       }
     },
-    [startRecordingCleanly]
+    [dismissFirstVisitHint, startRecordingCleanly]
   );
 
   const handleToggleRecording = useCallback(() => {
@@ -483,12 +762,12 @@ export function App(): React.ReactElement {
   }, [config.presetId, config.seed, showToast]);
 
   const handleShare = useCallback(async () => {
-    const query = encodeConfigToQuery(config);
+    const query = encodeConfigToQuery(config, { omitStarCount: autoQuality });
     window.history.replaceState(null, '', query);
     const fullUrl = `${window.location.origin}${window.location.pathname}${query}`;
     const copied = await copyTextToClipboard(fullUrl);
     showToast(copied ? 'URL copied' : 'URL updated');
-  }, [config, showToast]);
+  }, [autoQuality, config, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -508,7 +787,7 @@ export function App(): React.ReactElement {
         handleTogglePause();
       } else if (e.key === 'r' || e.key === 'R') {
         handleResetCamera();
-      } else if (e.key === 'c' || e.key === 'C') {
+      } else if (e.key === 'c' || e.key === 'C' || e.key === 'b' || e.key === 'B') {
         handleDiveToCore();
       } else if (e.key === 'g' || e.key === 'G') {
         handleToggleGlow();
@@ -529,6 +808,7 @@ export function App(): React.ReactElement {
         setShortcutsOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setMoreMenuOpen(false);
+        setQualityMenuOpen(false);
         setShortcutsOpen(false);
         setLabOpen(false);
         setHudHidden(false);
@@ -552,14 +832,25 @@ export function App(): React.ReactElement {
   ]);
 
   useEffect(() => {
-    if (!moreMenuOpen) return;
+    if (!moreMenuOpen && !qualityMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+      if (
+        moreMenuOpen &&
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(e.target as Node)
+      ) {
         setMoreMenuOpen(false);
+      }
+      if (
+        qualityMenuOpen &&
+        qualityMenuRef.current &&
+        !qualityMenuRef.current.contains(e.target as Node)
+      ) {
+        setQualityMenuOpen(false);
       }
     };
     const onResize = () => {
-      if (window.innerWidth > 680) {
+      if (moreMenuOpen && window.innerWidth > 680) {
         setMoreMenuOpen(false);
       }
     };
@@ -569,7 +860,7 @@ export function App(): React.ReactElement {
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
     };
-  }, [moreMenuOpen]);
+  }, [moreMenuOpen, qualityMenuOpen]);
 
   const secondaryToolbarActions = useMemo(
     () => [
@@ -829,7 +1120,10 @@ export function App(): React.ReactElement {
             aspectRatio={aspectRatio}
             isRecording={isRecording}
             rogueArmed={rogueArmed}
+            autoQuality={autoQuality}
             onUpdateConfig={handleUpdateConfig}
+            onSetAutoQuality={handleSetAutoQuality}
+            onSelectQualityTier={handleSelectQualityTier}
             onToggleGlow={handleToggleGlow}
             onToggleDust={handleToggleDust}
             onToggleNebula={handleToggleNebula}
@@ -847,76 +1141,157 @@ export function App(): React.ReactElement {
           />
         )}
 
-        {/* Slim Bottom Dock */}
-        <div className="bottom-dock-wrap hud-interactive">
-          {mode === 'observatory' ? (
-            <nav className="bottom-dock" aria-label="Galaxy Presets">
-              {GALAXY_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`dock-btn ${config.presetId === preset.id ? 'active' : ''}`}
-                  onClick={() => handleSelectPreset(preset.id)}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </nav>
-          ) : (
-            <div className="bottom-dock" role="toolbar" aria-label="Merger Sandbox Controls">
-              <button
-                type="button"
-                className={`dock-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
-                onClick={() => handleSelectMergerScenario('mw-andromeda')}
-              >
-                MW × Andromeda
-              </button>
-              <button
-                type="button"
-                className={`dock-btn ${mergerScenario === 'm51-flyby' ? 'active' : ''}`}
-                onClick={() => handleSelectMergerScenario('m51-flyby')}
-              >
-                M51 Flyby
-              </button>
-              <button
-                type="button"
-                className={`dock-btn ${rogueArmed ? 'active' : ''}`}
-                onClick={handleToggleRogueArm}
-              >
-                <Crosshair size={12} />
-                <span>{rogueArmed ? 'Drag on Disk…' : 'Launch Rogue BH'}</span>
-              </button>
-              <button
-                type="button"
-                className="dock-btn"
-                onClick={() => handleSelectMergerScenario(mergerScenario)}
-              >
-                Restart
-              </button>
-            </div>
-          )}
+        {/* Bottom HUD Stack: Context / Hint / Back-to-Galaxy + Preset Dock + Utility Pills */}
+        <div className="bottom-hud-stack">
+          <ContextualBottomBar
+            subscribe={subscribeTelemetry}
+            getSnapshot={getTelemetrySnapshot}
+            mode={mode}
+            mergerScenario={mergerScenario}
+            infraredBlend={config.infraredBlend}
+            labOpen={labOpen}
+            showFirstVisitHint={showFirstVisitHint}
+            isCoarsePointer={isCoarsePointer}
+            onBackToGalaxy={handleResetCamera}
+            onTryCore={handleDiveToCore}
+            onTryJwst={() => handleSetInfraredBlend(1.0)}
+            onTryMerger={() => handleSwitchMode('merger')}
+            onDismissHint={dismissFirstVisitHint}
+          />
 
-          <div
-            className="spectral-pill"
-            role="group"
-            aria-label="Spectral Filter (I)"
-          >
-            <button
-              type="button"
-              className={`spectral-btn ${config.infraredBlend < 0.5 ? 'active' : ''}`}
-              onClick={() => handleSetInfraredBlend(0.0)}
-              title="Hubble Optical View (I)"
-            >
-              Optical
-            </button>
-            <button
-              type="button"
-              className={`spectral-btn ${config.infraredBlend >= 0.5 ? 'active' : ''}`}
-              onClick={() => handleSetInfraredBlend(1.0)}
-              title="JWST Infrared PAH View (I)"
-            >
-              JWST
-            </button>
+          <div className="bottom-dock-wrap hud-interactive">
+            {mode === 'observatory' ? (
+              <nav className="bottom-dock" aria-label="Galaxy Presets">
+                {GALAXY_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`dock-btn ${config.presetId === preset.id ? 'active' : ''}`}
+                    onClick={() => handleSelectPreset(preset.id)}
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </nav>
+            ) : (
+              <div className="bottom-dock" role="toolbar" aria-label="Merger Sandbox Controls">
+                <button
+                  type="button"
+                  className={`dock-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
+                  onClick={() => handleSelectMergerScenario('mw-andromeda')}
+                >
+                  MW × Andromeda
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${mergerScenario === 'm51-flyby' ? 'active' : ''}`}
+                  onClick={() => handleSelectMergerScenario('m51-flyby')}
+                >
+                  M51 Flyby
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${rogueArmed ? 'active' : ''}`}
+                  onClick={handleToggleRogueArm}
+                >
+                  <Crosshair size={12} />
+                  <span>{rogueArmed ? 'Drag on Disk…' : 'Launch Rogue BH'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn"
+                  onClick={() => handleSelectMergerScenario(mergerScenario)}
+                >
+                  Restart
+                </button>
+              </div>
+            )}
+
+            <div className="bottom-utility-pills">
+              <div
+                className="spectral-pill"
+                role="group"
+                aria-label="Spectral Filter (I)"
+              >
+                <button
+                  type="button"
+                  className={`spectral-btn ${config.infraredBlend < 0.5 ? 'active' : ''}`}
+                  onClick={() => handleSetInfraredBlend(0.0)}
+                  title="Hubble Optical View (I)"
+                >
+                  Optical
+                </button>
+                <button
+                  type="button"
+                  className={`spectral-btn ${config.infraredBlend >= 0.5 ? 'active' : ''}`}
+                  onClick={() => handleSetInfraredBlend(1.0)}
+                  title="JWST Infrared PAH View (I)"
+                >
+                  JWST
+                </button>
+              </div>
+
+              <div className="quality-pill-wrap" ref={qualityMenuRef}>
+                <button
+                  type="button"
+                  className={`quality-pill-btn ${qualityMenuOpen ? 'active' : ''}`}
+                  onClick={() => setQualityMenuOpen((prev) => !prev)}
+                  title="Star particle quality tier"
+                  aria-haspopup="menu"
+                  aria-expanded={qualityMenuOpen}
+                >
+                  <Sparkles size={11} />
+                  <span>
+                    {autoQuality
+                      ? `Auto · ${formatParticleCount(QUALITY_PARTICLE_COUNTS[tierFromStarCount(config.starCount)])}`
+                      : formatParticleCount(
+                          QUALITY_PARTICLE_COUNTS[tierFromStarCount(config.starCount)]
+                        )}
+                  </span>
+                  <ChevronDown size={11} />
+                </button>
+
+                {qualityMenuOpen && (
+                  <div
+                    className="quality-popover"
+                    role="menu"
+                    aria-label="Particle quality selector"
+                  >
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={autoQuality}
+                      className={`quality-menu-item ${autoQuality ? 'active' : ''}`}
+                      onClick={() => handleSetAutoQuality(true)}
+                    >
+                      <span>Auto</span>
+                      <span className="quality-menu-meta">FPS adaptive</span>
+                    </button>
+                    <div className="quality-menu-sep" />
+                    {QUALITY_TIERS.map((tier) => {
+                      const countLabel = `${Math.round(QUALITY_PARTICLE_COUNTS[tier] / 1000)}K`;
+                      const isSelected =
+                        !autoQuality && tierFromStarCount(config.starCount) === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isSelected}
+                          className={`quality-menu-item ${isSelected ? 'active' : ''}`}
+                          onClick={() => handleSelectQualityTier(tier)}
+                        >
+                          <span>{countLabel} stars</span>
+                          <span className="quality-menu-meta">
+                            {QUALITY_TIER_NOTES[tier]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>
