@@ -18,6 +18,7 @@ import {
   computeNfwDensitySim,
   erfApprox,
   G_SIM,
+  rotateByTilt,
   type GalaxyPotentialParams,
 } from './potentials';
 
@@ -35,6 +36,8 @@ export interface GalaxyCoreState {
   ay: number;
   az: number;
   massScale: number;
+  tiltX: number;
+  tiltZ: number;
   /** Effective dynamical core mass used for mutual core-core orbit */
   effectiveMass: number;
   potential: GalaxyPotentialParams;
@@ -188,38 +191,17 @@ export function computeCorePairMomentum(
   ];
 }
 
-function rotatePoint(
-  x: number,
-  y: number,
-  z: number,
-  tiltX: number,
-  tiltZ: number
-): [number, number, number] {
-  // Rotate around X, then Z
-  const cx = Math.cos(tiltX);
-  const sx = Math.sin(tiltX);
-  const y1 = y * cx - z * sx;
-  const z1 = y * sx + z * cx;
-
-  const cz = Math.cos(tiltZ);
-  const sz = Math.sin(tiltZ);
-  const x2 = x * cz - y1 * sz;
-  const y2 = x * sz + y1 * cz;
-  return [x2, y2, z1];
-}
-
 function populateGalaxyStars(
   state: NBodySandboxState,
   coreIndex: 0 | 1,
   startIdx: number,
   count: number,
   maxRadius: number,
-  tiltX: number,
-  tiltZ: number,
   seed: number
 ): void {
   const rng = createSeededRng(seed);
   const core = state.cores[coreIndex];
+  const { tiltX, tiltZ } = core;
   const bulgeCount = Math.floor(count * 0.16);
 
   for (let i = 0; i < count; i++) {
@@ -288,8 +270,8 @@ function populateGalaxyStars(
       bright = rng.range(0.32, 0.92);
     }
 
-    const [wx, wy, wz] = rotatePoint(lx, ly, lz, tiltX, tiltZ);
-    const [wvx, wvy, wvz] = rotatePoint(lvx, lvy, lvz, tiltX, tiltZ);
+    const [wx, wy, wz] = rotateByTilt(lx, ly, lz, tiltX, tiltZ);
+    const [wvx, wvy, wvz] = rotateByTilt(lvx, lvy, lvz, tiltX, tiltZ);
 
     state.positions[o3] = core.x + wx;
     state.positions[o3 + 1] = core.y + wy;
@@ -324,9 +306,25 @@ export function createMergerSandbox(options: {
 
   const primaryScale = 1.0;
   const companionScale = options.scenario === 'm51-flyby' ? 0.42 : 0.65;
+  const primaryTiltX = 0.08;
+  const primaryTiltZ = -0.05;
+  const companionTiltX = 0.48;
+  const companionTiltZ = 0.26;
 
-  const p0 = buildPotentialParams(dm, options.blackHoleMass, primaryScale);
-  const p1 = buildPotentialParams(dm, options.blackHoleMass * 0.7, companionScale);
+  const p0 = buildPotentialParams(
+    dm,
+    options.blackHoleMass,
+    primaryScale,
+    primaryTiltX,
+    primaryTiltZ
+  );
+  const p1 = buildPotentialParams(
+    dm,
+    options.blackHoleMass * 0.7,
+    companionScale,
+    companionTiltX,
+    companionTiltZ
+  );
 
   const m0 = computeEffectiveCoreMass(p0);
   const m1 = computeEffectiveCoreMass(p1);
@@ -371,6 +369,8 @@ export function createMergerSandbox(options: {
     ay: 0,
     az: 0,
     massScale: primaryScale,
+    tiltX: primaryTiltX,
+    tiltZ: primaryTiltZ,
     effectiveMass: m0,
     potential: p0,
   };
@@ -387,6 +387,8 @@ export function createMergerSandbox(options: {
     ay: 0,
     az: 0,
     massScale: companionScale,
+    tiltX: companionTiltX,
+    tiltZ: companionTiltZ,
     effectiveMass: m1,
     potential: p1,
   };
@@ -412,15 +414,13 @@ export function createMergerSandbox(options: {
   const primaryStars = Math.floor(starCount * (options.scenario === 'm51-flyby' ? 0.68 : 0.58));
   const companionStars = starCount - primaryStars;
 
-  populateGalaxyStars(state, 0, 0, primaryStars, 26.0, 0.08, -0.05, seed);
+  populateGalaxyStars(state, 0, 0, primaryStars, 26.0, seed);
   populateGalaxyStars(
     state,
     1,
     primaryStars,
     companionStars,
     options.scenario === 'm51-flyby' ? 16.5 : 21.0,
-    0.48,
-    0.26,
     seed + 7919
   );
 
@@ -441,7 +441,9 @@ export function updateSandboxDarkMatter(
     core.potential = buildPotentialParams(
       state.darkMatterHalo,
       core.id === 0 ? blackHoleMass : blackHoleMass * 0.7,
-      core.massScale
+      core.massScale,
+      core.tiltX,
+      core.tiltZ
     );
     core.effectiveMass = computeEffectiveCoreMass(core.potential);
   }
