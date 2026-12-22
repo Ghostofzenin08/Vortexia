@@ -46,6 +46,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: true,
       coreTemperatureK: 4400,
       armTemperatureK: 17500,
+      infraredBlend: 0.0,
     },
   },
   {
@@ -87,6 +88,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: true,
       coreTemperatureK: 4100,
       armTemperatureK: 15500,
+      infraredBlend: 0.0,
     },
   },
   {
@@ -95,7 +97,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
     subtitle: 'High-Contrast Starburst Arms · H-II Shock',
     badge: 'SA(s)bc',
     defaultCamera: {
-      position: [-14, 92, 66],
+      position: [-18, 98, 72],
       target: [0, 0, 0],
     },
     config: {
@@ -128,6 +130,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: true,
       coreTemperatureK: 4800,
       armTemperatureK: 21000,
+      infraredBlend: 0.0,
     },
   },
   {
@@ -169,6 +172,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: false,
       coreTemperatureK: 3900,
       armTemperatureK: 11000,
+      infraredBlend: 0.0,
     },
   },
   {
@@ -210,6 +214,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: true,
       coreTemperatureK: 3750,
       armTemperatureK: 22500,
+      infraredBlend: 0.0,
     },
   },
   {
@@ -251,6 +256,7 @@ export const GALAXY_PRESETS: GalaxyPreset[] = [
       diffractionSpikes: true,
       coreTemperatureK: 7200,
       armTemperatureK: 19500,
+      infraredBlend: 0.0,
     },
   },
 ];
