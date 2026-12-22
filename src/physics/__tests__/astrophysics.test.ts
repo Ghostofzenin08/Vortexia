@@ -10,7 +10,12 @@ import {
   temperatureToLinearColor,
 } from '../astrophysics';
 import { generateGalaxyData } from '../galaxyGenerator';
-import { GALAXY_PRESETS, getPresetById } from '../presets';
+import {
+  GALAXY_PRESETS,
+  getPresetById,
+  QUALITY_PARTICLE_COUNTS,
+  tierFromStarCount,
+} from '../presets';
 import { decodeConfigFromQuery, encodeConfigToQuery } from '../../utils/urlState';
 
 describe('Astrophysics & Blackbody Mapping', () => {
@@ -144,5 +149,28 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
     expect(decoded.agnJets).toBe(true);
     expect(decoded.densityWaveStrength).toBeCloseTo(0.45, 2);
     expect(decoded.infraredBlend).toBeCloseTo(0.75, 2);
+  });
+
+  it('maps 30K–340K quality tiers and omits n query parameter under auto quality', () => {
+    expect(QUALITY_PARTICLE_COUNTS.eco).toBe(30_000);
+    expect(QUALITY_PARTICLE_COUNTS.balanced).toBe(60_000);
+    expect(QUALITY_PARTICLE_COUNTS.performance).toBe(90_000);
+    expect(tierFromStarCount(30_000)).toBe('eco');
+    expect(tierFromStarCount(60_000)).toBe('balanced');
+    expect(tierFromStarCount(90_000)).toBe('performance');
+    expect(tierFromStarCount(190_000)).toBe('ultra');
+    expect(tierFromStarCount(340_000)).toBe('extreme');
+
+    const autoConfig = {
+      ...getPresetById('vortexia-grand').config,
+      starCount: 30_000,
+      infraredBlend: 1.0,
+    };
+    const autoQuery = encodeConfigToQuery(autoConfig, { omitStarCount: true });
+    expect(autoQuery).not.toContain('n=');
+    expect(autoQuery).toContain('ir=1');
+
+    const manualQuery = encodeConfigToQuery(autoConfig, { omitStarCount: false });
+    expect(manualQuery).toContain('n=30000');
   });
 });
