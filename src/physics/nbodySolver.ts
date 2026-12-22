@@ -31,6 +31,7 @@ import {
   rotateByTilt,
   type GalaxyPotentialParams,
 } from './potentials';
+import type { MergerPhaseId } from '../types/galaxy';
 
 export type MergerScenarioId = 'mw-andromeda' | 'm51-flyby';
 
@@ -696,4 +697,74 @@ export function getBarycenter(state: NBodySandboxState): [number, number, number
     (c0.y * c0.effectiveMass + c1.y * c1.effectiveMass) / mTot,
     (c0.z * c0.effectiveMass + c1.z * c1.effectiveMass) / mTot,
   ];
+}
+
+export interface MergerPhaseTracker {
+  phase: MergerPhaseId;
+  pericenterCount: number;
+  approaching: boolean;
+  localMinSep: number;
+  localMaxSep: number;
+}
+
+export function createMergerPhaseTracker(initialSepWorld = 46): MergerPhaseTracker {
+  return {
+    phase: 'approach',
+    pericenterCount: 0,
+    approaching: true,
+    localMinSep: initialSepWorld,
+    localMaxSep: initialSepWorld,
+  };
+}
+
+/**
+ * Classifies the live two-galaxy encounter phase using hysteresis around
+ * core separation minima (pericenter) and maxima (apocenter turnaround).
+ */
+export function advanceMergerPhaseTracker(
+  tracker: MergerPhaseTracker,
+  sepWorld: number,
+  simTime: number
+): MergerPhaseId {
+  if (simTime <= 0.05) {
+    tracker.phase = 'approach';
+    tracker.pericenterCount = 0;
+    tracker.approaching = true;
+    tracker.localMinSep = sepWorld;
+    tracker.localMaxSep = sepWorld;
+    return tracker.phase;
+  }
+
+  if (tracker.approaching) {
+    if (sepWorld < tracker.localMinSep) {
+      tracker.localMinSep = sepWorld;
+    } else if (sepWorld > tracker.localMinSep + 1.5 && tracker.localMinSep < 28) {
+      tracker.pericenterCount += 1;
+      tracker.approaching = false;
+      tracker.localMaxSep = sepWorld;
+    }
+  } else {
+    if (sepWorld > tracker.localMaxSep) {
+      tracker.localMaxSep = sepWorld;
+    } else if (sepWorld < tracker.localMaxSep - 1.5) {
+      tracker.approaching = true;
+      tracker.localMinSep = sepWorld;
+    }
+  }
+
+  if (
+    tracker.pericenterCount >= 2 ||
+    (tracker.pericenterCount >= 1 && tracker.approaching && sepWorld <= 18) ||
+    (simTime > 18 && sepWorld <= 9.0)
+  ) {
+    tracker.phase = 'coalescence';
+  } else if (tracker.pericenterCount >= 1) {
+    tracker.phase = 'tidal-tails';
+  } else if (sepWorld <= 22) {
+    tracker.phase = 'pericenter';
+  } else {
+    tracker.phase = 'approach';
+  }
+
+  return tracker.phase;
 }
