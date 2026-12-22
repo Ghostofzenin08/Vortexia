@@ -8,6 +8,7 @@ import type {
   GalaxyConfig,
   QualityTier,
   RecordAspectRatio,
+  SimTelemetry,
   SimulationMode,
 } from '../types/galaxy';
 import { RotationCurvePlot } from './RotationCurvePlot';
@@ -16,6 +17,7 @@ interface AstrophysicsLabProps {
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
   config: GalaxyConfig;
+  telemetry: SimTelemetry;
   glowEnabled: boolean;
   dustEnabled: boolean;
   nebulaEnabled: boolean;
@@ -76,6 +78,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   mode,
   mergerScenario,
   config,
+  telemetry,
   glowEnabled,
   dustEnabled,
   nebulaEnabled,
@@ -170,7 +173,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
         {/* Merger Sandbox Controls */}
         {mode === 'merger' && (
           <section className="lab-section">
-            <div className="lab-section-title">Leapfrog Merger Sandbox</div>
+            <div className="lab-section-title">Restricted N-Body Merger Sandbox</div>
             <div className="btn-row-2">
               <button
                 type="button"
@@ -197,8 +200,17 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 : 'Launch Rogue Black Hole (Plummer)'}
             </button>
             <p className="lab-note">
-              Fixed-step Velocity-Verlet (dt = 0.32 Myr) with Chandrasekhar dynamical
-              friction between galactic cores.
+              Toomre &amp; Toomre style restricted N-body (
+              {telemetry.starParticles.toLocaleString()} tracer stars +{' '}
+              {telemetry.backgroundParticles.toLocaleString()} background): stars feel both
+              galaxies (full Hernquist + MN + NFW) and rogue BHs, with no star-star
+              self-gravity.
+            </p>
+            <p className="lab-note">
+              Cores attract each other as softened point-like masses using 35% of the NFW
+              halo mass. Velocity-Verlet (dt = 0.32 Myr) is symplectic only with friction
+              off; Chandrasekhar friction removes energy. Rogue BHs pull stars one-way
+              without pulling back on the cores (momentum is not conserved while active).
             </p>
           </section>
         )}
@@ -222,6 +234,13 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   </button>
                 ))}
               </div>
+              <p className="lab-note">
+                Tier sets galactic stars ({telemetry.starParticles.toLocaleString()}). HUD
+                total ({telemetry.totalParticles.toLocaleString()}) also includes{' '}
+                {telemetry.nebulaParticles.toLocaleString()} nebulae,{' '}
+                {telemetry.dustParticles.toLocaleString()} dust, and{' '}
+                {telemetry.backgroundParticles.toLocaleString()} background stars.
+              </p>
             </section>
 
             <section className="lab-section">
@@ -295,6 +314,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   <span className="toggle-dot" />
                 </button>
               </div>
+              <p className="lab-note">
+                Rendered event horizon (R_s ≈ {telemetry.coreRadiusKpc.toFixed(2)} kpc) and
+                accretion disk are hugely enlarged (~10⁸–10⁹× physical scale) for visibility.
+              </p>
             </section>
 
             <section className="lab-section">
