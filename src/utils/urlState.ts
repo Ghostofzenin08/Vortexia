@@ -53,13 +53,17 @@ const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
   ir: 'infraredBlend',
 };
 
-export function encodeConfigToQuery(config: GalaxyConfig): string {
+export function encodeConfigToQuery(
+  config: GalaxyConfig,
+  options?: { omitStarCount?: boolean }
+): string {
   const basePreset = getPresetById(config.presetId);
   const params = new URLSearchParams();
   params.set('p', config.presetId);
 
   for (const [shortKey, prop] of Object.entries(SHORT_KEYS)) {
     if (prop === 'presetId') continue;
+    if (options?.omitStarCount && prop === 'starCount') continue;
     const current = config[prop];
     const baseline = basePreset.config[prop];
     if (current === baseline) continue;
