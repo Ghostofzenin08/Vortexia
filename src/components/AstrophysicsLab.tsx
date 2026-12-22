@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { Dices, Film, RotateCcw, Video, X } from 'lucide-react';
 import { DIRECTOR_RAILS } from '../engine/directorSplines';
 import type { MergerScenarioId } from '../physics/nbodySolver';
@@ -17,7 +17,8 @@ interface AstrophysicsLabProps {
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
   config: GalaxyConfig;
-  telemetry: SimTelemetry;
+  subscribeTelemetry: (listener: () => void) => () => void;
+  getTelemetrySnapshot: () => SimTelemetry;
   glowEnabled: boolean;
   dustEnabled: boolean;
   nebulaEnabled: boolean;
@@ -78,7 +79,8 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   mode,
   mergerScenario,
   config,
-  telemetry,
+  subscribeTelemetry,
+  getTelemetrySnapshot,
   glowEnabled,
   dustEnabled,
   nebulaEnabled,
@@ -98,6 +100,11 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onResetPreset,
   onClose,
 }) => {
+  const telemetry = useSyncExternalStore(
+    subscribeTelemetry,
+    getTelemetrySnapshot,
+    getTelemetrySnapshot
+  );
   const currentTier: QualityTier =
     config.starCount <= 115_000
       ? 'performance'
