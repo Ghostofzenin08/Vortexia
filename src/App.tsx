@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   Camera,
   Crosshair,
@@ -57,6 +64,53 @@ function formatParticleCount(n: number): string {
   return String(n);
 }
 
+interface TelemetryReadoutProps {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => SimTelemetry;
+}
+
+const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
+  ({ subscribe, getSnapshot }) => {
+    const telemetry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const extraParticles =
+      telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
+    const extraShortLabel =
+      telemetry.mode === 'merger'
+        ? 'bg'
+        : telemetry.dustParticles > 0
+          ? 'neb/dust/bg'
+          : 'neb/bg';
+    const particleBreakdownTitle =
+      telemetry.mode === 'merger'
+        ? `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} tracer stars + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`
+        : `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} stars + ${telemetry.nebulaParticles.toLocaleString()} nebulae${telemetry.dustParticles > 0 ? ` + ${telemetry.dustParticles.toLocaleString()} dust` : ''} + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`;
+
+    return (
+      <div className="telemetry-line">
+        <span>
+          <strong>{telemetry.fps}</strong> fps
+        </span>
+        <span title={particleBreakdownTitle}>
+          <strong>{formatParticleCount(telemetry.totalParticles)}</strong> pts
+          {extraParticles > 0 && (
+            <span className="telemetry-secondary telemetry-dim">
+              {' '}
+              ({formatParticleCount(telemetry.starParticles)}+
+              {formatParticleCount(extraParticles)} {extraShortLabel})
+            </span>
+          )}
+        </span>
+        <span className="telemetry-secondary">
+          <strong>{telemetry.simTimeMyr.toFixed(1)}</strong> Myr
+        </span>
+        <span className="telemetry-secondary">
+          <strong>{telemetry.cameraDistanceKpc.toFixed(1)}</strong> kpc
+        </span>
+      </div>
+    );
+  }
+);
+
 export function App(): React.ReactElement {
   const initialQuery = useMemo(() => new URLSearchParams(window.location.search), []);
   const initialConfig = useMemo(
@@ -80,7 +134,18 @@ export function App(): React.ReactElement {
   );
   const [mergerScenario, setMergerScenario] = useState<MergerScenarioId>('mw-andromeda');
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
-  const [telemetry, setTelemetry] = useState<SimTelemetry>(INITIAL_TELEMETRY);
+  const latestTelemetryRef = useRef<SimTelemetry>(INITIAL_TELEMETRY);
+  const telemetryListenersRef = useRef<Set<() => void>>(new Set());
+  const [contextLost, setContextLost] = useState(false);
+
+  const subscribeTelemetry = useCallback((listener: () => void) => {
+    telemetryListenersRef.current.add(listener);
+    return () => {
+      telemetryListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getTelemetrySnapshot = useCallback(() => latestTelemetryRef.current, []);
   const [paused, setPaused] = useState(false);
   const [glowEnabled, setGlowEnabled] = useState(true);
   const [dustEnabled, setDustEnabled] = useState(true);
@@ -170,14 +235,23 @@ export function App(): React.ReactElement {
       initialConfig,
       startCamera,
       {
-        onTelemetry: setTelemetry,
+        onTelemetry: (nextTelemetry: SimTelemetry) => {
+          latestTelemetryRef.current = nextTelemetry;
+          setContextLost((prev) =>
+            prev === nextTelemetry.contextLost ? prev : nextTelemetry.contextLost
+          );
+          telemetryListenersRef.current.forEach((listener) => listener());
+        },
         onError: setWebglError,
+        allowStartupAutoTier: !initialQuery.has('n'),
         onAutoTierChange: (tier: QualityTier, reason: string) => {
           setConfig((prev) => ({
             ...prev,
             starCount: QUALITY_PARTICLE_COUNTS[tier],
           }));
-          showToast(reason);
+          if (reason) {
+            showToast(reason);
+          }
         },
         onDirectorFinished: () => {
           setActiveRail(null);
@@ -573,19 +647,6 @@ export function App(): React.ReactElement {
     ]
   );
 
-  const extraParticles =
-    telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
-  const extraShortLabel =
-    telemetry.mode === 'merger'
-      ? 'bg'
-      : telemetry.dustParticles > 0
-        ? 'neb/dust/bg'
-        : 'neb/bg';
-  const particleBreakdownTitle =
-    telemetry.mode === 'merger'
-      ? `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} tracer stars + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`
-      : `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} stars + ${telemetry.nebulaParticles.toLocaleString()} nebulae${telemetry.dustParticles > 0 ? ` + ${telemetry.dustParticles.toLocaleString()} dust` : ''} + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`;
-
   const stageAspectClass =
     aspectRatio === '16:9'
       ? 'aspect-16-9'
@@ -599,13 +660,13 @@ export function App(): React.ReactElement {
         <canvas ref={canvasRef} className="vortexia-canvas" />
       </div>
 
-      {(webglError || telemetry.contextLost) && (
+      {(webglError || contextLost) && (
         <div className="error-banner">
           <div className="brand-wordmark">
-            {telemetry.contextLost ? 'WebGL Context Lost' : 'WebGL Unavailable'}
+            {contextLost ? 'WebGL Context Lost' : 'WebGL Unavailable'}
           </div>
           <p style={{ color: 'var(--text-secondary)', fontSize: 13, maxWidth: 380 }}>
-            {telemetry.contextLost
+            {contextLost
               ? 'GPU context was interrupted. Waiting for automatic driver recovery...'
               : webglError}
           </p>
@@ -641,27 +702,10 @@ export function App(): React.ReactElement {
           <div className="minimal-bar hud-interactive">
             <span className="brand-wordmark">Vortexia</span>
             <span className="bar-divider" />
-            <div className="telemetry-line">
-              <span>
-                <strong>{telemetry.fps}</strong> fps
-              </span>
-              <span title={particleBreakdownTitle}>
-                <strong>{formatParticleCount(telemetry.totalParticles)}</strong> pts
-                {extraParticles > 0 && (
-                  <span className="telemetry-secondary telemetry-dim">
-                    {' '}
-                    ({formatParticleCount(telemetry.starParticles)}+
-                    {formatParticleCount(extraParticles)} {extraShortLabel})
-                  </span>
-                )}
-              </span>
-              <span className="telemetry-secondary">
-                <strong>{telemetry.simTimeMyr.toFixed(1)}</strong> Myr
-              </span>
-              <span className="telemetry-secondary">
-                <strong>{telemetry.cameraDistanceKpc.toFixed(1)}</strong> kpc
-              </span>
-            </div>
+            <TelemetryReadout
+              subscribe={subscribeTelemetry}
+              getSnapshot={getTelemetrySnapshot}
+            />
           </div>
 
           <div className="toolbar-bar hud-interactive">
@@ -776,7 +820,8 @@ export function App(): React.ReactElement {
             mode={mode}
             mergerScenario={mergerScenario}
             config={config}
-            telemetry={telemetry}
+            subscribeTelemetry={subscribeTelemetry}
+            getTelemetrySnapshot={getTelemetrySnapshot}
             glowEnabled={glowEnabled}
             dustEnabled={dustEnabled}
             nebulaEnabled={nebulaEnabled}
