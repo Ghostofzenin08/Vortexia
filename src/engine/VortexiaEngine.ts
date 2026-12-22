@@ -15,11 +15,14 @@ import {
   type ParticleAttributeBuffers,
 } from '../physics/galaxyGenerator';
 import {
+  advanceMergerPhaseTracker,
+  createMergerPhaseTracker,
   createMergerSandbox,
   getBarycenter,
   spawnRogueBlackHole,
   stepVelocityVerlet,
   updateSandboxDarkMatter,
+  type MergerPhaseTracker,
   type MergerScenarioId,
   type NBodySandboxState,
 } from '../physics/nbodySolver';
@@ -29,7 +32,7 @@ import {
   SIM_TIME_TO_MYR,
   WORLD_TO_KPC,
 } from '../physics/potentials';
-import { QUALITY_PARTICLE_COUNTS } from '../physics/presets';
+import { QUALITY_PARTICLE_COUNTS, tierFromStarCount } from '../physics/presets';
 import {
   AGN_JET_FRAGMENT_SHADER,
   AGN_JET_VERTEX_SHADER,
@@ -170,12 +173,6 @@ function morphologyToMode(morphology: GalaxyMorphology): number {
   return 0.0;
 }
 
-function tierFromStarCount(starCount: number): QualityTier {
-  if (starCount <= 115_000) return 'performance';
-  if (starCount >= 260_000) return 'extreme';
-  return 'ultra';
-}
-
 export class VortexiaEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly callbacks: EngineCallbacks;
@@ -246,6 +243,7 @@ export class VortexiaEngine {
   private sandboxBarycenter = new THREE.Vector3(0, 0, 0);
   private sandboxRogueCount = 0;
   private sandboxAccumulator = 0;
+  private mergerPhaseTracker: MergerPhaseTracker = createMergerPhaseTracker(46);
 
   // Interactive Rogue Black Hole launch state
   private rogueLaunchArmed = false;
@@ -272,6 +270,7 @@ export class VortexiaEngine {
   private currentFps = 60;
   private lowFpsSeconds = 0;
   private warmupSeconds = 0;
+  private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
   private lastTelemetryTimeMs = 0;
   private rafId: number | null = null;
@@ -301,14 +300,17 @@ export class VortexiaEngine {
     }
 
     // Apply capability-driven mobile/integrated GPU tier on startup (unless ?n= explicitly overrides)
+    this.autoQuality = this.callbacks.allowStartupAutoTier !== false;
+    this.syncSandboxStarBudgetForTier(tierFromStarCount(this.config.starCount));
     if (this.capabilities.isMobileOrLowEnd) {
-      this.sandboxStarCount = 26_000;
+      const recTier = this.capabilities.recommendedTier;
+      this.syncSandboxStarBudgetForTier(recTier);
       if (
-        this.callbacks.allowStartupAutoTier !== false &&
-        this.config.starCount > QUALITY_PARTICLE_COUNTS.performance
+        this.autoQuality &&
+        this.config.starCount > QUALITY_PARTICLE_COUNTS[recTier]
       ) {
-        this.config.starCount = QUALITY_PARTICLE_COUNTS.performance;
-        this.callbacks.onAutoTierChange('performance', '');
+        this.config.starCount = QUALITY_PARTICLE_COUNTS[recTier];
+        this.callbacks.onAutoTierChange(recTier, '');
       }
     }
 
@@ -676,7 +678,7 @@ export class VortexiaEngine {
         uDiskIntensity: { value: 1.15 },
         uLensingOpacity: { value: 1.0 },
         uCoreReveal: { value: 0.0 },
-        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 96.0 : 132.0 },
+        uMaxSteps: { value: this.getBlackHoleMaxSteps() },
       },
       transparent: true,
       depthWrite: false,
@@ -1091,6 +1093,7 @@ export class VortexiaEngine {
     this.sandboxSimTime = 0;
     this.sandboxRogueCount = 0;
     this.sandboxAccumulator = 0;
+    this.mergerPhaseTracker = createMergerPhaseTracker(scenario === 'm51-flyby' ? 42.4 : 46.8);
     this.updateRogueMarkers([]);
     if (this.coreMarkers && this.coreHaloMats) {
       const compBound = scenario === 'm51-flyby' ? 9.2 : 11.5;
@@ -1158,6 +1161,8 @@ export class VortexiaEngine {
     );
     const c0 = this.fallbackSandbox.cores[0];
     const c1 = this.fallbackSandbox.cores[1];
+    const initSep = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
+    this.mergerPhaseTracker = createMergerPhaseTracker(initSep);
     this.updateCoreMarkers([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z]);
     this.emitTelemetryNow();
   }
@@ -1173,6 +1178,12 @@ export class VortexiaEngine {
         msg.particleKind
       );
       this.sandboxSimTime = msg.simTime;
+      const initSep = Math.hypot(
+        msg.cores[3] - msg.cores[0],
+        msg.cores[4] - msg.cores[1],
+        msg.cores[5] - msg.cores[2]
+      );
+      this.mergerPhaseTracker = createMergerPhaseTracker(initSep);
       this.updateCoreMarkers(msg.cores);
       this.sandboxBarycenter.set(...msg.barycenter);
       this.workerBusy = false;
@@ -1252,6 +1263,11 @@ export class VortexiaEngine {
     this.sandboxCore0Pos.set(cores[0], cores[1], cores[2]);
     this.sandboxCore1Pos.set(cores[3], cores[4], cores[5]);
     this.sandboxCoreSep = this.sandboxCore0Pos.distanceTo(this.sandboxCore1Pos);
+    advanceMergerPhaseTracker(
+      this.mergerPhaseTracker,
+      this.sandboxCoreSep,
+      this.sandboxSimTime
+    );
 
     if (this.coreMarkers && this.coreHaloMats) {
       this.coreMarkers[0].position.copy(this.sandboxCore0Pos);
@@ -1440,8 +1456,72 @@ export class VortexiaEngine {
 
   // --- Configuration, Camera & Director Controls ---
 
+  private syncSandboxStarBudgetForTier(tier: QualityTier): void {
+    if (tier === 'eco') {
+      this.sandboxStarCount = 18_000;
+    } else if (tier === 'balanced' || this.capabilities.isMobileDevice) {
+      this.sandboxStarCount = 26_000;
+    } else if (tier === 'performance' || this.capabilities.isMobileOrLowEnd) {
+      this.sandboxStarCount = 34_000;
+    } else {
+      this.sandboxStarCount = 48_000;
+    }
+  }
+
+  private getVolumetricRaySteps(isInteractiveDragging = false): number {
+    const tier = tierFromStarCount(this.config.starCount);
+    if (tier === 'eco' || tier === 'balanced') return 8.0;
+    if (
+      isInteractiveDragging ||
+      this.capabilities.isMobileOrLowEnd ||
+      tier === 'performance'
+    ) {
+      return 10.0;
+    }
+    return 14.0;
+  }
+
+  private getBlackHoleMaxSteps(): number {
+    const tier = tierFromStarCount(this.config.starCount);
+    if (tier === 'eco') return 76.0;
+    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 92.0;
+    return 132.0;
+  }
+
+  public setAutoQualityEnabled(enabled: boolean): void {
+    this.autoQuality = enabled;
+    this.lowFpsSeconds = 0;
+    if (enabled) {
+      this.adaptiveResolutionScale = 1.0;
+      const targetTier = this.capabilities.recommendedTier;
+      const targetCount = QUALITY_PARTICLE_COUNTS[targetTier];
+      this.syncSandboxStarBudgetForTier(targetTier);
+      if (this.config.starCount !== targetCount) {
+        this.config.starCount = targetCount;
+        if (this.mode === 'observatory') {
+          this.rebuildGalaxyGeometry();
+        } else {
+          this.initMergerSimulation(this.sandboxScenario);
+        }
+        this.callbacks.onAutoTierChange(targetTier, '');
+      }
+      this.handleResize();
+    }
+    this.syncUniforms();
+    this.emitTelemetryNow();
+  }
+
   public updateConfig(nextConfig: GalaxyConfig, requiresRebuild: boolean): void {
+    const starCountChanged = nextConfig.starCount !== this.config.starCount;
     this.config = { ...nextConfig };
+    if (starCountChanged) {
+      this.syncSandboxStarBudgetForTier(tierFromStarCount(this.config.starCount));
+      this.adaptiveResolutionScale = 1.0;
+      this.handleResize();
+      if (this.mode === 'merger') {
+        this.initMergerSimulation(this.sandboxScenario);
+      }
+    }
     if (requiresRebuild) {
       this.rebuildGalaxyGeometry();
     }
@@ -1498,6 +1578,7 @@ export class VortexiaEngine {
   ): void {
     if (!this.camera || !this.controls) return;
     this.directorTrack = null;
+    this.cameraMode = 'orbit';
     this.flight = {
       startTimeMs: performance.now(),
       durationMs,
@@ -1515,9 +1596,9 @@ export class VortexiaEngine {
     }
     this.envCubeDirty = true;
     const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
-    this.cameraMode = 'core';
     // Frame cleanly outside the 10.8 R_s accretion disk so shadow, Einstein ring, and beaming read crisply
     this.flyTo([5.6 * m, 2.1 * m, 8.6 * m], [0, 0, 0], 1450);
+    this.cameraMode = 'core';
   }
 
   public startDirectorRail(railId: DirectorRailId): void {
@@ -1575,9 +1656,6 @@ export class VortexiaEngine {
       this.updateDiskMap(false);
       const [cr, cg, cb] = temperatureToLinearColor(this.config.coreTemperatureK, 1.15);
       const [ar, ag, ab] = temperatureToLinearColor(this.config.armTemperatureK, 1.25);
-      const isPerf =
-        this.capabilities.isMobileOrLowEnd ||
-        tierFromStarCount(this.config.starCount) === 'performance';
 
       setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
       setUniform(this.galaxyVolumeMat, 'uGalaxyRadius', this.config.galaxyRadius);
@@ -1601,7 +1679,7 @@ export class VortexiaEngine {
         ag,
         ab
       );
-      setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerf ? 10.0 : 14.0);
+      setUniform(this.galaxyVolumeMat, 'uRaySteps', this.getVolumetricRaySteps(this.isDragging));
       setUniform(this.galaxyVolumeMat, 'uInfraredBlend', this.config.infraredBlend);
       setUniform(
         this.galaxyVolumeMat,
@@ -1624,6 +1702,7 @@ export class VortexiaEngine {
       this.bloomPass.strength = this.glowEnabled ? this.config.bloomStrength : 0.0;
     }
     setUniform(this.jetMat, 'uJetIntensity', this.config.jetIntensity);
+    setUniform(this.blackHoleMat, 'uMaxSteps', this.getBlackHoleMaxSteps());
     setUniform(
       this.blackHoleMat,
       'uDiskIntensity',
@@ -1645,8 +1724,15 @@ export class VortexiaEngine {
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
     const rawDpr = window.devicePixelRatio || 1;
-    const baseCap = Math.min(rawDpr, this.capabilities.isMobileOrLowEnd ? 1.35 : 1.55);
-    const pixelRatio = Math.max(0.85, baseCap * this.adaptiveResolutionScale);
+    const baseCap = Math.min(
+      rawDpr,
+      this.capabilities.isMobileDevice
+        ? 1.2
+        : this.capabilities.isMobileOrLowEnd
+          ? 1.35
+          : 1.55
+    );
+    const pixelRatio = Math.max(0.6, baseCap * this.adaptiveResolutionScale);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -1707,6 +1793,9 @@ export class VortexiaEngine {
       solarCircleVelocityKms: v8,
       mode: this.mode,
       activeTier: tierFromStarCount(this.config.starCount),
+      autoQuality: this.autoQuality,
+      coreSeparationKpc: Number((this.sandboxCoreSep * WORLD_TO_KPC).toFixed(1)),
+      mergerPhase: this.mergerPhaseTracker.phase,
       rogueCount: this.sandboxRogueCount,
       contextLost: this.contextLost,
     });
@@ -1731,36 +1820,52 @@ export class VortexiaEngine {
       this.fpsAccumulator = 0;
 
       if (
-        this.warmupSeconds >= 1.5 &&
+        this.autoQuality &&
+        this.warmupSeconds >= 1.4 &&
         !this.paused &&
         !document.hidden &&
         this.currentFps > 0 &&
-        this.currentFps < 34
+        this.currentFps < 28
       ) {
         this.lowFpsSeconds++;
-        if (this.adaptiveResolutionScale > 0.72 && this.lowFpsSeconds >= 2) {
+        const currentTier = tierFromStarCount(this.config.starCount);
+        const severeLag = this.currentFps < 18;
+
+        if (this.mode === 'observatory' && this.lowFpsSeconds >= 2 && currentTier !== 'eco') {
+          this.lowFpsSeconds = 0;
+          let nextTier: QualityTier = currentTier;
+          if (currentTier === 'extreme') {
+            nextTier = severeLag ? 'performance' : 'ultra';
+          } else if (currentTier === 'ultra') {
+            nextTier = severeLag ? 'balanced' : 'performance';
+          } else if (currentTier === 'performance') {
+            nextTier = severeLag ? 'eco' : 'balanced';
+          } else if (currentTier === 'balanced') {
+            nextTier = 'eco';
+          }
+
+          if (nextTier !== currentTier) {
+            this.config.starCount = QUALITY_PARTICLE_COUNTS[nextTier];
+            this.syncSandboxStarBudgetForTier(nextTier);
+            if (severeLag && this.adaptiveResolutionScale > 0.78) {
+              this.adaptiveResolutionScale = 0.78;
+              this.handleResize();
+            }
+            this.rebuildGalaxyGeometry();
+            this.syncUniforms();
+            const kLabel = `${Math.round(QUALITY_PARTICLE_COUNTS[nextTier] / 1000)}K`;
+            this.callbacks.onAutoTierChange(
+              nextTier,
+              `Auto quality stepped down to ${kLabel} stars`
+            );
+          }
+        } else if (this.lowFpsSeconds >= 2 && this.adaptiveResolutionScale > 0.62) {
           this.lowFpsSeconds = 0;
           this.adaptiveResolutionScale = Math.max(
-            0.7,
-            Number((this.adaptiveResolutionScale - 0.15).toFixed(2))
+            0.62,
+            Number((this.adaptiveResolutionScale - 0.16).toFixed(2))
           );
           this.handleResize();
-        } else if (
-          this.mode === 'observatory' &&
-          this.currentFps < 26 &&
-          this.lowFpsSeconds >= 3
-        ) {
-          this.lowFpsSeconds = 0;
-          const currentTier = tierFromStarCount(this.config.starCount);
-          if (currentTier === 'extreme') {
-            this.config.starCount = QUALITY_PARTICLE_COUNTS.ultra;
-            this.rebuildGalaxyGeometry();
-            this.callbacks.onAutoTierChange('ultra', 'FPS watchdog stepped down to 190K');
-          } else if (currentTier === 'ultra') {
-            this.config.starCount = QUALITY_PARTICLE_COUNTS.performance;
-            this.rebuildGalaxyGeometry();
-            this.callbacks.onAutoTierChange('performance', 'FPS watchdog stepped down to 90K');
-          }
         }
       } else {
         this.lowFpsSeconds = 0;
@@ -1907,13 +2012,9 @@ export class VortexiaEngine {
       setUniform(mat, 'uTime', this.simTime);
       setUniform(mat, 'uCoreExposure', coreExposure);
     }
-    const isPerfSteps =
-      this.isDragging ||
-      this.capabilities.isMobileOrLowEnd ||
-      tierFromStarCount(this.config.starCount) === 'performance';
     setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
     setUniform(this.galaxyVolumeMat, 'uCoreReveal', coreReveal);
-    setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerfSteps ? 10.0 : 14.0);
+    setUniform(this.galaxyVolumeMat, 'uRaySteps', this.getVolumetricRaySteps(this.isDragging));
     setUniform(this.bgMaterial, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uCoreReveal', coreReveal);
