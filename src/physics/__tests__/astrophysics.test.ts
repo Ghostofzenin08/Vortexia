@@ -11,6 +11,10 @@ import {
 } from '../astrophysics';
 import { generateGalaxyData } from '../galaxyGenerator';
 import {
+  evaluateLandmarkWorldPosition,
+  getLandmarksForPreset,
+} from '../landmarks';
+import {
   GALAXY_PRESETS,
   getPresetById,
   QUALITY_PARTICLE_COUNTS,
@@ -172,5 +176,32 @@ describe('Galaxy Particle Generator & URL Serialization', () => {
 
     const manualQuery = encodeConfigToQuery(autoConfig, { omitStarCount: false });
     expect(manualQuery).toContain('n=30000');
+  });
+
+  it('evaluates finite co-rotating 3D landmark positions for all presets and Core Dive', () => {
+    for (const preset of GALAXY_PRESETS) {
+      const landmarks = getLandmarksForPreset(preset.id, false);
+      expect(landmarks.length).toBeGreaterThanOrEqual(2);
+      for (const lm of landmarks) {
+        const [x0, y0, z0] = evaluateLandmarkWorldPosition(lm, preset.config, 0);
+        const [x1, y1, z1] = evaluateLandmarkWorldPosition(lm, preset.config, 12);
+        expect(Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(z0)).toBe(true);
+        expect(Number.isFinite(x1) && Number.isFinite(y1) && Number.isFinite(z1)).toBe(true);
+        if (lm.anchor === 'spiral-arm' || lm.anchor === 'ngc-5195') {
+          expect(Math.hypot(x1 - x0, z1 - z0)).toBeGreaterThan(0.5);
+        }
+      }
+    }
+
+    const coreLandmarks = getLandmarksForPreset('vortexia-grand', true);
+    expect(coreLandmarks.length).toBeGreaterThanOrEqual(3);
+    for (const lm of coreLandmarks) {
+      const [x, y, z] = evaluateLandmarkWorldPosition(
+        lm,
+        getPresetById('vortexia-grand').config,
+        0
+      );
+      expect(Math.hypot(x, y, z)).toBeGreaterThan(0.5);
+    }
   });
 });
