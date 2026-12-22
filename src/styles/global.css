@@ -76,6 +76,202 @@ body,
   cursor: grabbing;
 }
 
+/* Draggable Optical <-> JWST Live Split-Screen Wipe */
+.split-wipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0.55) 50%,
+    rgba(255, 255, 255, 0.12)
+  );
+  z-index: 16;
+  pointer-events: none;
+}
+
+.split-wipe-handle {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--border-active);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+.split-wipe-handle:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+.split-wipe-tag {
+  position: absolute;
+  top: 22%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(8, 10, 15, 0.72);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.split-wipe-left {
+  right: 22px;
+}
+
+.split-wipe-right {
+  left: 22px;
+  color: #fdba74;
+}
+
+/* Interactive 3D Star & Landmark Pins */
+.landmark-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.landmark-pin {
+  position: absolute;
+  transform: translate(-5px, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: opacity 150ms ease, color 150ms ease;
+}
+
+.landmark-pin:hover,
+.landmark-pin.active {
+  color: var(--text-primary);
+}
+
+.landmark-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+  background: #f8fafc;
+}
+
+.landmark-dot.cat-core {
+  background: #fbbf24;
+  box-shadow: 0 0 9px rgba(251, 191, 36, 0.85);
+}
+
+.landmark-dot.cat-star {
+  background: #93c5fd;
+  box-shadow: 0 0 9px rgba(147, 197, 253, 0.85);
+}
+
+.landmark-dot.cat-nebula {
+  background: #fb7185;
+  box-shadow: 0 0 9px rgba(251, 113, 133, 0.85);
+}
+
+.landmark-dot.cat-companion {
+  background: #fcd34d;
+  box-shadow: 0 0 9px rgba(252, 211, 77, 0.85);
+}
+
+.landmark-dot.cat-ring,
+.landmark-dot.cat-jet {
+  background: #67e8f9;
+  box-shadow: 0 0 9px rgba(103, 232, 249, 0.85);
+}
+
+.landmark-label {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(8, 10, 15, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  backdrop-filter: blur(4px);
+}
+
+.landmark-pin:hover .landmark-label,
+.landmark-pin.active .landmark-label {
+  background: var(--surface-panel);
+  border-color: var(--border-active);
+  color: var(--text-primary);
+}
+
+.landmark-card {
+  position: absolute;
+  top: 56px;
+  left: 14px;
+  z-index: 24;
+  width: min(300px, calc(100vw - 28px));
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-active);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.landmark-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.landmark-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.landmark-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #93c5fd;
+}
+
+.landmark-card-body {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
 .hud-layer {
   position: absolute;
   inset: 0;
@@ -1032,6 +1228,22 @@ body,
   .toast-banner {
     top: 48px;
     max-width: calc(100vw - 16px);
+  }
+
+  .landmark-label {
+    font-size: 9px;
+    padding: 2px 5px;
+  }
+
+  .landmark-card {
+    top: 48px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+
+  .split-wipe-tag {
+    display: none;
   }
 
   .bottom-hud-stack {
