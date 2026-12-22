@@ -12,6 +12,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Dive to Black Hole Core', 'C'],
   ['Toggle Bloom', 'G'],
   ['Toggle Dust Lanes', 'D'],
+  ['Toggle Optical / JWST Infrared', 'I'],
   ['Hide / Show HUD', 'H'],
   ['Record Clean WebM Video', 'V'],
   ['Capture PNG Frame', 'P'],
