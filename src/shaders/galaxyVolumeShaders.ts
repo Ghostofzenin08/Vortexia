@@ -114,6 +114,58 @@ export const DISK_DUST_COMMON_GLSL = /* glsl */ `
   }
 `;
 
+export const DISK_MAP_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vDiskUv;
+
+  void main() {
+    vDiskUv = position.xy * 0.5 + 0.5;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+export const DISK_MAP_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform float uGalaxyRadius;
+  uniform float uBulgeRadius;
+  uniform float uNumArms;
+  uniform float uPitchK;
+  uniform float uMorphologyMode;
+  uniform float uMapDiameter;
+
+  varying vec2 vDiskUv;
+
+  ${DISK_DUST_COMMON_GLSL}
+
+  void main() {
+    vec2 coXZ = (vDiskUv - 0.5) * uMapDiameter;
+    float r = length(coXZ);
+
+    float dust2D = sampleDiskDustDensity(
+      coXZ,
+      uGalaxyRadius,
+      uBulgeRadius,
+      uNumArms,
+      uPitchK,
+      0.0,
+      uMorphologyMode
+    );
+    float cloudTex = noise2Dust(coXZ * 0.24);
+    float knotMask = smoothstep(0.58, 0.86, noise2Dust(coXZ * 0.38 + vec2(4.3, -2.9)));
+
+    float theta = atan(coXZ.y, coXZ.x);
+    float logTerm = uPitchK * log(1.0 + r / max(uBulgeRadius * 0.65, 2.2));
+    float armWave = 0.5 + 0.5 * cos(uNumArms * (theta - logTerm));
+
+    gl_FragColor = vec4(
+      clamp(dust2D / 4.5, 0.0, 1.0),
+      clamp(cloudTex, 0.0, 1.0),
+      clamp(knotMask, 0.0, 1.0),
+      clamp(armWave, 0.0, 1.0)
+    );
+  }
+`;
+
 export const GALAXY_VOLUME_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldPos;
 
@@ -147,6 +199,9 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSchwarzschildR;
   uniform float uBlackHoleBoundR;
   uniform float uInfraredBlend;
+  uniform sampler2D uDiskMap;
+  uniform float uHasDiskMap;
+  uniform float uInvMapDiameter;
 
   varying vec3 vWorldPos;
 
@@ -324,17 +379,36 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           float vertDust = sech2(p.y / dustScaleH);
           float outerFade = smoothstep(1.05, 0.72, rNorm);
 
+          vec2 coXZ = vec2(p.x * patCos + p.z * patSin, -p.x * patSin + p.z * patCos);
           float dust2D = 0.0;
-          if (uDustOpacity > 0.01 && vertDust > 0.01) {
-            dust2D = sampleDiskDustDensity(
-              p.xz,
-              uGalaxyRadius,
-              uBulgeRadius,
-              uNumArms,
-              uPitchK,
-              patternAngle,
-              uMorphologyMode
-            );
+          float cloudTex = 0.5;
+          float knotMask = 0.0;
+          float armWave = 0.5;
+
+          if (uHasDiskMap > 0.5) {
+            vec2 dUv = clamp(coXZ * uInvMapDiameter + 0.5, 0.002, 0.998);
+            vec4 dSample = texture2D(uDiskMap, dUv);
+            dust2D = (uDustOpacity > 0.01 && vertDust > 0.01) ? dSample.r * 4.5 : 0.0;
+            cloudTex = dSample.g;
+            knotMask = dSample.b;
+            armWave = dSample.a;
+          } else {
+            if (uDustOpacity > 0.01 && vertDust > 0.01) {
+              dust2D = sampleDiskDustDensity(
+                p.xz,
+                uGalaxyRadius,
+                uBulgeRadius,
+                uNumArms,
+                uPitchK,
+                patternAngle,
+                uMorphologyMode
+              );
+            }
+            cloudTex = noise2Dust(coXZ * 0.24);
+            knotMask = smoothstep(0.58, 0.86, noise2Dust(coXZ * 0.38 + vec2(4.3, -2.9)));
+            float theta = atan(p.z, p.x);
+            float logTerm = uPitchK * log(1.0 + r / max(uBulgeRadius * 0.65, 2.2));
+            armWave = 0.5 + 0.5 * cos(uNumArms * (theta - logTerm - patternAngle));
           }
 
           // Subtle diffuse unresolved stellar disk & spiral continuum (avoids milky airbrushed look)
@@ -348,21 +422,11 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           } else if (uMorphologyMode > 1.5 && uMorphologyMode < 2.5) {
             float ring = exp(-pow((rNorm - 0.66) / 0.10, 2.0));
             diskBase = ring * 0.65 * vertDisk * outerFade;
-            vec2 rotXZ = vec2(p.x * patCos + p.z * patSin, -p.x * patSin + p.z * patCos);
-            float ringKnot = smoothstep(0.52, 0.84, noise2Dust(rotXZ * 0.34));
-            hiiSignal = ring * 0.34 * ringKnot * vertDisk;
+            hiiSignal = ring * 0.34 * knotMask * vertDisk;
           } else {
-            float theta = atan(p.z, p.x);
-            float logTerm = uPitchK * log(1.0 + r / max(uBulgeRadius * 0.65, 2.2));
-            float phase = theta - logTerm - patternAngle;
-            float armWave = 0.5 + 0.5 * cos(uNumArms * phase);
             float ridge = pow(armWave, 2.8);
-            // Co-rotating cloud clumpiness & localized H-II knots (no smooth pink ribbon)
-            vec2 rotXZ = vec2(p.x * patCos + p.z * patSin, -p.x * patSin + p.z * patCos);
-            float cloudTex = noise2Dust(rotXZ * 0.24);
             float clump = 0.40 + 0.88 * cloudTex;
             armMod = 0.10 + 1.38 * ridge * clump;
-            float knotMask = smoothstep(0.58, 0.86, noise2Dust(rotXZ * 0.38 + vec2(4.3, -2.9)));
             hiiSignal = pow(armWave, 7.0) * exp(-rNorm * 1.30) * vertDisk * outerFade * knotMask * (0.45 + 0.75 * cloudTex);
           }
 
