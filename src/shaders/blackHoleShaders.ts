@@ -107,8 +107,8 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float density = mix(plasmaA, plasmaB, 0.45) * spiralFilaments;
 
     // Shakura-Sunyaev radial temperature profile: hot white-gold ISCO -> fiery amber -> deep crimson outer edge
-    float innerRamp = smoothstep(rIsco, rIsco + 0.42, r);
-    float outerFade = pow(1.0 - tRad, 2.15) * smoothstep(rOut, rOut - 1.8, r);
+    float innerRamp = smoothstep(rIsco, rIsco + 0.32, r);
+    float outerFade = pow(1.0 - tRad, 2.2) * smoothstep(rOut, rOut - 1.8, r);
     float ssFactor = pow(rIsco / r, 0.75) * pow(max(1.0 - sqrt(rIsco / r) * 0.90, 0.06), 0.25);
     float T_emit = 10800.0 * ssFactor;
 
@@ -284,10 +284,10 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
 
     // Razor-sharp incandescent Einstein photon ring strictly on escaping rays grazing r_photon = 1.5 R_s (u = 0.667)
     float photonRim =
-      exp(-pow((uMax - 0.667) * 48.0, 2.0)) *
-      smoothstep(2.9, 4.5, phi) *
+      exp(-pow((uMax - 0.667) * 85.0, 2.0)) *
+      smoothstep(3.2, 4.8, phi) *
       transmittance;
-    vec3 photonRingGlow = vec3(1.0, 0.34, 0.05) * photonRim * uDiskIntensity * 4.2;
+    vec3 photonRingGlow = vec3(1.0, 0.42, 0.08) * photonRim * uDiskIntensity * 5.8;
 
     // Compute exact deflected escape direction for background starfield lensing
     vec3 rHatEnd = cos(phi) * e1 + sin(phi) * e2;
@@ -301,7 +301,7 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     }
 
     float edgeFeather = smoothstep(1.0, 0.68, boundRatio);
-    float lensingWeight = smoothstep(0.03, 0.24, deflection) * edgeFeather * uLensingOpacity;
+    float lensingWeight = smoothstep(0.05, 0.28, deflection) * edgeFeather * uLensingOpacity;
 
     float diskOpacity = 1.0 - transmittance;
     float rawAlpha = clamp(max(diskOpacity, max(lensingWeight, photonRim * 0.65)), 0.0, 1.0);
