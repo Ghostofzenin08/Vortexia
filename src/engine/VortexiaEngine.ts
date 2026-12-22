@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import {
   clamp,
   computePitchK,
+  temperatureToLinearColor,
 } from '../physics/astrophysics';
 import {
   generateGalaxyData,
@@ -36,6 +37,12 @@ import {
   BLACK_HOLE_RAYMARCH_VERTEX_SHADER,
 } from '../shaders/blackHoleShaders';
 import {
+  DEEP_SPACE_DOME_FRAGMENT_SHADER,
+  DEEP_SPACE_DOME_VERTEX_SHADER,
+  DISTANT_GALAXY_FRAGMENT_SHADER,
+  DISTANT_GALAXY_VERTEX_SHADER,
+} from '../shaders/deepSpaceShaders';
+import {
   BACKGROUND_FRAGMENT_SHADER,
   BACKGROUND_VERTEX_SHADER,
   DUST_FRAGMENT_SHADER,
@@ -47,10 +54,15 @@ import {
   STAR_FRAGMENT_SHADER,
   STAR_VERTEX_SHADER,
 } from '../shaders/galaxyShaders';
+import {
+  GALAXY_VOLUME_FRAGMENT_SHADER,
+  GALAXY_VOLUME_VERTEX_SHADER,
+} from '../shaders/galaxyVolumeShaders';
 import type {
   CameraMode,
   DirectorRailId,
   GalaxyConfig,
+  GalaxyMorphology,
   QualityTier,
   SimTelemetry,
   SimulationMode,
@@ -76,6 +88,7 @@ interface CameraFlight {
   toPos: THREE.Vector3;
   fromTarget: THREE.Vector3;
   toTarget: THREE.Vector3;
+  easeOutOnly?: boolean;
 }
 
 export interface EngineCallbacks {
@@ -108,13 +121,25 @@ function buildParticleGeometry(buffers: ParticleAttributeBuffers): THREE.BufferG
 function setUniform(
   mat: THREE.ShaderMaterial | null,
   key: string,
-  value: number | THREE.Texture | null
+  value: number | THREE.Texture | THREE.Vector3 | null
 ): void {
   if (!mat) return;
   const uniform = mat.uniforms[key];
   if (uniform) {
     uniform.value = value;
   }
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / Math.max(edge1 - edge0, 1e-6), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function morphologyToMode(morphology: GalaxyMorphology): number {
+  if (morphology === 'sombrero') return 1.0;
+  if (morphology === 'ring') return 2.0;
+  if (morphology === 'barred-spiral') return 3.0;
+  return 0.0;
 }
 
 function tierFromStarCount(starCount: number): QualityTier {
@@ -135,8 +160,14 @@ export class VortexiaEngine {
   private composer!: EffectComposer;
   private bloomPass!: UnrealBloomPass;
 
-  // Observatory Mode GPU groups
+  // Deep-Space Backdrop & Observatory Mode GPU groups
+  private deepSpaceDome: THREE.Mesh | null = null;
+  private deepSpaceMat: THREE.ShaderMaterial | null = null;
+  private distantGalaxyPoints: THREE.Points | null = null;
+  private distantGalaxyMat: THREE.ShaderMaterial | null = null;
   private observatoryGroup!: THREE.Group;
+  private galaxyVolumeMesh: THREE.Mesh | null = null;
+  private galaxyVolumeMat: THREE.ShaderMaterial | null = null;
   private starPoints: THREE.Points | null = null;
   private nebulaPoints: THREE.Points | null = null;
   private dustPoints: THREE.Points | null = null;
@@ -233,6 +264,8 @@ export class VortexiaEngine {
       this.callbacks.onAutoTierChange('performance', 'Mobile/integrated GPU profile');
     }
 
+    this.buildDeepSpaceDome();
+    this.buildVolumetricGalaxyLayer();
     this.buildRaymarchedBlackHoleCore();
     this.buildSandboxSceneObjects();
     this.rebuildGalaxyGeometry();
@@ -277,11 +310,11 @@ export class VortexiaEngine {
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#02040a');
+    this.scene.background = new THREE.Color('#000000');
 
     this.observatoryGroup = new THREE.Group();
     this.sandboxGroup = new THREE.Group();
@@ -332,8 +365,8 @@ export class VortexiaEngine {
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
       this.config.bloomStrength,
-      0.44,
-      0.58
+      0.52,
+      0.90
     );
     const outputPass = new OutputPass();
 
@@ -355,6 +388,87 @@ export class VortexiaEngine {
     this.cubeCamera.position.set(0, 0, 0);
   }
 
+  private buildDeepSpaceDome(): void {
+    if (!this.scene) return;
+    const domeGeo = new THREE.SphereGeometry(1, 32, 24);
+    this.deepSpaceMat = new THREE.ShaderMaterial({
+      vertexShader: DEEP_SPACE_DOME_VERTEX_SHADER,
+      fragmentShader: DEEP_SPACE_DOME_FRAGMENT_SHADER,
+      uniforms: {
+        uMobileProfile: { value: this.capabilities.isMobileOrLowEnd ? 1.0 : 0.0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.deepSpaceDome = new THREE.Mesh(domeGeo, this.deepSpaceMat);
+    this.deepSpaceDome.renderOrder = -10;
+    this.deepSpaceDome.frustumCulled = false;
+    this.scene.add(this.deepSpaceDome);
+  }
+
+  private buildVolumetricGalaxyLayer(): void {
+    if (!this.observatoryGroup) return;
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const [cr, cg, cb] = temperatureToLinearColor(this.config.coreTemperatureK, 1.15);
+    const [ar, ag, ab] = temperatureToLinearColor(this.config.armTemperatureK, 1.25);
+
+    this.galaxyVolumeMat = new THREE.ShaderMaterial({
+      vertexShader: GALAXY_VOLUME_VERTEX_SHADER,
+      fragmentShader: GALAXY_VOLUME_FRAGMENT_SHADER,
+      uniforms: {
+        uTime: { value: this.simTime },
+        uBoxHalfExtents: { value: new THREE.Vector3(56, 16, 56) },
+        uGalaxyRadius: { value: this.config.galaxyRadius },
+        uBulgeRadius: { value: this.config.bulgeRadius },
+        uBulgeRatio: { value: this.config.bulgeRatio },
+        uBarStrength: { value: this.config.barStrength },
+        uDiskThickness: { value: this.config.diskThickness },
+        uNumArms: { value: this.config.numArms },
+        uPitchK: { value: computePitchK(this.config.pitchAngleDeg) },
+        uPatternSpeed: { value: this.config.patternSpeed },
+        uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
+        uDustOpacity: { value: this.config.dustOpacity },
+        uNebulaIntensity: { value: this.config.nebulaIntensity },
+        uCoreColor: { value: new THREE.Vector3(cr, cg, cb) },
+        uArmColor: { value: new THREE.Vector3(ar, ag, ab) },
+        uRaySteps: { value: this.capabilities.isMobileOrLowEnd ? 10.0 : 14.0 },
+        uCoreReveal: { value: 0.0 },
+        uSchwarzschildR: { value: 0.65 },
+        uBlackHoleBoundR: { value: 9.2 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.BackSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquation: THREE.AddEquation,
+    });
+
+    this.galaxyVolumeMesh = new THREE.Mesh(boxGeo, this.galaxyVolumeMat);
+    this.galaxyVolumeMesh.renderOrder = 1;
+    this.galaxyVolumeMesh.frustumCulled = false;
+    this.observatoryGroup.add(this.galaxyVolumeMesh);
+    this.updateVolumetricBounds();
+  }
+
+  private updateVolumetricBounds(): void {
+    if (!this.galaxyVolumeMesh || !this.galaxyVolumeMat) return;
+    const halfR = this.config.galaxyRadius * 1.15;
+    const halfH =
+      this.config.morphology === 'sombrero'
+        ? Math.max(24.0, this.config.bulgeRadius * 1.72)
+        : Math.max(13.0, this.config.bulgeRadius * 1.55);
+    this.galaxyVolumeMesh.scale.set(halfR * 2, halfH * 2, halfR * 2);
+    setUniform(
+      this.galaxyVolumeMat,
+      'uBoxHalfExtents',
+      new THREE.Vector3(halfR, halfH, halfR)
+    );
+  }
+
   private buildRaymarchedBlackHoleCore(): void {
     if (!this.observatoryGroup) return;
     this.blackHoleGroup = new THREE.Group();
@@ -372,6 +486,8 @@ export class VortexiaEngine {
         uBoundRadius: { value: 9.2 },
         uDiskIntensity: { value: 1.15 },
         uLensingOpacity: { value: 1.0 },
+        uCoreReveal: { value: 0.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 96.0 : 132.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -461,6 +577,8 @@ export class VortexiaEngine {
     this.blackHoleSphere.scale.setScalar(boundR);
     setUniform(this.blackHoleMat, 'uSchwarzschildR', rs);
     setUniform(this.blackHoleMat, 'uBoundRadius', boundR);
+    setUniform(this.galaxyVolumeMat, 'uSchwarzschildR', rs);
+    setUniform(this.galaxyVolumeMat, 'uBlackHoleBoundR', boundR);
 
     this.jetGroup.visible = this.config.agnJets && this.config.jetIntensity > 0.02;
     this.jetGroup.scale.set(0.6 + mass * 0.35, 0.8 + mass * 0.3, 0.6 + mass * 0.35);
@@ -481,6 +599,10 @@ export class VortexiaEngine {
       uPointScale: { value: pointScale },
       uBrightnessScale: { value: brightnessScale },
       uCoreExposure: { value: 1.0 },
+      uGalaxyRadius: { value: this.config.galaxyRadius },
+      uDiskThickness: { value: this.config.diskThickness },
+      uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
+      uDustOpacity: { value: this.dustEnabled ? this.config.dustOpacity : 0.0 },
     };
   }
 
@@ -490,7 +612,13 @@ export class VortexiaEngine {
     const data = generateGalaxyData(this.config);
     this.generatedData = data;
 
-    for (const obj of [this.starPoints, this.nebulaPoints, this.dustPoints, this.bgPoints]) {
+    for (const obj of [
+      this.starPoints,
+      this.nebulaPoints,
+      this.dustPoints,
+      this.bgPoints,
+      this.distantGalaxyPoints,
+    ]) {
       if (obj) {
         obj.parent?.remove(obj);
         obj.geometry.dispose();
@@ -502,12 +630,36 @@ export class VortexiaEngine {
       }
     }
 
+    // 0. Hubble Deep Field Distant Background Galaxies (shared by Observatory & Merger modes)
+    const dgGeo = new THREE.BufferGeometry();
+    dgGeo.setAttribute('position', new THREE.BufferAttribute(data.distantGalaxies.position, 3));
+    dgGeo.setAttribute('aColor', new THREE.BufferAttribute(data.distantGalaxies.color, 3));
+    dgGeo.setAttribute('aSize', new THREE.BufferAttribute(data.distantGalaxies.size, 1));
+    dgGeo.setAttribute('aTilt', new THREE.BufferAttribute(data.distantGalaxies.tilt, 1));
+    dgGeo.setAttribute('aAxisRatio', new THREE.BufferAttribute(data.distantGalaxies.axisRatio, 1));
+    dgGeo.setAttribute('aKind', new THREE.BufferAttribute(data.distantGalaxies.kind, 1));
+    this.distantGalaxyMat = new THREE.ShaderMaterial({
+      vertexShader: DISTANT_GALAXY_VERTEX_SHADER,
+      fragmentShader: DISTANT_GALAXY_FRAGMENT_SHADER,
+      uniforms: {
+        uPixelRatio: { value: this.renderer.getPixelRatio() },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.distantGalaxyPoints = new THREE.Points(dgGeo, this.distantGalaxyMat);
+    this.distantGalaxyPoints.renderOrder = -5;
+    this.distantGalaxyPoints.frustumCulled = false;
+    this.scene.add(this.distantGalaxyPoints);
+
     // 1. Deep-Field Background Stars (shared by Observatory & Merger modes)
     const bgGeo = new THREE.BufferGeometry();
     bgGeo.setAttribute('position', new THREE.BufferAttribute(data.background.position, 3));
     bgGeo.setAttribute('aColor', new THREE.BufferAttribute(data.background.color, 3));
     bgGeo.setAttribute('aSize', new THREE.BufferAttribute(data.background.size, 1));
     bgGeo.setAttribute('aTwinkle', new THREE.BufferAttribute(data.background.twinkle, 1));
+    bgGeo.setAttribute('aSpike', new THREE.BufferAttribute(data.background.spike, 1));
     this.bgMaterial = new THREE.ShaderMaterial({
       vertexShader: BACKGROUND_VERTEX_SHADER,
       fragmentShader: BACKGROUND_FRAGMENT_SHADER,
@@ -524,7 +676,7 @@ export class VortexiaEngine {
     this.bgPoints.frustumCulled = false;
     this.scene.add(this.bgPoints);
 
-    // 2. Volumetric Nebulae
+    // 2. Volumetric Nebulae & H-II / O-III Nurseries
     const nebulaGeo = buildParticleGeometry(data.nebulae);
     this.nebulaMaterial = new THREE.ShaderMaterial({
       vertexShader: NEBULA_VERTEX_SHADER,
@@ -541,12 +693,12 @@ export class VortexiaEngine {
     this.nebulaPoints.visible = this.nebulaEnabled;
     this.observatoryGroup.add(this.nebulaPoints);
 
-    // 3. Stars
+    // 3. Stars (with exact ray-midplane Beer-Lambert dust extinction)
     const starGeo = buildParticleGeometry(data.stars);
     this.starMaterial = new THREE.ShaderMaterial({
       vertexShader: STAR_VERTEX_SHADER,
       fragmentShader: STAR_FRAGMENT_SHADER,
-      uniforms: this.createOrbitalUniforms(1.0, 0.62),
+      uniforms: this.createOrbitalUniforms(1.0, 0.72),
       transparent: true,
       depthWrite: false,
       depthTest: true,
@@ -557,23 +709,29 @@ export class VortexiaEngine {
     this.starPoints.frustumCulled = false;
     this.observatoryGroup.add(this.starPoints);
 
-    // 4. Trailing Dust Lanes
-    const dustGeo = buildParticleGeometry(data.dust);
-    this.dustMaterial = new THREE.ShaderMaterial({
-      vertexShader: DUST_VERTEX_SHADER,
-      fragmentShader: DUST_FRAGMENT_SHADER,
-      uniforms: this.createOrbitalUniforms(1.0, this.config.dustOpacity),
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      blending: THREE.NormalBlending,
-    });
-    this.dustPoints = new THREE.Points(dustGeo, this.dustMaterial);
-    this.dustPoints.renderOrder = 4;
-    this.dustPoints.frustumCulled = false;
-    this.dustPoints.visible = this.dustEnabled;
-    this.observatoryGroup.add(this.dustPoints);
+    // 4. Optional fine dust sprite buffer (empty when volumetric Beer-Lambert dust is active)
+    if (data.dust.count > 0) {
+      const dustGeo = buildParticleGeometry(data.dust);
+      this.dustMaterial = new THREE.ShaderMaterial({
+        vertexShader: DUST_VERTEX_SHADER,
+        fragmentShader: DUST_FRAGMENT_SHADER,
+        uniforms: this.createOrbitalUniforms(1.0, this.config.dustOpacity),
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.NormalBlending,
+      });
+      this.dustPoints = new THREE.Points(dustGeo, this.dustMaterial);
+      this.dustPoints.renderOrder = 4;
+      this.dustPoints.frustumCulled = false;
+      this.dustPoints.visible = this.dustEnabled;
+      this.observatoryGroup.add(this.dustPoints);
+    } else {
+      this.dustPoints = null;
+      this.dustMaterial = null;
+    }
 
+    this.updateVolumetricBounds();
     this.updateBlackHoleScale();
     this.envCubeDirty = true;
   }
@@ -592,32 +750,43 @@ export class VortexiaEngine {
 
     const prevBhVisible = this.blackHoleGroup.visible;
     const prevNebulaVisible = this.nebulaPoints?.visible ?? true;
+    const prevDustVisible = this.dustPoints?.visible ?? false;
+    const prevVolVisible = this.galaxyVolumeMesh?.visible ?? true;
     const prevPr = this.renderer.getPixelRatio();
     const prevCoreExp = Number(this.starMaterial?.uniforms.uCoreExposure?.value ?? 1.0);
     const prevStarScale = Number(this.starMaterial?.uniforms.uPointScale?.value ?? 1.0);
-    const prevStarBright = Number(this.starMaterial?.uniforms.uBrightnessScale?.value ?? 0.62);
+    const prevStarBright = Number(this.starMaterial?.uniforms.uBrightnessScale?.value ?? 0.72);
 
-    // Capture crisp pinpoint starfield (without bloated near-bulge nebula blobs) for Einstein lensing
+    // Capture crisp pinpoint starfield + deep-space dome + distant galaxies ONLY (no dust/haze blobs)
     this.blackHoleGroup.visible = false;
     if (this.nebulaPoints) this.nebulaPoints.visible = false;
+    if (this.dustPoints) this.dustPoints.visible = false;
+    if (this.galaxyVolumeMesh) this.galaxyVolumeMesh.visible = false;
     setUniform(this.starMaterial, 'uCoreExposure', 0.45);
     setUniform(this.starMaterial, 'uPointScale', 0.42);
-    setUniform(this.starMaterial, 'uBrightnessScale', 0.38);
+    setUniform(this.starMaterial, 'uBrightnessScale', 0.48);
     setUniform(this.starMaterial, 'uPixelRatio', 1.0);
-    setUniform(this.dustMaterial, 'uPixelRatio', 1.0);
     setUniform(this.bgMaterial, 'uPixelRatio', 1.0);
+    setUniform(this.distantGalaxyMat, 'uPixelRatio', 1.0);
 
     this.cubeCamera.update(this.renderer, this.scene);
 
-    // Restore live view uniforms
+    // Restore live view uniforms & visibility
     setUniform(this.starMaterial, 'uCoreExposure', prevCoreExp);
     setUniform(this.starMaterial, 'uPointScale', prevStarScale);
     setUniform(this.starMaterial, 'uBrightnessScale', prevStarBright);
-    for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
+    for (const mat of [
+      this.starMaterial,
+      this.nebulaMaterial,
+      this.dustMaterial,
+      this.bgMaterial,
+      this.distantGalaxyMat,
+    ]) {
       setUniform(mat, 'uPixelRatio', prevPr);
     }
-    setUniform(this.bgMaterial, 'uPixelRatio', prevPr);
     if (this.nebulaPoints) this.nebulaPoints.visible = prevNebulaVisible;
+    if (this.dustPoints) this.dustPoints.visible = prevDustVisible;
+    if (this.galaxyVolumeMesh) this.galaxyVolumeMesh.visible = prevVolVisible;
     this.blackHoleGroup.visible = prevBhVisible;
 
     setUniform(this.blackHoleMat, 'uGalaxyEnvCube', this.cubeRenderTarget.texture);
@@ -996,13 +1165,15 @@ export class VortexiaEngine {
     if (this.bloomPass) {
       this.bloomPass.strength = this.glowEnabled ? this.config.bloomStrength : 0.0;
     }
+    this.syncUniforms();
     this.envCubeDirty = true;
   }
 
   public flyTo(
     position: [number, number, number],
     target: [number, number, number] = [0, 0, 0],
-    durationMs = 1250
+    durationMs = 1250,
+    easeOutOnly = false
   ): void {
     if (!this.camera || !this.controls) return;
     this.directorTrack = null;
@@ -1013,6 +1184,7 @@ export class VortexiaEngine {
       toPos: new THREE.Vector3(...position),
       fromTarget: this.controls.target.clone(),
       toTarget: new THREE.Vector3(...target),
+      easeOutOnly,
     };
   }
 
@@ -1056,6 +1228,9 @@ export class VortexiaEngine {
 
   private syncUniforms(): void {
     const pitchK = computePitchK(this.config.pitchAngleDeg);
+    const morphMode = morphologyToMode(this.config.morphology);
+    const activeDust = this.dustEnabled ? this.config.dustOpacity : 0.0;
+    const activeNebula = this.nebulaEnabled ? this.config.nebulaIntensity : 0.0;
     const orbitalMaterials = [this.starMaterial, this.nebulaMaterial, this.dustMaterial];
 
     for (const mat of orbitalMaterials) {
@@ -1068,10 +1243,39 @@ export class VortexiaEngine {
       setUniform(mat, 'uDensityWaveStrength', this.config.densityWaveStrength);
       setUniform(mat, 'uTwinkleEnabled', this.config.twinkleEnabled ? 1.0 : 0.0);
       setUniform(mat, 'uSpikesEnabled', this.config.diffractionSpikes ? 1.0 : 0.0);
+      setUniform(mat, 'uGalaxyRadius', this.config.galaxyRadius);
+      setUniform(mat, 'uDiskThickness', this.config.diskThickness);
+      setUniform(mat, 'uMorphologyMode', morphMode);
+      setUniform(mat, 'uDustOpacity', activeDust);
     }
 
-    setUniform(this.nebulaMaterial, 'uBrightnessScale', this.config.nebulaIntensity);
-    setUniform(this.dustMaterial, 'uBrightnessScale', this.config.dustOpacity);
+    if (this.galaxyVolumeMat) {
+      const [cr, cg, cb] = temperatureToLinearColor(this.config.coreTemperatureK, 1.15);
+      const [ar, ag, ab] = temperatureToLinearColor(this.config.armTemperatureK, 1.25);
+      const isPerf =
+        this.capabilities.isMobileOrLowEnd ||
+        tierFromStarCount(this.config.starCount) === 'performance';
+
+      setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
+      setUniform(this.galaxyVolumeMat, 'uGalaxyRadius', this.config.galaxyRadius);
+      setUniform(this.galaxyVolumeMat, 'uBulgeRadius', this.config.bulgeRadius);
+      setUniform(this.galaxyVolumeMat, 'uBulgeRatio', this.config.bulgeRatio);
+      setUniform(this.galaxyVolumeMat, 'uBarStrength', this.config.barStrength);
+      setUniform(this.galaxyVolumeMat, 'uDiskThickness', this.config.diskThickness);
+      setUniform(this.galaxyVolumeMat, 'uNumArms', this.config.numArms);
+      setUniform(this.galaxyVolumeMat, 'uPitchK', pitchK);
+      setUniform(this.galaxyVolumeMat, 'uPatternSpeed', this.config.patternSpeed);
+      setUniform(this.galaxyVolumeMat, 'uMorphologyMode', morphMode);
+      setUniform(this.galaxyVolumeMat, 'uDustOpacity', activeDust);
+      setUniform(this.galaxyVolumeMat, 'uNebulaIntensity', activeNebula);
+      setUniform(this.galaxyVolumeMat, 'uCoreColor', new THREE.Vector3(cr, cg, cb));
+      setUniform(this.galaxyVolumeMat, 'uArmColor', new THREE.Vector3(ar, ag, ab));
+      setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerf ? 10.0 : 14.0);
+      this.updateVolumetricBounds();
+    }
+
+    setUniform(this.nebulaMaterial, 'uBrightnessScale', activeNebula);
+    setUniform(this.dustMaterial, 'uBrightnessScale', activeDust);
     if (this.bloomPass) {
       this.bloomPass.strength = this.glowEnabled ? this.config.bloomStrength : 0.0;
     }
@@ -1079,7 +1283,7 @@ export class VortexiaEngine {
     setUniform(
       this.blackHoleMat,
       'uDiskIntensity',
-      1.15 + (this.config.agnJets ? 0.35 * this.config.jetIntensity : 0)
+      1.2 + (this.config.agnJets ? 0.35 * this.config.jetIntensity : 0)
     );
   }
 
@@ -1112,6 +1316,7 @@ export class VortexiaEngine {
       this.nebulaMaterial,
       this.dustMaterial,
       this.bgMaterial,
+      this.distantGalaxyMat,
       this.sandboxMaterial,
     ]) {
       setUniform(mat, 'uPixelRatio', pixelRatio);
@@ -1134,7 +1339,9 @@ export class VortexiaEngine {
       : this.generatedData?.stars.count ?? 0;
     const nebulaParticles = isMerger ? 0 : this.generatedData?.nebulae.count ?? 0;
     const dustParticles = isMerger ? 0 : this.generatedData?.dust.count ?? 0;
-    const backgroundParticles = this.generatedData?.background.count ?? 0;
+    const backgroundParticles =
+      (this.generatedData?.background.count ?? 0) +
+      (this.generatedData?.distantGalaxies.count ?? 0);
     const totalParticles =
       starParticles + nebulaParticles + dustParticles + backgroundParticles;
 
@@ -1270,7 +1477,11 @@ export class VortexiaEngine {
     } else if (this.flight) {
       const tRaw = (nowMs - this.flight.startTimeMs) / this.flight.durationMs;
       const t = clamp(tRaw, 0, 1);
-      const ease = t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      const ease = this.flight.easeOutOnly
+        ? 1 - Math.pow(1 - t, 5)
+        : t < 0.5
+          ? 16 * t * t * t * t * t
+          : 1 - Math.pow(-2 * t + 2, 5) / 2;
       this.camera.position.lerpVectors(this.flight.fromPos, this.flight.toPos, ease);
       this.controls.target.lerpVectors(this.flight.fromTarget, this.flight.toTarget, ease);
       if (t >= 1) {
@@ -1284,13 +1495,24 @@ export class VortexiaEngine {
 
     this.controls.update();
 
-    // Seamless Scale Crossfade near Vortexia A* (FOV, near plane, exposure, bloom, core fade)
+    // Tight optical crossfade from natural golden nucleus (> 18 kpc) to raymarched black hole (<= 9.5 kpc)
     const camDist = this.camera.position.length();
-    const coreCloseFactor =
-      this.mode === 'observatory' ? 1.0 - clamp((camDist - 8.5) / 24.0, 0, 1) : 0;
+    const camDistKpc = camDist * WORLD_TO_KPC;
+    const zoomReveal =
+      this.mode === 'observatory' ? 1.0 - smoothstep(9.5, 18.0, camDistKpc) : 0.0;
+    const coreReveal =
+      this.mode === 'observatory'
+        ? this.config.alwaysShowCore
+          ? 1.0
+          : zoomReveal
+        : 0.0;
 
-    const targetFov = 48 - 10 * coreCloseFactor;
-    const targetNear = 0.2 - 0.16 * coreCloseFactor;
+    const baseFov =
+      this.camera.aspect < 0.85
+        ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.38), 48, 68)
+        : 48;
+    const targetFov = baseFov - 10 * zoomReveal;
+    const targetNear = 0.2 - 0.16 * zoomReveal;
     if (
       Math.abs(this.camera.fov - targetFov) > 0.05 ||
       Math.abs(this.camera.near - targetNear) > 0.005
@@ -1300,26 +1522,33 @@ export class VortexiaEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    this.renderer.toneMappingExposure = 1.06 - 0.18 * coreCloseFactor;
+    this.renderer.toneMappingExposure = 1.08 - 0.14 * coreReveal;
     if (this.bloomPass) {
       const baseBloom = this.glowEnabled ? this.config.bloomStrength : 0.0;
-      this.bloomPass.strength = baseBloom * (1.0 - 0.42 * coreCloseFactor);
+      this.bloomPass.strength = baseBloom * (1.0 - 0.36 * coreReveal);
     }
-    const coreExposure = 1.0 - 0.86 * coreCloseFactor;
+    const coreExposure = 1.0 - 0.88 * coreReveal;
+
+    if (this.blackHoleSphere) {
+      this.blackHoleSphere.visible = coreReveal > 0.005;
+    }
 
     for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
       setUniform(mat, 'uTime', this.simTime);
       setUniform(mat, 'uCoreExposure', coreExposure);
     }
+    setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
+    setUniform(this.galaxyVolumeMat, 'uCoreReveal', coreReveal);
     setUniform(this.bgMaterial, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uTime', this.visualTime);
-    setUniform(this.blackHoleMat, 'uLensingOpacity', 0.55 + 0.45 * coreCloseFactor);
+    setUniform(this.blackHoleMat, 'uCoreReveal', coreReveal);
+    setUniform(this.blackHoleMat, 'uLensingOpacity', 0.65 + 0.35 * coreReveal);
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
-    // Refresh live galaxy cubemap for true background Einstein lensing
+    // Refresh live galaxy cubemap for crisp background Einstein lensing when core is revealed
     if (this.mode === 'observatory') {
       this.envCubeFrameCounter++;
-      if (this.envCubeDirty || (coreCloseFactor > 0.15 && this.envCubeFrameCounter % 18 === 0)) {
+      if (this.envCubeDirty || (coreReveal > 0.08 && this.envCubeFrameCounter % 24 === 0)) {
         this.updateEnvCubemap();
       }
     }
@@ -1350,6 +1579,9 @@ export class VortexiaEngine {
     this.cubeRenderTarget?.dispose();
 
     const disposables = [
+      this.deepSpaceDome,
+      this.distantGalaxyPoints,
+      this.galaxyVolumeMesh,
       this.starPoints,
       this.nebulaPoints,
       this.dustPoints,
