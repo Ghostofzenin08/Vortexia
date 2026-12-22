@@ -263,9 +263,11 @@ export function App(): React.ReactElement {
   const handleSelectPreset = useCallback(
     (presetId: string) => {
       const preset = getPresetById(presetId);
+      const keepSpectral = presetId !== config.presetId;
       const nextConfig: GalaxyConfig = {
         ...preset.config,
         starCount: config.starCount,
+        infraredBlend: keepSpectral ? config.infraredBlend : 0.0,
       };
       setConfig(nextConfig);
       setActiveRail(null);
@@ -278,7 +280,7 @@ export function App(): React.ReactElement {
       );
       window.history.replaceState(null, '', encodeConfigToQuery(nextConfig));
     },
-    [config.starCount]
+    [config.infraredBlend, config.presetId, config.starCount]
   );
 
   const handleResetCamera = useCallback(() => {
@@ -295,6 +297,23 @@ export function App(): React.ReactElement {
       );
     }
   }, [config.presetId, mode]);
+
+  const handleSetInfraredBlend = useCallback(
+    (nextBlend: number) => {
+      const nextConfig: GalaxyConfig = {
+        ...config,
+        infraredBlend: Math.max(0, Math.min(1, nextBlend)),
+      };
+      setConfig(nextConfig);
+      engineRef.current?.updateConfig(nextConfig, false);
+      window.history.replaceState(null, '', encodeConfigToQuery(nextConfig));
+    },
+    [config]
+  );
+
+  const handleToggleInfrared = useCallback(() => {
+    handleSetInfraredBlend(config.infraredBlend >= 0.5 ? 0.0 : 1.0);
+  }, [config.infraredBlend, handleSetInfraredBlend]);
 
   const handleTogglePause = useCallback(() => {
     setPaused((prev) => {
@@ -421,6 +440,8 @@ export function App(): React.ReactElement {
         handleToggleGlow();
       } else if (e.key === 'd' || e.key === 'D') {
         handleToggleDust();
+      } else if (e.key === 'i' || e.key === 'I') {
+        handleToggleInfrared();
       } else if (e.key === 'h' || e.key === 'H') {
         setMoreMenuOpen(false);
         setHudHidden((prev) => !prev);
@@ -449,6 +470,7 @@ export function App(): React.ReactElement {
     handleSnapshot,
     handleToggleDust,
     handleToggleGlow,
+    handleToggleInfrared,
     handleTogglePause,
     handleToggleRecording,
     handleToggleRogueArm,
@@ -828,6 +850,29 @@ export function App(): React.ReactElement {
               </button>
             </div>
           )}
+
+          <div
+            className="spectral-pill"
+            role="group"
+            aria-label="Spectral Filter (I)"
+          >
+            <button
+              type="button"
+              className={`spectral-btn ${config.infraredBlend < 0.5 ? 'active' : ''}`}
+              onClick={() => handleSetInfraredBlend(0.0)}
+              title="Hubble Optical View (I)"
+            >
+              Optical
+            </button>
+            <button
+              type="button"
+              className={`spectral-btn ${config.infraredBlend >= 0.5 ? 'active' : ''}`}
+              onClick={() => handleSetInfraredBlend(1.0)}
+              title="JWST Infrared PAH View (I)"
+            >
+              JWST
+            </button>
+          </div>
         </div>
       </div>
 
