@@ -33,6 +33,10 @@ export interface GalaxyPotentialParams {
   haloScaleR: number;
   /** Central SMBH mass contribution (1e10 M_sun) */
   smbhMass: number;
+  /** Disk tilt angle around X axis in radians (applied first) */
+  tiltX?: number;
+  /** Disk tilt angle around Z axis in radians (applied second) */
+  tiltZ?: number;
 }
 
 export interface RotationCurvePoint {
@@ -41,10 +45,65 @@ export interface RotationCurvePoint {
   totalKms: number;
 }
 
+interface TiltTrigEntry {
+  tiltX: number;
+  tiltZ: number;
+  cx: number;
+  sx: number;
+  cz: number;
+  sz: number;
+}
+
+const tiltTrigCache: [TiltTrigEntry, TiltTrigEntry] = [
+  { tiltX: 0, tiltZ: 0, cx: 1, sx: 0, cz: 1, sz: 0 },
+  { tiltX: 0, tiltZ: 0, cx: 1, sx: 0, cz: 1, sz: 0 },
+];
+
+function getTiltTrig(tiltX: number, tiltZ: number): TiltTrigEntry {
+  const slot0 = tiltTrigCache[0];
+  if (slot0.tiltX === tiltX && slot0.tiltZ === tiltZ) return slot0;
+  const slot1 = tiltTrigCache[1];
+  if (slot1.tiltX === tiltX && slot1.tiltZ === tiltZ) return slot1;
+
+  slot1.tiltX = slot0.tiltX;
+  slot1.tiltZ = slot0.tiltZ;
+  slot1.cx = slot0.cx;
+  slot1.sx = slot0.sx;
+  slot1.cz = slot0.cz;
+  slot1.sz = slot0.sz;
+
+  slot0.tiltX = tiltX;
+  slot0.tiltZ = tiltZ;
+  slot0.cx = Math.cos(tiltX);
+  slot0.sx = Math.sin(tiltX);
+  slot0.cz = Math.cos(tiltZ);
+  slot0.sz = Math.sin(tiltZ);
+  return slot0;
+}
+
+/** Rotates a vector from a galaxy's local XZ-disk frame to world space (X, then Z). */
+export function rotateByTilt(
+  x: number,
+  y: number,
+  z: number,
+  tiltX: number,
+  tiltZ: number
+): [number, number, number] {
+  if (tiltX === 0 && tiltZ === 0) return [x, y, z];
+  const { cx, sx, cz, sz } = getTiltTrig(tiltX, tiltZ);
+  const y1 = y * cx - z * sx;
+  const z1 = y * sx + z * cx;
+  const x2 = x * cz - y1 * sz;
+  const y2 = x * sz + y1 * cz;
+  return [x2, y2, z1];
+}
+
 export function buildPotentialParams(
   darkMatterHalo: number,
   blackHoleMassScale: number,
-  massScale = 1.0
+  massScale = 1.0,
+  tiltX = 0,
+  tiltZ = 0
 ): GalaxyPotentialParams {
   return {
     bulgeMass: 1.6 * massScale,
@@ -55,13 +114,16 @@ export function buildPotentialParams(
     haloMass: 34.0 * Math.max(0, darkMatterHalo) * massScale,
     haloScaleR: 28.0 * Math.cbrt(massScale),
     smbhMass: 0.0043 * Math.max(0.1, blackHoleMassScale),
+    tiltX,
+    tiltZ,
   };
 }
 
 /**
  * Exact 3D gravitational acceleration (world / simTime^2) produced by a
  * Hernquist bulge + Miyamoto-Nagai disk + NFW halo + central softened SMBH
- * centered at (cx, cy, cz) in Three.js Y-up coordinates (disk in XZ plane).
+ * centered at (cx, cy, cz) in Three.js Y-up coordinates, rotated by the
+ * galaxy's tilt (tiltX around X, then tiltZ around Z).
  */
 export function addGalaxyAcceleration(
   x: number,
@@ -74,9 +136,36 @@ export function addGalaxyAcceleration(
   out: Float64Array | Float32Array,
   outOffset: number
 ): void {
-  const dx = x - cx;
-  const dy = y - cy;
-  const dz = z - cz;
+  const wx = x - cx;
+  const wy = y - cy;
+  const wz = z - cz;
+
+  const tiltX = p.tiltX ?? 0;
+  const tiltZ = p.tiltZ ?? 0;
+  const hasTilt = tiltX !== 0 || tiltZ !== 0;
+
+  let dx = wx;
+  let dy = wy;
+  let dz = wz;
+  let cosX = 1;
+  let sinX = 0;
+  let cosZ = 1;
+  let sinZ = 0;
+
+  if (hasTilt) {
+    const trig = getTiltTrig(tiltX, tiltZ);
+    cosX = trig.cx;
+    sinX = trig.sx;
+    cosZ = trig.cz;
+    sinZ = trig.sz;
+
+    // World -> galaxy frame: undo Z rotation, then undo X rotation
+    dx = wx * cosZ + wy * sinZ;
+    const y1 = -wx * sinZ + wy * cosZ;
+    dy = y1 * cosX + wz * sinX;
+    dz = -y1 * sinX + wz * cosX;
+  }
+
   const R2 = dx * dx + dz * dz;
   const r2 = R2 + dy * dy;
   const r = Math.sqrt(r2 + 0.04); // 0.1 kpc softening prevents 1/r singularity
@@ -104,9 +193,22 @@ export function addGalaxyAcceleration(
   const mnVertical = mnRadial * (aPlusZeta / zeta);
 
   const radialCommon = bulgeFactor + smbhFactor + haloFactor;
-  out[outOffset] = (out[outOffset] ?? 0) + dx * (radialCommon + mnRadial);
-  out[outOffset + 1] = (out[outOffset + 1] ?? 0) + dy * (radialCommon + mnVertical);
-  out[outOffset + 2] = (out[outOffset + 2] ?? 0) + dz * (radialCommon + mnRadial);
+  let ax = dx * (radialCommon + mnRadial);
+  let ay = dy * (radialCommon + mnVertical);
+  let az = dz * (radialCommon + mnRadial);
+
+  if (hasTilt) {
+    // Galaxy frame -> world frame: rotate around X, then Z
+    const ay1 = ay * cosX - az * sinX;
+    az = ay * sinX + az * cosX;
+    const ax2 = ax * cosZ - ay1 * sinZ;
+    ay = ax * sinZ + ay1 * cosZ;
+    ax = ax2;
+  }
+
+  out[outOffset] = (out[outOffset] ?? 0) + ax;
+  out[outOffset + 1] = (out[outOffset + 1] ?? 0) + ay;
+  out[outOffset + 2] = (out[outOffset + 2] ?? 0) + az;
 }
 
 /**
