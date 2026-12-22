@@ -13,6 +13,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Toggle Bloom', 'G'],
   ['Toggle Dust Lanes', 'D'],
   ['Toggle Optical / JWST Infrared', 'I'],
+  ['Toggle Star & Region Labels', 'N'],
   ['Hide / Show HUD', 'H'],
   ['Record Clean WebM Video', 'V'],
   ['Capture PNG Frame', 'P'],
