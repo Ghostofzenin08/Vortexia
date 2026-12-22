@@ -6,7 +6,9 @@ export type GalaxyMorphology =
   | 'ring'
   | 'quasar';
 
-export type QualityTier = 'performance' | 'ultra' | 'extreme';
+export type QualityTier = 'eco' | 'balanced' | 'performance' | 'ultra' | 'extreme';
+
+export type MergerPhaseId = 'approach' | 'pericenter' | 'tidal-tails' | 'coalescence';
 
 export interface GalaxyConfig {
   presetId: string;
@@ -72,6 +74,9 @@ export interface SimTelemetry {
   solarCircleVelocityKms: number;
   mode: SimulationMode;
   activeTier: QualityTier;
+  autoQuality: boolean;
+  coreSeparationKpc: number;
+  mergerPhase: MergerPhaseId;
   rogueCount: number;
   contextLost: boolean;
 }
