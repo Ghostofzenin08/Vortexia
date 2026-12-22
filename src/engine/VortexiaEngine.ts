@@ -49,6 +49,8 @@ import {
   DUST_VERTEX_SHADER,
   NEBULA_FRAGMENT_SHADER,
   NEBULA_VERTEX_SHADER,
+  SANDBOX_CORE_FRAGMENT_SHADER,
+  SANDBOX_CORE_VERTEX_SHADER,
   SANDBOX_STAR_FRAGMENT_SHADER,
   SANDBOX_STAR_VERTEX_SHADER,
   STAR_FRAGMENT_SHADER,
@@ -121,13 +123,31 @@ function buildParticleGeometry(buffers: ParticleAttributeBuffers): THREE.BufferG
 function setUniform(
   mat: THREE.ShaderMaterial | null,
   key: string,
-  value: number | THREE.Texture | THREE.Vector3 | null
+  value: number | THREE.Texture | THREE.Vector3 | THREE.Matrix3 | null
 ): void {
   if (!mat) return;
   const uniform = mat.uniforms[key];
   if (uniform) {
     uniform.value = value;
   }
+}
+
+function buildTiltInvMatrix3(tiltX: number, tiltZ: number): THREE.Matrix3 {
+  const cx = Math.cos(tiltX);
+  const sx = Math.sin(tiltX);
+  const cz = Math.cos(tiltZ);
+  const sz = Math.sin(tiltZ);
+  return new THREE.Matrix3().set(
+    cz,
+    sz,
+    0,
+    -sz * cx,
+    cz * cx,
+    sx,
+    sz * sx,
+    -cz * sx,
+    cx
+  );
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -193,6 +213,10 @@ export class VortexiaEngine {
   private sandboxPoints: THREE.Points | null = null;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
+  private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
+  private sandboxCore0Pos = new THREE.Vector3();
+  private sandboxCore1Pos = new THREE.Vector3();
+  private sandboxCoreSep = 46.0;
   private rogueMarkerGroup: THREE.Group | null = null;
   private rogueLaunchLine: THREE.Line | null = null;
   private nbodyWorker: Worker | null = null;
@@ -368,6 +392,18 @@ export class VortexiaEngine {
       0.52,
       0.90
     );
+    // Replace Three.js's 1-sigma truncated Gaussian (which produces faint square halos around bright point stars)
+    // with a smooth 2.4-sigma falloff per mip kernel
+    for (const mat of this.bloomPass.separableBlurMaterials) {
+      const coeffs = mat.uniforms.gaussianCoefficients?.value as number[] | undefined;
+      if (coeffs && coeffs.length > 1) {
+        const k = coeffs.length;
+        const sigma = Math.max(0.85, k / 2.4);
+        for (let i = 0; i < k; i++) {
+          coeffs[i] = Math.exp((-0.5 * i * i) / (sigma * sigma));
+        }
+      }
+    }
     const outputPass = new OutputPass();
 
     this.composer.addPass(renderPass);
@@ -436,6 +472,7 @@ export class VortexiaEngine {
         uCoreReveal: { value: 0.0 },
         uSchwarzschildR: { value: 0.65 },
         uBlackHoleBoundR: { value: 9.2 },
+        uInfraredBlend: { value: this.config.infraredBlend },
       },
       transparent: true,
       depthWrite: false,
@@ -538,14 +575,44 @@ export class VortexiaEngine {
   }
 
   private buildSandboxSceneObjects(): void {
-    const coreGeo = new THREE.SphereGeometry(0.65, 24, 16);
-    const primaryMat = new THREE.MeshBasicMaterial({ color: '#fff1d6' });
-    const compMat = new THREE.MeshBasicMaterial({ color: '#dcecff' });
-    const m0 = new THREE.Mesh(coreGeo, primaryMat);
-    const m1 = new THREE.Mesh(coreGeo, compMat);
-    m0.renderOrder = 5;
-    m1.renderOrder = 5;
+    const haloGeo = new THREE.SphereGeometry(1, 32, 20);
+    const makeCoreHaloMat = (
+      boundRadius: number,
+      bulgeScale: number,
+      tiltX: number,
+      tiltZ: number,
+      brightness: number
+    ) =>
+      new THREE.ShaderMaterial({
+        vertexShader: SANDBOX_CORE_VERTEX_SHADER,
+        fragmentShader: SANDBOX_CORE_FRAGMENT_SHADER,
+        uniforms: {
+          uCoreCenter: { value: new THREE.Vector3() },
+          uBoundRadius: { value: boundRadius },
+          uBulgeScale: { value: bulgeScale },
+          uInvRotMat: { value: buildTiltInvMatrix3(tiltX, tiltZ) },
+          uCoreBrightness: { value: brightness },
+          uInfraredBlend: { value: this.config.infraredBlend },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+      });
+
+    const m0Mat = makeCoreHaloMat(15.0, 4.0, 0.08, -0.05, 0.145);
+    const m1Mat = makeCoreHaloMat(11.5, 3.1, 0.48, 0.26, 0.135);
+    const m0 = new THREE.Mesh(haloGeo, m0Mat);
+    const m1 = new THREE.Mesh(haloGeo, m1Mat);
+    m0.scale.setScalar(15.0);
+    m1.scale.setScalar(11.5);
+    m0.renderOrder = 2;
+    m1.renderOrder = 2;
+    m0.frustumCulled = false;
+    m1.frustumCulled = false;
     this.coreMarkers = [m0, m1];
+    this.coreHaloMats = [m0Mat, m1Mat];
     this.sandboxGroup.add(m0, m1);
 
     this.rogueMarkerGroup = new THREE.Group();
@@ -603,6 +670,7 @@ export class VortexiaEngine {
       uDiskThickness: { value: this.config.diskThickness },
       uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
       uDustOpacity: { value: this.dustEnabled ? this.config.dustOpacity : 0.0 },
+      uInfraredBlend: { value: this.config.infraredBlend },
     };
   }
 
@@ -666,6 +734,7 @@ export class VortexiaEngine {
       uniforms: {
         uTime: { value: this.visualTime },
         uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uInfraredBlend: { value: this.config.infraredBlend },
       },
       transparent: true,
       depthWrite: false,
@@ -822,6 +891,13 @@ export class VortexiaEngine {
     this.sandboxRogueCount = 0;
     this.sandboxAccumulator = 0;
     this.updateRogueMarkers([]);
+    if (this.coreMarkers && this.coreHaloMats) {
+      const compBound = scenario === 'm51-flyby' ? 9.2 : 11.5;
+      const compBulge = scenario === 'm51-flyby' ? 2.5 : 3.1;
+      this.coreMarkers[1].scale.setScalar(compBound);
+      setUniform(this.coreHaloMats[1], 'uBoundRadius', compBound);
+      setUniform(this.coreHaloMats[1], 'uBulgeScale', compBulge);
+    }
 
     if (this.nbodyWorker) {
       this.nbodyWorker.terminate();
@@ -875,7 +951,8 @@ export class VortexiaEngine {
       new Float32Array(this.fallbackSandbox.positions),
       new Float32Array(this.fallbackSandbox.colors),
       new Float32Array(this.fallbackSandbox.sizes),
-      new Float32Array(this.fallbackSandbox.brightness)
+      new Float32Array(this.fallbackSandbox.brightness),
+      new Float32Array(this.fallbackSandbox.particleKind)
     );
     const c0 = this.fallbackSandbox.cores[0];
     const c1 = this.fallbackSandbox.cores[1];
@@ -885,10 +962,16 @@ export class VortexiaEngine {
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
     if (msg.type === 'initialized') {
-      this.mountSandboxPoints(msg.positions, msg.colors, msg.sizes, msg.brightness);
+      this.mountSandboxPoints(
+        msg.positions,
+        msg.colors,
+        msg.sizes,
+        msg.brightness,
+        msg.particleKind
+      );
+      this.sandboxSimTime = msg.simTime;
       this.updateCoreMarkers(msg.cores);
       this.sandboxBarycenter.set(...msg.barycenter);
-      this.sandboxSimTime = msg.simTime;
       this.workerBusy = false;
       this.emitTelemetryNow();
       return;
@@ -915,7 +998,8 @@ export class VortexiaEngine {
     positions: Float32Array,
     colors: Float32Array,
     sizes: Float32Array,
-    brightness: Float32Array
+    brightness: Float32Array,
+    particleKind: Float32Array
   ): void {
     if (this.sandboxPoints) {
       this.sandboxGroup.remove(this.sandboxPoints);
@@ -932,6 +1016,7 @@ export class VortexiaEngine {
     geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute('aBrightness', new THREE.BufferAttribute(brightness, 1));
+    geo.setAttribute('aKind', new THREE.BufferAttribute(particleKind, 1));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 300);
 
     this.sandboxMaterial = new THREE.ShaderMaterial({
@@ -939,6 +1024,11 @@ export class VortexiaEngine {
       fragmentShader: SANDBOX_STAR_FRAGMENT_SHADER,
       uniforms: {
         uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uCore0Pos: { value: this.sandboxCore0Pos.clone() },
+        uCore1Pos: { value: this.sandboxCore1Pos.clone() },
+        uCoreSep: { value: this.sandboxCoreSep },
+        uSimTime: { value: this.sandboxSimTime },
+        uInfraredBlend: { value: this.config.infraredBlend },
       },
       transparent: true,
       depthWrite: false,
@@ -952,9 +1042,23 @@ export class VortexiaEngine {
   }
 
   private updateCoreMarkers(cores: [number, number, number, number, number, number]): void {
-    if (!this.coreMarkers) return;
-    this.coreMarkers[0].position.set(cores[0], cores[1], cores[2]);
-    this.coreMarkers[1].position.set(cores[3], cores[4], cores[5]);
+    this.sandboxCore0Pos.set(cores[0], cores[1], cores[2]);
+    this.sandboxCore1Pos.set(cores[3], cores[4], cores[5]);
+    this.sandboxCoreSep = this.sandboxCore0Pos.distanceTo(this.sandboxCore1Pos);
+
+    if (this.coreMarkers && this.coreHaloMats) {
+      this.coreMarkers[0].position.copy(this.sandboxCore0Pos);
+      this.coreMarkers[1].position.copy(this.sandboxCore1Pos);
+      setUniform(this.coreHaloMats[0], 'uCoreCenter', this.sandboxCore0Pos.clone());
+      setUniform(this.coreHaloMats[1], 'uCoreCenter', this.sandboxCore1Pos.clone());
+    }
+
+    if (this.sandboxMaterial) {
+      setUniform(this.sandboxMaterial, 'uCore0Pos', this.sandboxCore0Pos.clone());
+      setUniform(this.sandboxMaterial, 'uCore1Pos', this.sandboxCore1Pos.clone());
+      setUniform(this.sandboxMaterial, 'uCoreSep', this.sandboxCoreSep);
+      setUniform(this.sandboxMaterial, 'uSimTime', this.sandboxSimTime);
+    }
   }
 
   private updateRogueMarkers(
@@ -1247,6 +1351,7 @@ export class VortexiaEngine {
       setUniform(mat, 'uDiskThickness', this.config.diskThickness);
       setUniform(mat, 'uMorphologyMode', morphMode);
       setUniform(mat, 'uDustOpacity', activeDust);
+      setUniform(mat, 'uInfraredBlend', this.config.infraredBlend);
     }
 
     if (this.galaxyVolumeMat) {
@@ -1271,7 +1376,15 @@ export class VortexiaEngine {
       setUniform(this.galaxyVolumeMat, 'uCoreColor', new THREE.Vector3(cr, cg, cb));
       setUniform(this.galaxyVolumeMat, 'uArmColor', new THREE.Vector3(ar, ag, ab));
       setUniform(this.galaxyVolumeMat, 'uRaySteps', isPerf ? 10.0 : 14.0);
+      setUniform(this.galaxyVolumeMat, 'uInfraredBlend', this.config.infraredBlend);
       this.updateVolumetricBounds();
+    }
+
+    setUniform(this.bgMaterial, 'uInfraredBlend', this.config.infraredBlend);
+    setUniform(this.sandboxMaterial, 'uInfraredBlend', this.config.infraredBlend);
+    if (this.coreHaloMats) {
+      setUniform(this.coreHaloMats[0], 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(this.coreHaloMats[1], 'uInfraredBlend', this.config.infraredBlend);
     }
 
     setUniform(this.nebulaMaterial, 'uBrightnessScale', activeNebula);
@@ -1587,6 +1700,7 @@ export class VortexiaEngine {
       this.dustPoints,
       this.bgPoints,
       this.sandboxPoints,
+      ...(this.coreMarkers ?? []),
       this.blackHoleSphere,
       this.rogueLaunchLine,
     ];
