@@ -35,9 +35,12 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
   uniform float uInvMapDiameter;
 
   varying vec3 vColor;
+  varying vec3 vIrColor;
   varying float vBrightness;
+  varying float vIrBrightness;
   varying float vSpike;
   varying float vTwinkle;
+  varying float vCloseSharpness;
 
   ${DISK_DUST_COMMON_GLSL}
 
@@ -76,8 +79,16 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
    * In JWST Infrared mode (uInfraredBlend -> 1.0), dust becomes largely transparent,
    * unveiling stars hidden inside dark optical lanes.
    */
-  vec3 computeStarDustExtinction(vec3 worldPos) {
-    if (uDustOpacity <= 0.01) return vec3(1.0);
+  void computeStarDustTransmittance(
+    vec3 worldPos,
+    out vec3 opticalTrans,
+    out vec3 irTrans
+  ) {
+    if (uDustOpacity <= 0.01) {
+      opticalTrans = vec3(1.0);
+      irTrans = vec3(1.0);
+      return;
+    }
 
     float patternAngle = uPatternSpeed * uTime;
     float cosP = cos(patternAngle);
@@ -137,9 +148,8 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
       tau += localDust * localVert * dustScaleH * farBias * min(secantPath, 3.0);
     }
 
-    vec3 opticalTrans = exp(-tau * uDustOpacity * vec3(0.72, 1.0, 1.38));
-    vec3 irTrans = exp(-tau * uDustOpacity * vec3(0.08, 0.12, 0.18));
-    return mix(opticalTrans, irTrans, uInfraredBlend);
+    opticalTrans = exp(-tau * uDustOpacity * vec3(0.72, 1.0, 1.38));
+    irTrans = exp(-tau * uDustOpacity * vec3(0.08, 0.12, 0.18));
   }
 `;
 
@@ -163,24 +173,30 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     float depthAtten = clamp(1.22 - dist / 280.0, 0.42, 1.16);
     float coreAdapt = mix(uCoreExposure, 1.0, smoothstep(6.0, 26.0, aOrbitRadius));
 
-    vec3 dustTrans = computeStarDustExtinction(worldPos);
-    // Embedded young star clusters shine brighter in JWST mid-infrared once dust lifts
-    vec3 irTint = mix(aColor, mix(aColor, vec3(1.0, 0.62, 0.34), 0.38), uInfraredBlend);
+    vec3 optTrans;
+    vec3 irTrans;
+    computeStarDustTransmittance(worldPos, optTrans, irTrans);
 
-    vColor = irTint * dustTrans;
-    vBrightness =
+    // Embedded young star clusters shine brighter in JWST mid-infrared once dust lifts
+    vec3 irTint = mix(aColor, vec3(1.0, 0.62, 0.34), 0.38);
+
+    vColor = aColor * optTrans;
+    vIrColor = irTint * irTrans;
+    float baseBright =
       aBrightness *
       twinkle *
       shockBoost *
       depthAtten *
       uBrightnessScale *
-      coreAdapt *
-      (1.0 + 0.18 * uInfraredBlend);
+      coreAdapt;
+    vBrightness = baseBright;
+    vIrBrightness = baseBright * 1.18;
     vSpike = aSpike;
     vTwinkle = aTwinkle;
+    vCloseSharpness = smoothstep(34.0, 7.0, dist);
 
     float sizeFactor = aSize * uPixelRatio * uPointScale * (114.0 / dist);
-    float maxPt = aSpike > 0.05 ? 30.0 : 12.0;
+    float maxPt = aSpike > 0.05 ? 32.0 : 15.0;
     gl_PointSize = clamp(sizeFactor, 1.05, maxPt);
   }
 `;
@@ -190,19 +206,35 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
 
   uniform float uSpikesEnabled;
   uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
 
   varying vec3 vColor;
+  varying vec3 vIrColor;
   varying float vBrightness;
+  varying float vIrBrightness;
   varying float vSpike;
+  varying float vCloseSharpness;
 
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
 
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
+
     float edgeFade = smoothstep(0.5, 0.20, d);
-    float core = exp(-d * d * 56.0);
-    float halo = exp(-d * 10.5) * 0.42;
+    // Tighten core and trim hazy outer halo on zoom-in for crisp close-up star clarity
+    float coreExp = mix(56.0, 96.0, vCloseSharpness);
+    float core = exp(-d * d * coreExp);
+    float halo = exp(-d * mix(10.5, 13.5, vCloseSharpness)) * mix(0.42, 0.24, vCloseSharpness);
 
     float spikes = 0.0;
     if (vSpike > 0.05 && uSpikesEnabled > 0.5) {
@@ -217,12 +249,15 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
          exp(-abs(r60.x) * 48.0) * exp(-abs(r60.y) * 5.8) +
          exp(-abs(r120.x) * 48.0) * exp(-abs(r120.y) * 5.8)) *
         0.78;
-      spikes = mix(h4, j6, uInfraredBlend) * vSpike * (0.92 + 0.35 * uInfraredBlend);
+      spikes = mix(h4, j6, effectiveIr) * vSpike * (0.92 + 0.35 * effectiveIr);
     }
 
-    float intensity = (core * 1.75 + halo + spikes) * edgeFade * vBrightness;
-    vec3 finalColor = mix(vColor, vec3(1.0), smoothstep(0.72, 1.0, core) * 0.22);
-    gl_FragColor = vec4(finalColor * min(intensity, 2.2), clamp(intensity, 0.0, 1.0));
+    vec3 starCol = mix(vColor, vIrColor, effectiveIr);
+    float starBright = mix(vBrightness, vIrBrightness, effectiveIr);
+    float coreGain = mix(1.75, 2.25, vCloseSharpness);
+    float intensity = (core * coreGain + halo + spikes) * edgeFade * starBright;
+    vec3 finalColor = mix(starCol, vec3(1.0), smoothstep(0.68, 1.0, core) * mix(0.22, 0.34, vCloseSharpness));
+    gl_FragColor = vec4(finalColor * min(intensity, 2.4), clamp(intensity, 0.0, 1.0));
   }
 `;
 
@@ -238,45 +273,80 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
 
     float dist = max(-mvPosition.z, 2.0);
     float coreAdapt = mix(uCoreExposure * 0.25, 1.0, smoothstep(7.0, 26.0, aOrbitRadius));
-    vec3 dustTrans = computeStarDustExtinction(worldPos);
-    // In JWST infrared, H-II & reflection knots shift into intense fiery amber-red PAH hot-spots
-    vec3 irColor = mix(aColor, vec3(1.0, 0.28, 0.05), uInfraredBlend * 0.82);
+    vec3 optTrans;
+    vec3 irTrans;
+    computeStarDustTransmittance(worldPos, optTrans, irTrans);
 
-    vColor = irColor * mix(vec3(1.0), dustTrans, 0.72);
-    vBrightness =
+    // In JWST infrared, H-II & reflection knots shift into intense fiery amber-red PAH hot-spots
+    vec3 irTint = mix(aColor, vec3(1.0, 0.28, 0.05), 0.82);
+
+    vColor = aColor * mix(vec3(1.0), optTrans, 0.72);
+    vIrColor = irTint * mix(vec3(1.0), irTrans, 0.72);
+    float nebBright =
       aBrightness *
       shockBoost *
       uBrightnessScale *
       coreAdapt *
       smoothstep(5.5, 22.0, dist);
+    vBrightness = nebBright;
+    vIrBrightness = nebBright * 1.24;
     vSpike = 0.0;
     vTwinkle = aTwinkle;
+    vCloseSharpness = smoothstep(36.0, 10.0, dist);
 
     float sizeFactor = aSize * uPixelRatio * uPointScale * (96.0 / dist);
-    gl_PointSize = clamp(sizeFactor, 2.2, 44.0);
+    gl_PointSize = clamp(sizeFactor, 2.2, 46.0);
   }
 `;
 
 export const NEBULA_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
+  uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
+
   varying vec3 vColor;
+  varying vec3 vIrColor;
   varying float vBrightness;
+  varying float vIrBrightness;
   varying float vTwinkle;
+  varying float vCloseSharpness;
 
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
 
-    float angle = atan(uv.y, uv.x);
-    float wisp = 0.78 + 0.22 * sin(angle * 3.0 + vTwinkle) * cos(d * 11.0 - vTwinkle);
-    float coreKnot = exp(-d * d * 24.0) * 0.85;
-    float softCloud = exp(-d * d * 10.5) * 0.45;
-    float falloff = (coreKnot + softCloud) * smoothstep(0.5, 0.14, d);
-    float alpha = falloff * wisp * vBrightness;
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
 
-    gl_FragColor = vec4(vColor * alpha * 1.45, clamp(alpha, 0.0, 1.0));
+    // Multi-lobe ionized cloud structure (O-III bright core + wispy H-alpha filaments)
+    float angle = atan(uv.y, uv.x);
+    float lobeA = 0.74 + 0.26 * sin(angle * 3.0 + vTwinkle) * cos(d * 11.0 - vTwinkle);
+    float lobeB = 0.82 + 0.18 * cos(angle * 5.0 - vTwinkle * 1.7 + d * 8.0);
+    float wisp = mix(lobeA, lobeA * lobeB, 0.5 + 0.35 * vCloseSharpness);
+
+    vec2 off = vec2(cos(vTwinkle), sin(vTwinkle)) * 0.085;
+    float subKnot = exp(-dot(uv - off, uv - off) * 38.0) * 0.52;
+    float coreKnot = exp(-d * d * 28.0) * 0.85 + subKnot;
+    float softCloud = exp(-d * d * 10.5) * 0.45;
+    float falloff = (coreKnot + softCloud) * smoothstep(0.5, 0.13, d);
+
+    // Subtle O-III teal/white-blue hot center framed by outer H-alpha emission in Optical
+    vec3 optCore = mix(vColor, vec3(0.45, 0.88, 1.0), smoothstep(0.24, 0.02, d) * 0.32);
+    vec3 optRim = mix(optCore, vec3(1.0, 0.14, 0.36), smoothstep(0.14, 0.38, d) * 0.26);
+    vec3 nebCol = mix(optRim, vIrColor, effectiveIr);
+    float nebBright = mix(vBrightness, vIrBrightness, effectiveIr);
+    float alpha = falloff * wisp * nebBright;
+
+    gl_FragColor = vec4(nebCol * alpha * 1.48, clamp(alpha, 0.0, 1.0));
   }
 `;
 
@@ -349,6 +419,8 @@ export const BACKGROUND_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
   uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -358,6 +430,15 @@ export const BACKGROUND_FRAGMENT_SHADER = /* glsl */ `
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
+
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
 
     float core = exp(-d * d * 54.0);
     float halo = exp(-d * 11.0) * 0.28;
@@ -373,7 +454,7 @@ export const BACKGROUND_FRAGMENT_SHADER = /* glsl */ `
          exp(-abs(r60.x) * 50.0) * exp(-abs(r60.y) * 6.0) +
          exp(-abs(r120.x) * 50.0) * exp(-abs(r120.y) * 6.0)) *
         0.78;
-      spikes = mix(h4, j6, uInfraredBlend) * vSpike * (0.78 + 0.35 * uInfraredBlend);
+      spikes = mix(h4, j6, effectiveIr) * vSpike * (0.78 + 0.35 * effectiveIr);
     }
 
     float intensity = (core * 1.65 + halo + spikes) * smoothstep(0.5, 0.16, d) * vAlpha;
@@ -395,7 +476,9 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
   uniform float uInfraredBlend;
 
   varying vec3 vColor;
+  varying vec3 vIrColor;
   varying float vBrightness;
+  varying float vIrBrightness;
   varying float vKind;
 
   void main() {
@@ -413,30 +496,34 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
     float timeRamp = smoothstep(1.5, 14.0, uSimTime);
     float starburst = clamp(pericenterStress * (0.45 + 0.85 * bridgeZone) * timeRamp, 0.0, 1.0);
 
-    vec3 col = aColor;
-    float bright = aBrightness;
+    vec3 optCol = aColor;
+    vec3 irCol = aColor;
+    float optBright = aBrightness;
+    float irBright = aBrightness;
     float sz = aSize;
 
     if (aKind > 1.5) {
       // H-II starburst knots ignite vividly in crimson H-alpha (or fiery amber in JWST IR) during encounter
-      vec3 optHii = vec3(1.0, 0.04, 0.22);
-      vec3 irPah = vec3(1.0, 0.30, 0.04);
-      vec3 burstCol = mix(optHii, irPah, uInfraredBlend);
-      col = mix(col, burstCol, 0.55 + 0.45 * starburst);
-      bright *= (0.75 + 2.35 * starburst) * (1.0 + 0.35 * uInfraredBlend);
+      optCol = mix(aColor, vec3(1.0, 0.04, 0.22), 0.55 + 0.45 * starburst);
+      irCol = mix(aColor, vec3(1.0, 0.30, 0.04), 0.55 + 0.45 * starburst);
+      optBright *= (0.75 + 2.35 * starburst);
+      irBright = optBright * 1.35;
       sz *= (0.85 + 1.15 * starburst);
     } else if (aKind > 0.5) {
       // Diffuse spiral & tidal stream gas clouds
-      vec3 irGas = vec3(0.95, 0.26, 0.04);
-      col = mix(col, irGas, uInfraredBlend * 0.78);
-      col = mix(col, vec3(0.85, 0.16, 0.42), starburst * 0.45 * (1.0 - uInfraredBlend));
-      bright *= (1.0 + 0.95 * starburst) * (1.0 + 0.45 * uInfraredBlend);
+      optCol = mix(aColor, vec3(0.85, 0.16, 0.42), starburst * 0.45);
+      irCol = mix(aColor, vec3(0.95, 0.26, 0.04), 0.78);
+      optBright *= (1.0 + 0.95 * starburst);
+      irBright = optBright * 1.45;
     } else {
-      col = mix(col, mix(col, vec3(1.0, 0.65, 0.36), 0.35), uInfraredBlend);
+      irCol = mix(aColor, vec3(1.0, 0.65, 0.36), 0.35);
     }
 
-    vColor = col;
-    vBrightness = bright * clamp(1.24 - dist / 320.0, 0.45, 1.16);
+    float depthFade = clamp(1.24 - dist / 320.0, 0.45, 1.16);
+    vColor = optCol;
+    vIrColor = irCol;
+    vBrightness = optBright * depthFade;
+    vIrBrightness = irBright * depthFade;
     vKind = aKind;
 
     float px = sz * uPixelRatio * (132.0 / dist);
@@ -447,8 +534,14 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
 export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
+  uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
+
   varying vec3 vColor;
+  varying vec3 vIrColor;
   varying float vBrightness;
+  varying float vIrBrightness;
   varying float vKind;
 
   void main() {
@@ -456,26 +549,38 @@ export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
     float d = length(uv);
     if (d > 0.5) discard;
 
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
+
+    vec3 col = mix(vColor, vIrColor, effectiveIr);
+    float bright = mix(vBrightness, vIrBrightness, effectiveIr);
+
     float intensity = 0.0;
     if (vKind > 1.5) {
       // Compact glowing H-II starburst knot
       float edgeFade = smoothstep(0.5, 0.16, d);
       float knot = exp(-d * d * 26.0) * 1.15 + exp(-d * d * 9.5) * 0.42;
-      intensity = knot * edgeFade * vBrightness;
+      intensity = knot * edgeFade * bright;
     } else if (vKind > 0.5) {
       // Soft diffuse tidal gas / nebular cloud
       float edgeFade = smoothstep(0.5, 0.12, d);
       float cloud = exp(-d * d * 11.5) * 0.68;
-      intensity = cloud * edgeFade * vBrightness;
+      intensity = cloud * edgeFade * bright;
     } else {
       // Crisp star sprite (no premature white-washing; AgX handles HDR cores)
       float edgeFade = smoothstep(0.5, 0.22, d);
       float core = exp(-d * d * 52.0);
       float halo = exp(-d * 10.0) * 0.38;
-      intensity = (core * 1.85 + halo) * edgeFade * vBrightness;
+      intensity = (core * 1.85 + halo) * edgeFade * bright;
     }
 
-    vec3 finalColor = mix(vColor, vec3(1.0), vKind < 0.5 ? smoothstep(0.75, 1.0, exp(-d * d * 52.0)) * 0.18 : 0.0);
+    vec3 finalColor = mix(col, vec3(1.0), vKind < 0.5 ? smoothstep(0.75, 1.0, exp(-d * d * 52.0)) * 0.18 : 0.0);
     gl_FragColor = vec4(finalColor * min(intensity, 2.2), clamp(intensity, 0.0, 1.0));
   }
 `;
@@ -499,6 +604,8 @@ export const SANDBOX_CORE_FRAGMENT_SHADER = /* glsl */ `
   uniform mat3 uInvRotMat;
   uniform float uCoreBrightness;
   uniform float uInfraredBlend;
+  uniform float uSplitX;
+  uniform float uViewportWidth;
 
   varying vec3 vWorldPos;
 
@@ -525,8 +632,17 @@ export const SANDBOX_CORE_FRAGMENT_SHADER = /* glsl */ `
     float dither = ignCore(gl_FragCoord.xy);
     vec3 accum = vec3(0.0);
 
-    vec3 innerCol = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.72, 0.42), uInfraredBlend * 0.45);
-    vec3 outerGold = mix(vec3(0.95, 0.56, 0.24), vec3(1.0, 0.34, 0.08), uInfraredBlend * 0.65);
+    float effectiveIr =
+      uSplitX >= 0.0
+        ? smoothstep(
+            uSplitX - 0.002,
+            uSplitX + 0.002,
+            gl_FragCoord.x / max(uViewportWidth, 1.0)
+          )
+        : uInfraredBlend;
+
+    vec3 innerCol = mix(vec3(1.0, 0.88, 0.68), vec3(1.0, 0.72, 0.42), effectiveIr * 0.45);
+    vec3 outerGold = mix(vec3(0.95, 0.56, 0.24), vec3(1.0, 0.34, 0.08), effectiveIr * 0.65);
 
     for (int i = 0; i < STEPS; i++) {
       float t = tNear + (float(i) + dither) * dt;
