@@ -79,6 +79,11 @@ body,
 .hud-layer {
   position: absolute;
   inset: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   pointer-events: none;
   transition: opacity 200ms ease;
 }
@@ -87,20 +92,24 @@ body,
   opacity: 0;
 }
 
+.hud-layer.hud-hidden .hud-interactive {
+  pointer-events: none;
+}
+
 .hud-interactive {
   pointer-events: auto;
 }
 
 /* Minimal top bar: <= 2% screen footprint */
 .hud-topbar {
-  position: absolute;
-  top: 12px;
-  left: 14px;
-  right: 14px;
+  position: relative;
+  z-index: 25;
+  flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
 }
 
 .minimal-bar {
@@ -144,12 +153,73 @@ body,
 
 .toolbar-bar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
+  margin-left: auto;
   padding: 4px;
   border-radius: 7px;
   background: var(--surface);
   border: 1px solid var(--border);
+}
+
+.toolbar-more-wrap {
+  position: relative;
+  display: none;
+  align-items: center;
+}
+
+.toolbar-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 35;
+  min-width: 196px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toolbar-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toolbar-menu-item:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.toolbar-menu-item.active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-active);
+}
+
+.toolbar-menu-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .mode-switch {
@@ -217,17 +287,17 @@ body,
 
 /* Minimal bottom preset / scenario bar */
 .bottom-dock-wrap {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 24px);
+  margin-top: auto;
+  align-self: center;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .bottom-dock {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  max-width: 100%;
   padding: 4px;
   border-radius: 7px;
   background: var(--surface);
@@ -269,17 +339,17 @@ body,
 
 /* Lab Drawer (collapsed by default) */
 .lab-drawer {
-  position: absolute;
-  top: 52px;
-  right: 14px;
-  bottom: 54px;
-  width: min(328px, calc(100vw - 28px));
+  align-self: flex-end;
+  flex: 1 1 0;
+  min-height: 0;
+  width: min(328px, 100%);
   border-radius: 8px;
   background: var(--surface-panel);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  z-index: 20;
 }
 
 .lab-header {
@@ -536,17 +606,19 @@ body,
 
 .rogue-hint-banner {
   position: absolute;
-  top: 52px;
+  top: 54px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   padding: 6px 12px;
   border-radius: 6px;
   background: var(--surface-panel);
   border: 1px solid var(--border-active);
   font-family: var(--font-mono);
   font-size: 11px;
+  text-align: center;
   color: var(--text-primary);
-  z-index: 25;
+  z-index: 26;
 }
 
 .toast-banner {
@@ -629,10 +701,16 @@ body,
 }
 
 @media (max-width: 680px) {
+  .hud-layer {
+    padding: 8px;
+  }
+
   .hud-topbar {
-    top: 8px;
-    left: 8px;
-    right: 8px;
+    gap: 6px;
+  }
+
+  .minimal-bar {
+    padding: 5px 8px;
   }
 
   .minimal-bar .telemetry-line {
@@ -643,10 +721,38 @@ body,
     display: none;
   }
 
+  .toolbar-bar {
+    gap: 3px;
+    padding: 3px;
+  }
+
+  .mode-tab {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .toolbar-secondary {
+    display: none;
+  }
+
+  .toolbar-more-wrap {
+    display: inline-flex;
+  }
+
+  .toolbar-lab-btn {
+    padding: 0 7px;
+    gap: 4px;
+  }
+
+  .toolbar-lab-btn .hud-btn-label {
+    display: inline;
+  }
+
   .lab-drawer {
-    top: 46px;
-    right: 8px;
-    bottom: 48px;
-    width: calc(100vw - 16px);
+    width: 100%;
+  }
+
+  .rogue-hint-banner {
+    max-width: calc(100vw - 16px);
   }
 }
