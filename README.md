@@ -32,7 +32,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 - **Beer–Lambert Dust Extinction & Shared Star Reddening**: Filamentary dust attenuates continuum emission with wavelength-dependent reddening (`vec3(0.72, 1.0, 1.38)`). `STAR_VERTEX_SHADER` and `NEBULA_VERTEX_SHADER` compute the exact analytical ray–midplane (`y = 0`) crossing plus local self-embedding column density (`computeStarDustExtinction`) so stars behind edge-on belts (such as Sombrero M104) dim and redden consistently.
 - **Real-Time Hubble Optical ↔ JWST Infrared Filter (`I`, `?ir=`)**: `uInfraredBlend` (`0.0 -> 1.0`) smoothly shifts optical silicate absorption toward infrared transparency while igniting the same filamentary dust map into glowing crimson-amber PAH mid-IR emission and transitioning bright diffraction spikes from 4-point Hubble axes to 6-point JWST hexagonal spikes (accessible via the bottom-bar `Optical | JWST` pill, keyboard `I`, or Astrophysics Lab presets & slider).
 - **Organic Morphology & Presets**: GPU Lin–Shu density-wave phase locking (`computeGalacticPosition`), `18–24` branching spiral spurs, `76–150` clustered OB supergiant + H-α / O-III star-forming nurseries, IMF-like power-law brightness distribution, Whirlpool M51 co-rotating golden companion **`NGC 5195`** + tidal star bridge, and `280` Sombrero M104 halo globular clusters.
-- **Particle Tiers & HUD Breakdown**: Tiers (`90K` / `190K` / `340K`) configure galactic stars; the HUD `pts` readout totals stars plus volumetric H-II/reflection nebulae (`~2.6%`) and `3,464` deep-field stars & galaxies (`dustCount = 0`, dust rendered volumetrically). Hover the HUD count or open **Astrophysics Lab** (`L`) for exact layer counts.
+- **Particle Tiers & HUD Breakdown**: Auto-quality + manual tiers (`30K` / `60K` / `90K` / `190K` / `340K`) configure galactic stars; the HUD `pts` readout totals stars plus volumetric H-II/reflection nebulae (`~2.6%`) and `3,464` deep-field stars & galaxies (`dustCount = 0`, dust rendered volumetrically). Hover the HUD count or open **Astrophysics Lab** (`L`) for exact layer counts.
 
 ### Procedural Deep-Space Cosmos (`src/shaders/deepSpaceShaders.ts`)
 - **Infinite Sky Dome**: Translation-free sky shader (`pos.xyww`) rendering a faint tilted Milky Way starlight band, dark molecular absorption rift, faint Integrated Flux Nebula cirrus, and procedural micro-stars with zero external textures.
@@ -52,7 +52,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 ### Director Mode, Capture & Resilience (`src/engine/directorSplines.ts`, `src/utils/videoRecorder.ts`, `src/utils/capabilities.ts`)
 - Interruptible `1.8s` quintic ease-out opening arrival glide on fresh loads (skipped when URL parameters or `mode=merger` are present).
 - Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`), clean `MediaRecorder` `.webm` capture (`V`) with `native` / `16:9` / `9:16` framing, PNG export (`P`), and URL-serialized configs (`p`, `s`, `n`, `ac`, `ir`, `mode`, `hud`, etc.).
-- Mobile `<= 680px` overflow menu, portrait FOV widening, `devicePixelRatio` capped at `2`, low-end/mobile fallback (`90K` Observatory / `24K` Merger stars, `10` volumetric ray steps), rolling FPS watchdog (`< 28 FPS` for 3s), and `webglcontextlost`/`webglcontextrestored` recovery.
+- Mobile `<= 680px` overflow menu and wrapped bottom presets/merger toolbar, portrait FOV widening, `devicePixelRatio` capped at `1.2–1.55`, low-end/mobile fallback (`30K` mobile / `60K` integrated Observatory, `18K–26K` Merger stars, `8–10` volumetric ray steps), FPS-adaptive Auto quality (`< 28 FPS` for 2s), and `webglcontextlost`/`webglcontextrestored` recovery.
 
 ---
 
@@ -63,7 +63,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 | Orbit / Pan / Zoom | Drag · Right-Drag · Wheel / Pinch |
 | Pause / Resume | `Space` |
 | Dive to Schwarzschild Core | `C` |
-| Reset Camera | `R` |
+| Reset Camera / Back to Galaxy | `R` |
 | Toggle Bloom / Dust Lanes | `G` · `D` |
 | Toggle Optical / JWST Infrared | `I` |
 | Hide / Show HUD | `H` |
