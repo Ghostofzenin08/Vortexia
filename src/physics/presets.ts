@@ -1,10 +1,29 @@
 import type { GalaxyPreset, QualityTier } from '../types/galaxy';
 
+export const QUALITY_TIERS: QualityTier[] = [
+  'eco',
+  'balanced',
+  'performance',
+  'ultra',
+  'extreme',
+];
+
 export const QUALITY_PARTICLE_COUNTS: Record<QualityTier, number> = {
+  eco: 30_000,
+  balanced: 60_000,
   performance: 90_000,
   ultra: 190_000,
   extreme: 340_000,
 };
+
+/** Maps a star count to the closest quality tier. */
+export function tierFromStarCount(starCount: number): QualityTier {
+  if (starCount <= 45_000) return 'eco';
+  if (starCount <= 75_000) return 'balanced';
+  if (starCount <= 140_000) return 'performance';
+  if (starCount >= 260_000) return 'extreme';
+  return 'ultra';
+}
 
 export const GALAXY_PRESETS: GalaxyPreset[] = [
   {
