@@ -151,10 +151,24 @@ export function App(): React.ReactElement {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const hasCustomQuery = window.location.search.length > 0;
+    const [cx, cy, cz] = initialPreset.defaultCamera.position;
+    const startCamera =
+      !hasCustomQuery && initialQuery.get('mode') !== 'merger'
+        ? {
+            position: [cx * 1.24 + 6, cy * 1.16 + 4, cz * 1.24 + 8] as [
+              number,
+              number,
+              number,
+            ],
+            target: initialPreset.defaultCamera.target,
+          }
+        : initialPreset.defaultCamera;
+
     const engine = new VortexiaEngine(
       canvas,
       initialConfig,
-      initialPreset.defaultCamera,
+      startCamera,
       {
         onTelemetry: setTelemetry,
         onError: setWebglError,
@@ -181,6 +195,14 @@ export function App(): React.ReactElement {
 
     if (initialQuery.get('mode') === 'merger') {
       engine.setSimulationMode('merger', 'mw-andromeda');
+    } else if (!hasCustomQuery) {
+      // Gentle immediately-interruptible 1.8s quintic arrival glide on fresh load
+      engine.flyTo(
+        initialPreset.defaultCamera.position,
+        initialPreset.defaultCamera.target,
+        1800,
+        true
+      );
     }
 
     return () => {
@@ -531,10 +553,16 @@ export function App(): React.ReactElement {
 
   const extraParticles =
     telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
+  const extraShortLabel =
+    telemetry.mode === 'merger'
+      ? 'bg'
+      : telemetry.dustParticles > 0
+        ? 'neb/dust/bg'
+        : 'neb/bg';
   const particleBreakdownTitle =
     telemetry.mode === 'merger'
-      ? `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} tracer stars + ${telemetry.backgroundParticles.toLocaleString()} background)`
-      : `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} stars + ${telemetry.nebulaParticles.toLocaleString()} nebulae + ${telemetry.dustParticles.toLocaleString()} dust + ${telemetry.backgroundParticles.toLocaleString()} background)`;
+      ? `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} tracer stars + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`
+      : `${telemetry.totalParticles.toLocaleString()} total (${telemetry.starParticles.toLocaleString()} stars + ${telemetry.nebulaParticles.toLocaleString()} nebulae${telemetry.dustParticles > 0 ? ` + ${telemetry.dustParticles.toLocaleString()} dust` : ''} + ${telemetry.backgroundParticles.toLocaleString()} deep-field)`;
 
   const stageAspectClass =
     aspectRatio === '16:9'
@@ -601,8 +629,7 @@ export function App(): React.ReactElement {
                   <span className="telemetry-secondary telemetry-dim">
                     {' '}
                     ({formatParticleCount(telemetry.starParticles)}+
-                    {formatParticleCount(extraParticles)}{' '}
-                    {telemetry.mode === 'merger' ? 'bg' : 'neb/dust/bg'})
+                    {formatParticleCount(extraParticles)} {extraShortLabel})
                   </span>
                 )}
               </span>
