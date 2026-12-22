@@ -6,13 +6,12 @@
  *   d^2 u / dphi^2 + u = 1.5 * u^2
  *
  * Features:
- *   - True background starfield/nebula gravitational lensing via live cubemap sampling
- *     along the exact deflected escape tangent vector (forming an Einstein ring).
- *   - Equatorial thin accretion disk (r_ISCO = 3 R_s to r_out = 10.8 R_s) with
- *     Shakura-Sunyaev radial temperature profile, Keplerian sheared FBM plasma,
- *     exact relativistic Doppler + gravitational redshift factor
- *     g = sqrt(1 - 1/r) / (gamma * (1 - beta . n_hat)), g^3.5 beaming, and
- *     Planckian blackbody temperature color shift.
+ *   - Linear-light Planckian blackbody emission for AgX HDR tone mapping (no
+ *     double-gamma beige washout).
+ *   - IGN-dithered adaptive RK4 integration + clean photon-sphere capture guard
+ *     (eliminates concentric banding and triangular rim kinks).
+ *   - Razor-sharp secondary Einstein photon ring along the critical shadow rim.
+ *   - Seamless uCoreReveal optical crossfade from galactic nucleus to core dive.
  */
 
 export const BLACK_HOLE_RAYMARCH_VERTEX_SHADER = /* glsl */ `
@@ -35,8 +34,14 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
   uniform float uBoundRadius;
   uniform float uDiskIntensity;
   uniform float uLensingOpacity;
+  uniform float uCoreReveal;
+  uniform float uMaxSteps;
 
   varying vec3 vWorldPos;
+
+  float ign(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+  }
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -66,17 +71,19 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     return v;
   }
 
-  // Planckian blackbody RGB approximation (T in Kelvin)
-  vec3 blackbodyRGB(float kelvin) {
-    float t = clamp(kelvin, 1200.0, 36000.0) / 100.0;
-    float r = (t <= 66.0) ? 255.0 : 329.698727 * pow(max(t - 60.0, 0.1), -0.1332048);
-    float g = (t <= 66.0)
-      ? (99.470803 * log(max(t, 1.0)) - 161.119568)
-      : (288.122170 * pow(max(t - 60.0, 0.1), -0.0755148));
-    float b = (t >= 66.0)
-      ? 255.0
-      : (t <= 19.0 ? 0.0 : 138.517731 * log(max(t - 10.0, 1.0)) - 305.044793);
-    return clamp(vec3(r, g, b) / 255.0, 0.0, 1.0);
+  // Incandescent linear-light thermal plasma ramp (deep crimson -> molten orange -> blazing gold -> white-hot)
+  vec3 blackbodyLinearRGB(float kelvin) {
+    float t = clamp((kelvin - 1600.0) / 14000.0, 0.0, 1.0);
+    vec3 deepCrimson = vec3(0.55, 0.018, 0.003);
+    vec3 moltenOrange = vec3(1.0, 0.16, 0.012);
+    vec3 blazingGold = vec3(1.0, 0.54, 0.14);
+    vec3 hotWhiteGold = vec3(1.0, 0.90, 0.78);
+    if (t < 0.28) {
+      return mix(deepCrimson, moltenOrange, t / 0.28);
+    } else if (t < 0.65) {
+      return mix(moltenOrange, blazingGold, (t - 0.28) / 0.37);
+    }
+    return mix(blazingGold, hotWhiteGold, (t - 0.65) / 0.35);
   }
 
   // Evaluate thin equatorial accretion disk emission & opacity at crossing hitPos (in R_s units)
@@ -91,41 +98,40 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
 
     // Keplerian angular frequency Omega_K ~ r^(-3/2)
     float omegaK = 14.0 / pow(r, 1.5);
-    float shearAngle = phi + uTime * omegaK - 6.8 * log(r);
+    float shearAngle = phi + uTime * omegaK - 7.4 * log(r);
     vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
 
-    float plasmaA = fbm(ringCoord * (2.4 + tRad * 5.2) + vec2(tRad * 4.0, -uTime * 0.22));
-    float plasmaB = fbm(ringCoord * (5.2 + tRad * 8.5) + vec2(-tRad * 6.5, uTime * 0.34));
-    float spiralBands = 0.68 + 0.32 * sin(r * 4.2 - uTime * 1.8 + plasmaA * 2.4);
-    float density = mix(plasmaA, plasmaB, 0.45) * spiralBands;
+    float plasmaA = fbm(ringCoord * (2.6 + tRad * 5.4) + vec2(tRad * 4.4, -uTime * 0.24));
+    float plasmaB = fbm(ringCoord * (5.6 + tRad * 9.0) + vec2(-tRad * 6.8, uTime * 0.36));
+    float spiralFilaments = 0.62 + 0.38 * sin(r * 4.8 - uTime * 1.9 + plasmaA * 2.8);
+    float density = mix(plasmaA, plasmaB, 0.45) * spiralFilaments;
 
-    // Shakura-Sunyaev radial temperature profile normalized so peak at r ~ 4.2 R_s is ~6000 K:
-    // approaching side (g ~ 1.75) shifts to ~10,500 K blue-white; receding side (g ~ 0.52) shifts to ~3,100 K orange-red.
-    float innerRamp = smoothstep(rIsco, rIsco + 0.55, r);
-    float outerFade = pow(1.0 - tRad, 2.05) * smoothstep(rOut, rOut - 1.6, r);
-    float ssFactor = pow(rIsco / r, 0.75) * pow(max(1.0 - sqrt(rIsco / r) * 0.92, 0.05), 0.25);
-    float T_emit = 11500.0 * ssFactor;
+    // Shakura-Sunyaev radial temperature profile: hot white-gold ISCO -> fiery amber -> deep crimson outer edge
+    float innerRamp = smoothstep(rIsco, rIsco + 0.42, r);
+    float outerFade = pow(1.0 - tRad, 2.15) * smoothstep(rOut, rOut - 1.8, r);
+    float ssFactor = pow(rIsco / r, 0.75) * pow(max(1.0 - sqrt(rIsco / r) * 0.90, 0.06), 0.25);
+    float T_emit = 10800.0 * ssFactor;
 
     // Relativistic circular velocity beta = sqrt(M / (r - 2M)) = sqrt(0.5 / (r - 1.0))
     float beta = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.62);
     vec3 velTangent = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
-    // Photon travels opposite to raymarch direction (from emitter toward camera)
     vec3 photonToObs = -normalize(rayDirAtHit);
     float betaDotN = dot(velTangent * beta, photonToObs);
 
     float gamma = inversesqrt(max(1.0 - beta * beta, 0.05));
     float gravRedshift = sqrt(max(1.0 - 1.0 / r, 0.05));
-    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.24)), 0.34, 2.05);
+    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.24)), 0.32, 2.08);
 
-    // Observed temperature shifted by g, specific intensity boosted by g^3.5 with soft HDR roll-off
-    float T_obs = clamp(T_emit * gFactor, 1600.0, 28000.0);
-    vec3 emissionColor = blackbodyRGB(T_obs);
+    float T_obs = clamp(T_emit * gFactor, 1500.0, 26000.0);
+    vec3 emissionColor = blackbodyLinearRGB(T_obs);
+
+    // True HDR radiance driven by g^3.5 beaming; AgX rolls intense approaching ISCO smoothly into blinding white-gold
     float rawBeaming = pow(gFactor, 3.5);
-    float beaming = rawBeaming / (1.0 + 0.16 * rawBeaming);
+    float beaming = rawBeaming / (1.0 + 0.045 * rawBeaming);
 
     float profile = innerRamp * outerFade;
-    float alpha = clamp(profile * (0.36 + 0.64 * density) * clamp(rawBeaming * 0.52, 0.25, 0.95), 0.0, 0.90);
-    vec3 radiance = emissionColor * profile * (0.30 + 0.85 * density) * beaming * uDiskIntensity * 0.50;
+    float alpha = clamp(profile * (0.45 + 0.55 * density) * clamp(rawBeaming * 0.62, 0.32, 0.96), 0.0, 0.95);
+    vec3 radiance = emissionColor * profile * (0.48 + 1.25 * density) * beaming * uDiskIntensity * 1.55;
 
     return vec4(radiance, alpha);
   }
@@ -155,6 +161,8 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
+    if (uCoreReveal <= 0.004) discard;
+
     vec3 ro = cameraPosition;
     vec3 rd = normalize(vWorldPos - cameraPosition);
 
@@ -169,7 +177,6 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float tExit = -b + sqrtDisc;
     if (tExit <= 0.0) discard;
 
-    // Closest straight-line impact parameter for smooth outer boundary feathering
     float impactWorld = length(cross(ro, rd));
     float boundRatio = impactWorld / uBoundRadius;
 
@@ -179,9 +186,8 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float r0 = length(p0);
     float rBoundRs = uBoundRadius * invRs;
 
-    // If camera is inside event horizon
     if (r0 <= 1.005) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(0.0, 0.0, 0.0, uCoreReveal);
       return;
     }
 
@@ -190,10 +196,9 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     vec3 tang = rd - rdDotE1 * e1;
     float tangLen = length(tang);
 
-    // Dead-center radial inward ray hits event horizon directly
     if (tangLen < 1e-4) {
       if (rdDotE1 < 0.0) {
-        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        gl_FragColor = vec4(0.0, 0.0, 0.0, uCoreReveal);
         return;
       }
       discard;
@@ -205,25 +210,35 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float v = -u * (rdDotE1 / tangLen);
     float phi = 0.0;
 
+    // Subtle IGN dithering on the initial step breaks concentric RK4 ringing
+    float firstJitter = 0.55 + 0.45 * ign(gl_FragCoord.xy);
     vec3 prevPos = p0;
     vec3 accumDisk = vec3(0.0);
     float transmittance = 1.0;
     bool captured = false;
+    bool escaped = false;
+    float uMax = u;
+    int diskCrossings = 0;
 
     float uEscape = 1.0 / (rBoundRs * 1.02);
+    int maxStepCount = int(clamp(uMaxSteps, 84.0, 140.0));
 
-    for (int stepIdx = 0; stepIdx < 128; stepIdx++) {
-      // Fine adaptive angular step eliminates concentric ringing near the photon sphere (u ~ 0.67)
-      float dPhi = mix(0.075, 0.025, clamp(u * 1.6, 0.0, 1.0));
+    for (int stepIdx = 0; stepIdx < 140; stepIdx++) {
+      if (stepIdx >= maxStepCount) break;
+
+      float baseDPhi = mix(0.072, 0.022, clamp(u * 1.55, 0.0, 1.0));
+      float dPhi = (stepIdx == 0) ? baseDPhi * firstJitter : baseDPhi;
       rk4Step(u, v, dPhi);
       phi += dPhi;
+      uMax = max(uMax, u);
 
-      if (u >= 0.995) {
+      if (u >= 0.992) {
         captured = true;
         break;
       }
 
       if (u <= uEscape && v < 0.0) {
+        escaped = true;
         break;
       }
 
@@ -239,46 +254,61 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
         vec3 localDir = normalize(currPos - prevPos);
         vec4 diskSample = sampleAccretionDisk(hitPos, localDir);
 
-        accumDisk += transmittance * diskSample.rgb;
+        // Secondary & higher-order lensed disk crossings (n >= 1) form the razor-sharp photon ring
+        float ringBoost = (diskCrossings >= 1) ? 1.45 : 1.0;
+        accumDisk += transmittance * diskSample.rgb * ringBoost;
         transmittance *= (1.0 - diskSample.a);
-        if (transmittance < 0.015) {
+        diskCrossings++;
+        if (transmittance < 0.012) {
           break;
         }
       }
 
       prevPos = currPos;
-      if (phi > 11.5) {
+      if (phi > 11.8) {
         captured = true;
         break;
       }
     }
 
+    // Any ray still trapped near the photon sphere after exhausting steps is captured (fixes rim kinks)
+    if (!captured && !escaped && u > 0.42) {
+      captured = true;
+    }
+
+    if (captured) {
+      vec3 finalCap = accumDisk * uCoreReveal;
+      gl_FragColor = vec4(finalCap, uCoreReveal);
+      return;
+    }
+
+    // Razor-sharp incandescent Einstein photon ring strictly on escaping rays grazing r_photon = 1.5 R_s (u = 0.667)
+    float photonRim =
+      exp(-pow((uMax - 0.667) * 48.0, 2.0)) *
+      smoothstep(2.9, 4.5, phi) *
+      transmittance;
+    vec3 photonRingGlow = vec3(1.0, 0.34, 0.05) * photonRim * uDiskIntensity * 4.2;
+
     // Compute exact deflected escape direction for background starfield lensing
     vec3 rHatEnd = cos(phi) * e1 + sin(phi) * e2;
     vec3 phiHatEnd = -sin(phi) * e1 + cos(phi) * e2;
     vec3 escapeDir = normalize(-(v / max(u, 1e-4)) * rHatEnd + phiHatEnd);
-
-    // Measure actual deflection angle relative to undeflected ray
     float deflection = acos(clamp(dot(rd, escapeDir), -1.0, 1.0));
 
     vec3 bgLensed = vec3(0.0);
-    if (!captured && uHasEnvCube > 0.5) {
+    if (uHasEnvCube > 0.5) {
       bgLensed = textureCube(uGalaxyEnvCube, escapeDir).rgb;
     }
 
-    // Smooth boundary feather so lensed sphere blends invisibly into live 3D galaxy
     float edgeFeather = smoothstep(1.0, 0.68, boundRatio);
-    float lensingWeight = smoothstep(0.025, 0.22, deflection) * edgeFeather * uLensingOpacity;
-
-    if (captured) {
-      // Pure black event horizon shadow behind any foreground accretion plasma
-      gl_FragColor = vec4(accumDisk, 1.0);
-      return;
-    }
+    float lensingWeight = smoothstep(0.03, 0.24, deflection) * edgeFeather * uLensingOpacity;
 
     float diskOpacity = 1.0 - transmittance;
-    float finalAlpha = clamp(max(diskOpacity, lensingWeight), 0.0, 1.0);
-    vec3 finalColor = accumDisk + transmittance * bgLensed * lensingWeight;
+    float rawAlpha = clamp(max(diskOpacity, max(lensingWeight, photonRim * 0.65)), 0.0, 1.0);
+    vec3 rawColor = accumDisk + photonRingGlow + transmittance * bgLensed * lensingWeight;
+
+    float finalAlpha = rawAlpha * uCoreReveal;
+    vec3 finalColor = rawColor * uCoreReveal;
 
     if (finalAlpha < 0.004) discard;
     gl_FragColor = vec4(finalColor, finalAlpha);
@@ -302,6 +332,8 @@ export const AGN_JET_VERTEX_SHADER = /* glsl */ `
 `;
 
 export const AGN_JET_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
   uniform float uTime;
   uniform float uJetIntensity;
 
@@ -316,12 +348,13 @@ export const AGN_JET_FRAGMENT_SHADER = /* glsl */ `
 
     float viewCore = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.75);
     float azimuth = atan(vLocalPos.z, vLocalPos.x);
-    float shockKnots = 0.65 + 0.35 * sin(axial * 1.45 - uTime * 6.8 + azimuth * 2.0);
+    float shockKnots = 0.62 + 0.38 * sin(axial * 1.45 - uTime * 6.8 + azimuth * 2.0);
     float fade = smoothstep(0.02, 0.14, t) * pow(1.0 - t, 1.75);
 
-    vec3 jetColor = mix(vec3(0.62, 0.86, 1.0), vec3(0.66, 0.42, 1.0), t);
+    // Linear-space synchrotron blue-violet plasma jet
+    vec3 jetColor = mix(vec3(0.32, 0.68, 1.0), vec3(0.42, 0.16, 1.0), t);
     float alpha = fade * viewCore * (0.4 + 0.6 * shockKnots) * uJetIntensity;
 
-    gl_FragColor = vec4(jetColor * alpha * 1.85, clamp(alpha, 0.0, 0.92));
+    gl_FragColor = vec4(jetColor * alpha * 2.15, clamp(alpha, 0.0, 0.92));
   }
 `;
