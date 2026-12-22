@@ -30,6 +30,9 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
   uniform float uMorphologyMode;
   uniform float uDustOpacity;
   uniform float uInfraredBlend;
+  uniform sampler2D uDiskMap;
+  uniform float uHasVertexDiskMap;
+  uniform float uInvMapDiameter;
 
   varying vec3 vColor;
   varying float vBrightness;
@@ -77,6 +80,8 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
     if (uDustOpacity <= 0.01) return vec3(1.0);
 
     float patternAngle = uPatternSpeed * uTime;
+    float cosP = cos(patternAngle);
+    float sinP = sin(patternAngle);
     float dustScaleH = max(0.32, uDiskThickness * 0.28);
     vec3 toStar = worldPos - cameraPosition;
     float rayLen = max(length(toStar), 1e-4);
@@ -89,30 +94,45 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
     if (cameraPosition.y * worldPos.y < 0.0) {
       float tHit = -cameraPosition.y / (worldPos.y - cameraPosition.y);
       vec2 hitXZ = mix(cameraPosition.xz, worldPos.xz, tHit);
-      float hitDust = sampleDiskDustDensity(
-        hitXZ,
-        uGalaxyRadius,
-        uBarRadius,
-        uNumArms,
-        uPitchK,
-        patternAngle,
-        uMorphologyMode
-      );
+      float hitDust = 0.0;
+      if (uHasVertexDiskMap > 0.5) {
+        vec2 coHit = vec2(hitXZ.x * cosP + hitXZ.y * sinP, -hitXZ.x * sinP + hitXZ.y * cosP);
+        hitDust = texture2D(uDiskMap, clamp(coHit * uInvMapDiameter + 0.5, 0.002, 0.998)).r * 4.5;
+      } else {
+        hitDust = sampleDiskDustDensity(
+          hitXZ,
+          uGalaxyRadius,
+          uBarRadius,
+          uNumArms,
+          uPitchK,
+          patternAngle,
+          uMorphologyMode
+        );
+      }
       tau += hitDust * dustScaleH * 0.72 * secantPath;
     }
 
     // 2. Local embedding dust at the star's own position (for stars inside the dust layer)
     float localVert = exp(-pow(worldPos.y / (dustScaleH * 1.45), 2.0));
     if (localVert > 0.02) {
-      float localDust = sampleDiskDustDensity(
-        worldPos.xz,
-        uGalaxyRadius,
-        uBarRadius,
-        uNumArms,
-        uPitchK,
-        patternAngle,
-        uMorphologyMode
-      );
+      float localDust = 0.0;
+      if (uHasVertexDiskMap > 0.5) {
+        vec2 coLocal = vec2(
+          worldPos.x * cosP + worldPos.z * sinP,
+          -worldPos.x * sinP + worldPos.z * cosP
+        );
+        localDust = texture2D(uDiskMap, clamp(coLocal * uInvMapDiameter + 0.5, 0.002, 0.998)).r * 4.5;
+      } else {
+        localDust = sampleDiskDustDensity(
+          worldPos.xz,
+          uGalaxyRadius,
+          uBarRadius,
+          uNumArms,
+          uPitchK,
+          patternAngle,
+          uMorphologyMode
+        );
+      }
       float farBias = (cameraPosition.y * worldPos.y < 0.0) ? 0.65 : 0.28;
       tau += localDust * localVert * dustScaleH * farBias * min(secantPath, 3.0);
     }
@@ -160,7 +180,8 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     vTwinkle = aTwinkle;
 
     float sizeFactor = aSize * uPixelRatio * uPointScale * (114.0 / dist);
-    gl_PointSize = clamp(sizeFactor, 1.1, 34.0);
+    float maxPt = aSpike > 0.05 ? 30.0 : 12.0;
+    gl_PointSize = clamp(sizeFactor, 1.05, maxPt);
   }
 `;
 
@@ -232,7 +253,7 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
     vTwinkle = aTwinkle;
 
     float sizeFactor = aSize * uPixelRatio * uPointScale * (96.0 / dist);
-    gl_PointSize = clamp(sizeFactor, 2.5, 64.0);
+    gl_PointSize = clamp(sizeFactor, 2.2, 44.0);
   }
 `;
 
