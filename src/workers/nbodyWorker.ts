@@ -49,6 +49,7 @@ export type WorkerOutboundMessage =
       colors: Float32Array;
       sizes: Float32Array;
       brightness: Float32Array;
+      particleKind: Float32Array;
       cores: [number, number, number, number, number, number];
       barycenter: [number, number, number];
       simTime: number;
@@ -81,6 +82,7 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
     const colCopy = new Float32Array(state.colors);
     const sizeCopy = new Float32Array(state.sizes);
     const brightCopy = new Float32Array(state.brightness);
+    const kindCopy = new Float32Array(state.particleKind);
     sparePosBuffer = new Float32Array(state.positions.length);
 
     const c0 = state.cores[0];
@@ -92,6 +94,7 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       colors: colCopy,
       sizes: sizeCopy,
       brightness: brightCopy,
+      particleKind: kindCopy,
       cores: [c0.x, c0.y, c0.z, c1.x, c1.y, c1.z],
       barycenter: getBarycenter(state),
       simTime: state.simTime,
@@ -102,6 +105,7 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       colCopy.buffer,
       sizeCopy.buffer,
       brightCopy.buffer,
+      kindCopy.buffer,
     ]);
     return;
   }
