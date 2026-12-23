@@ -356,6 +356,13 @@ export class VortexiaEngine {
   private warmupSeconds = 0;
   private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
+  private raymarchDprScale = 1.0;
+  private raymarchLowFpsSeconds = 0;
+  private wasHeavyRaymarchActive = false;
+  private lastCoreReveal = 0;
+  private prevBhPhase: string = 'inspiral';
+  private bhShockStartMs: number | null = null;
+  private readonly activeShakeOffset = new THREE.Vector3();
   private lastTelemetryTimeMs = 0;
   private lastAudioTimeMs = 0;
   private lastLandmarksTimeMs = 0;
@@ -468,12 +475,12 @@ export class VortexiaEngine {
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.target.set(...initialCamera.target);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.055;
+    this.controls.dampingFactor = 0.045;
     this.controls.minDistance = 1.8;
     this.controls.maxDistance = 240;
-    this.controls.zoomSpeed = 0.95;
-    this.controls.rotateSpeed = 0.72;
-    this.controls.panSpeed = 0.65;
+    this.controls.zoomSpeed = 0.90;
+    this.controls.rotateSpeed = 0.68;
+    this.controls.panSpeed = 0.62;
 
     this.controls.addEventListener('start', () => {
       this.isDragging = true;
@@ -508,10 +515,9 @@ export class VortexiaEngine {
       new THREE.Vector2(width, height),
       this.config.bloomStrength,
       0.52,
-      0.90
+      1.04
     );
-    // Replace Three.js's 1-sigma truncated Gaussian (which produces faint square halos around bright point stars)
-    // with a smooth 2.4-sigma falloff per mip kernel
+    // Replace Three.js's 1-sigma truncated Gaussian with smooth 2.4-sigma falloff and subtle 1.65x anamorphic horizontal stretch
     for (const mat of this.bloomPass.separableBlurMaterials) {
       const coeffs = mat.uniforms.gaussianCoefficients?.value as number[] | undefined;
       if (coeffs && coeffs.length > 1) {
@@ -520,6 +526,13 @@ export class VortexiaEngine {
         for (let i = 0; i < k; i++) {
           coeffs[i] = Math.exp((-0.5 * i * i) / (sigma * sigma));
         }
+      }
+      if (mat.fragmentShader.includes('vec2 uvOffset = direction * invSize * x;')) {
+        mat.fragmentShader = mat.fragmentShader.replace(
+          'vec2 uvOffset = direction * invSize * x;',
+          'vec2 uvOffset = vec2(direction.x * 1.65, direction.y * 0.78) * invSize * x;'
+        );
+        mat.needsUpdate = true;
       }
     }
     this.outputPass = new OutputPass();
@@ -547,15 +560,16 @@ export class VortexiaEngine {
         float r2 = dot(centered, centered);
         vec4 baseSample = texture2D(tDiffuse, vUv);
         vec3 col = baseSample.rgb;
-        if (uChromaticPulse > 0.005) {
-          vec2 offset = centered * (uChromaticPulse * 0.0095 * r2);
+        float caStrength = 0.0012 + uChromaticPulse * 0.0095;
+        if (caStrength * r2 > 0.00018) {
+          vec2 offset = centered * (caStrength * r2);
           float rChan = texture2D(tDiffuse, clamp(vUv + offset, 0.001, 0.999)).r;
           float bChan = texture2D(tDiffuse, clamp(vUv - offset, 0.001, 0.999)).b;
           col = vec3(rChan, baseSample.g, bChan);
         }
 
-        // Subtle ~10% cinematic radial vignette
-        col *= 1.0 - smoothstep(0.30, 0.90, r2) * 0.10;
+        // Subtle ~11% cinematic radial vignette
+        col *= 1.0 - smoothstep(0.28, 0.88, r2) * 0.11;
 
         gl_FragColor = vec4(col, baseSample.a);
 
@@ -1495,9 +1509,10 @@ export class VortexiaEngine {
         uGwWaveAmp: { value: 0.14 },
         uGwWavePhase: { value: 0.0 },
         uGwWaveRadius: { value: 6.0 },
+        uContactFlash: { value: 0.0 },
         uDiskIntensity: { value: this.binaryBhDiskIntensity },
         uBoundRadius: { value: 26.0 },
-        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 64.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 66.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -1652,6 +1667,8 @@ export class VortexiaEngine {
       this.binaryBhMassRatio,
       1.0
     );
+    this.prevBhPhase = this.binaryBhState.phase;
+    this.bhShockStartMs = null;
     this.syncBinaryBhUniforms();
     this.emitTelemetryNow();
   }
@@ -1734,6 +1751,7 @@ export class VortexiaEngine {
     setUniform(this.binaryBhMat, 'uGwWaveAmp', s.gwWaveAmp);
     setUniform(this.binaryBhMat, 'uGwWavePhase', s.gwWavePhase);
     setUniform(this.binaryBhMat, 'uGwWaveRadius', s.gwWaveRadius);
+    setUniform(this.binaryBhMat, 'uContactFlash', s.contactFlash);
   }
 
   // --- Milestone 1: Merger Sandbox Mode Management ---
@@ -2176,11 +2194,21 @@ export class VortexiaEngine {
     return camDist < 28.0 ? 16.0 : 14.0;
   }
 
+  private isHeavyRaymarchActive(coreReveal = this.lastCoreReveal): boolean {
+    if (this.mode === 'cosmos') {
+      return this.cosmosScenario !== 'cosmic-void';
+    }
+    return (
+      this.mode === 'observatory' &&
+      (coreReveal > 0.35 || this.config.alwaysShowCore)
+    );
+  }
+
   private getBlackHoleMaxSteps(): number {
     const tier = tierFromStarCount(this.config.starCount);
-    if (tier === 'eco') return 60.0;
-    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 74.0;
-    return 92.0;
+    if (tier === 'eco') return 64.0;
+    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 78.0;
+    return 94.0;
   }
 
   public setAutoQualityEnabled(enabled: boolean): void {
@@ -2510,7 +2538,13 @@ export class VortexiaEngine {
 
   public async captureSnapshot(): Promise<Blob | null> {
     if (!this.composer || !this.renderer || this.contextLost) return null;
-    this.composer.render();
+    if (this.activeShakeOffset.lengthSq() > 0) {
+      this.camera.position.add(this.activeShakeOffset);
+      this.composer.render();
+      this.camera.position.sub(this.activeShakeOffset);
+    } else {
+      this.composer.render();
+    }
     return new Promise((resolve) => {
       this.canvas.toBlob((blob) => resolve(blob), 'image/png', 1.0);
     });
@@ -2521,7 +2555,14 @@ export class VortexiaEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    const pixelRatio = Math.max(0.65, this.capabilities.cappedPixelRatio * this.adaptiveResolutionScale);
+    const heavyRaymarch = this.isHeavyRaymarchActive();
+    const baseDpr = heavyRaymarch
+      ? Math.min(this.capabilities.cappedPixelRatio, 1.15) * this.raymarchDprScale
+      : this.capabilities.cappedPixelRatio;
+    const pixelRatio = Math.max(
+      heavyRaymarch ? 0.68 : 0.60,
+      baseDpr * this.adaptiveResolutionScale
+    );
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -2548,7 +2589,13 @@ export class VortexiaEngine {
       setUniform(mat, 'uPixelRatio', pixelRatio);
       setUniform(mat, 'uViewportWidth', vpWidth);
     }
-    this.composer.render();
+    if (this.activeShakeOffset.lengthSq() > 0) {
+      this.camera.position.add(this.activeShakeOffset);
+      this.composer.render();
+      this.camera.position.sub(this.activeShakeOffset);
+    } else {
+      this.composer.render();
+    }
   }
 
   private buildTelemetrySnapshot(): SimTelemetry {
@@ -2700,6 +2747,28 @@ export class VortexiaEngine {
       } else {
         this.lowFpsSeconds = 0;
       }
+
+      // Dedicated raymarch DPR budget: stay <= 1.15 and step cleanly to 0.85 if FPS < 50
+      if (
+        this.isHeavyRaymarchActive() &&
+        this.warmupSeconds >= 1.4 &&
+        !this.paused &&
+        !this.isDragging &&
+        !document.hidden &&
+        this.currentFps > 0 &&
+        this.currentFps < 50
+      ) {
+        this.raymarchLowFpsSeconds++;
+        const rayCap = Math.min(this.capabilities.cappedPixelRatio, 1.15);
+        const minRayScale = Math.min(1.0, 0.85 / Math.max(rayCap, 0.85));
+        if (this.raymarchLowFpsSeconds >= 2 && this.raymarchDprScale > minRayScale + 0.01) {
+          this.raymarchLowFpsSeconds = 0;
+          this.raymarchDprScale = minRayScale;
+          this.handleResize();
+        }
+      } else {
+        this.raymarchLowFpsSeconds = 0;
+      }
     }
 
     if (!this.paused) {
@@ -2714,6 +2783,10 @@ export class VortexiaEngine {
           this.binaryBhMassRatio,
           1.0
         );
+        if (this.prevBhPhase !== 'ringdown' && this.binaryBhState.phase === 'ringdown') {
+          this.bhShockStartMs = nowMs;
+        }
+        this.prevBhPhase = this.binaryBhState.phase;
         this.syncBinaryBhUniforms();
       } else if (this.mode === 'cosmos' && this.cosmosScenario === 'tde' && this.tdeState) {
         const subDt = (rawDt * this.tdeSpeed) / 2;
@@ -2887,7 +2960,8 @@ export class VortexiaEngine {
       }
     } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed) {
       this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
-      this.tmpOffset.applyAxisAngle(this.yAxis, 0.028 * rawDt);
+      this.tmpOffset.applyAxisAngle(this.yAxis, 0.022 * rawDt);
+      this.tmpOffset.y += Math.sin(this.visualTime * 0.32) * 0.015 * rawDt * Math.max(this.tmpOffset.length() * 0.04, 0.4);
       this.camera.position.copy(this.controls.target).add(this.tmpOffset);
     }
 
@@ -2904,6 +2978,36 @@ export class VortexiaEngine {
           ? 1.0
           : zoomReveal
         : 0.0;
+    this.lastCoreReveal = coreReveal;
+
+    const heavyNow = this.isHeavyRaymarchActive(coreReveal);
+    if (heavyNow !== this.wasHeavyRaymarchActive) {
+      this.wasHeavyRaymarchActive = heavyNow;
+      if (!heavyNow) {
+        this.raymarchDprScale = 1.0;
+        this.raymarchLowFpsSeconds = 0;
+      }
+      this.handleResize();
+    }
+
+    // Damped elastic FOV pulse + tremor on Binary BH Horizon Contact
+    let shockFovPulse = 0.0;
+    this.activeShakeOffset.set(0, 0, 0);
+    if (this.bhShockStartMs !== null && this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger') {
+      const shockT = (nowMs - this.bhShockStartMs) / 1000;
+      if (shockT < 0.95) {
+        const env = Math.exp(-shockT * 4.5);
+        shockFovPulse = env * Math.sin(shockT * 24.0) * 4.2;
+        const amp = 0.34 * Math.exp(-shockT * 5.2);
+        this.activeShakeOffset.set(
+          Math.sin(shockT * 47.0) * amp,
+          Math.cos(shockT * 58.0) * amp * 0.72,
+          Math.sin(shockT * 39.0 + 1.1) * amp * 0.55
+        );
+      } else {
+        this.bhShockStartMs = null;
+      }
+    }
 
     const warpPulse = this.wormholePortalAnim
       ? Math.pow(Math.sin(clamp((nowMs - this.wormholePortalAnim.startMs) / 3500, 0, 1) * Math.PI), 1.6) * 26.0
@@ -2912,7 +3016,7 @@ export class VortexiaEngine {
       this.camera.aspect < 0.85
         ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.38), 48, 68)
         : 48;
-    const targetFov = baseFov - 10 * zoomReveal + warpPulse;
+    const targetFov = baseFov - 10 * zoomReveal + warpPulse + shockFovPulse;
     const targetNear = 0.2 - 0.16 * zoomReveal;
     if (
       Math.abs(this.camera.fov - targetFov) > 0.05 ||
@@ -2928,26 +3032,30 @@ export class VortexiaEngine {
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
           ? this.cosmosScenario === 'bh-merger'
-            ? Math.min(this.config.bloomStrength, 0.64)
+            ? Math.min(this.config.bloomStrength, 0.52)
             : this.cosmosScenario === 'tde'
-              ? Math.min(this.config.bloomStrength, 0.44)
+              ? Math.min(this.config.bloomStrength, 0.48)
               : Math.min(this.config.bloomStrength, 0.58)
           : this.config.bloomStrength
         : 0.0;
-      this.bloomPass.strength = baseBloom * (1.0 - 0.46 * coreReveal);
+      this.bloomPass.strength = baseBloom * (1.0 - 0.44 * coreReveal);
     }
     const coreExposure = 1.0 - 0.92 * coreReveal;
 
-    // Drive filmic chromatic shock pulse during Wormhole Traversal
+    // Drive filmic chromatic shock pulse during Binary BH Horizon Contact & Wormhole Traversal
+    const contactChromatic =
+      this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger'
+        ? this.binaryBhState.contactFlash
+        : 0.0;
     const wormholeChromatic = this.wormholePortalAnim ? (warpPulse / 26.0) * 0.85 : 0.0;
-    this.chromaticPulseUniform.value = wormholeChromatic;
+    this.chromaticPulseUniform.value = Math.max(contactChromatic, wormholeChromatic);
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
     }
 
     if (this.mode === 'cosmos') {
-      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 48.0 : 64.0;
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 50.0 : 66.0;
       setUniform(this.wormholeMat, 'uTime', this.visualTime);
       setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 34.0 : 48.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
@@ -2990,7 +3098,13 @@ export class VortexiaEngine {
       }
     }
 
-    this.composer.render();
+    if (this.activeShakeOffset.lengthSq() > 0) {
+      this.camera.position.add(this.activeShakeOffset);
+      this.composer.render();
+      this.camera.position.sub(this.activeShakeOffset);
+    } else {
+      this.composer.render();
+    }
 
     if (nowMs - this.lastLandmarksTimeMs >= 33) {
       this.lastLandmarksTimeMs = nowMs;
