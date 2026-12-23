@@ -29,6 +29,11 @@ interface AstrophysicsLabProps {
     bhMassRatio: number;
     bhSpeed: number;
     bhDiskIntensity: number;
+    voidLambda: number;
+    voidDepth: number;
+    tdeBhMass: number;
+    tdeImpact: number;
+    tdeSpeed: number;
   };
   config: GalaxyConfig;
   subscribeTelemetry: (listener: () => void) => () => void;
@@ -47,6 +52,8 @@ interface AstrophysicsLabProps {
   onTraverseWormhole: () => void;
   onToggleWormholeSide: () => void;
   onRestartBhMerger: (jumpToPlunge?: boolean) => void;
+  onToggleVoidFlight: () => void;
+  onRestartTde: (jumpToTear?: boolean) => void;
   onSetAutoQuality: (enabled: boolean) => void;
   onSelectQualityTier: (tier: QualityTier) => void;
   onToggleGlow: () => void;
@@ -119,6 +126,8 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onTraverseWormhole,
   onToggleWormholeSide,
   onRestartBhMerger,
+  onToggleVoidFlight,
+  onRestartTde,
   onSetAutoQuality,
   onSelectQualityTier,
   onToggleGlow,
@@ -209,7 +218,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
         {/* Cosmos Phenomena Controls */}
         {mode === 'cosmos' && (
           <section className="lab-section">
-            <div className="lab-section-title">Relativistic Phenomena</div>
+            <div className="lab-section-title">Relativistic &amp; Cosmic Phenomena</div>
             <div className="btn-row-2">
               <button
                 type="button"
@@ -223,7 +232,21 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 className={`seg-btn ${cosmosScenario === 'bh-merger' ? 'active' : ''}`}
                 onClick={() => onSelectCosmosScenario('bh-merger')}
               >
-                Binary BH Merger
+                Binary BH
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'cosmic-void' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('cosmic-void')}
+              >
+                Cosmic Void
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'tde' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('tde')}
+              >
+                Spaghettification
               </button>
             </div>
 
@@ -273,7 +296,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   Rays inside impact radius b₀ cross l = 0 seamlessly into Universe B.
                 </p>
               </>
-            ) : (
+            ) : cosmosScenario === 'bh-merger' ? (
               <>
                 <SliderControl
                   label="Mass Ratio q (m₂ / m₁)"
@@ -322,6 +345,91 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   Analytic Peters–Mathews quadrupole orbital decay a(t) ∝ (1 − t/τ)^(1/4)
                   feeding a dual-center null-geodesic raymarcher and ringdown GW strain
                   waves (Phase: {telemetry.bhMergerPhase}, Sep: {telemetry.bhSeparationRs.toFixed(1)} R_s).
+                </p>
+              </>
+            ) : cosmosScenario === 'cosmic-void' ? (
+              <>
+                <SliderControl
+                  label="Dark Energy Expansion (Λ)"
+                  value={cosmosSettings.voidLambda}
+                  displayValue={`${cosmosSettings.voidLambda.toFixed(2)}`}
+                  min={0.0}
+                  max={1.5}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ voidLambda: v })}
+                />
+                <SliderControl
+                  label="Void Desolation"
+                  value={cosmosSettings.voidDepth}
+                  displayValue={`${Math.round(cosmosSettings.voidDepth * 100)}%`}
+                  min={0.0}
+                  max={1.0}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ voidDepth: v })}
+                />
+                <button
+                  type="button"
+                  className="seg-btn active"
+                  onClick={onToggleVoidFlight}
+                  style={{ width: '100%' }}
+                >
+                  {telemetry.voidInside ? 'Exit to Supercluster Web' : 'Dive Into Boötes Void'}
+                </button>
+                <p className="lab-note">
+                  Boötes Void (~352 Mly cavity): Voronoi cosmic-web filaments &amp; rich
+                  supercluster walls surround an underdense sphere holding ~{telemetry.voidGalaxyCount}{' '}
+                  isolated void galaxies vs {telemetry.totalParticles.toLocaleString()} total.
+                </p>
+              </>
+            ) : (
+              <>
+                <SliderControl
+                  label="SMBH Mass Scale"
+                  value={cosmosSettings.tdeBhMass}
+                  displayValue={`${cosmosSettings.tdeBhMass.toFixed(2)}×`}
+                  min={0.6}
+                  max={1.8}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ tdeBhMass: v })}
+                />
+                <SliderControl
+                  label="Plunge Impact b"
+                  value={cosmosSettings.tdeImpact}
+                  displayValue={`${cosmosSettings.tdeImpact.toFixed(2)}`}
+                  min={0.35}
+                  max={1.1}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ tdeImpact: v })}
+                />
+                <SliderControl
+                  label="Simulation Speed"
+                  value={cosmosSettings.tdeSpeed}
+                  displayValue={`${cosmosSettings.tdeSpeed.toFixed(2)}×`}
+                  min={0.3}
+                  max={2.4}
+                  step={0.1}
+                  onChange={(v) => onUpdateCosmosSettings({ tdeSpeed: v })}
+                />
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={() => onRestartTde(true)}
+                  >
+                    Jump to Tear
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => onRestartTde(false)}
+                  >
+                    Restart Plunge
+                  </button>
+                </div>
+                <p className="lab-note">
+                  Paczyński–Wiita SMBH potential (3 R_s ISCO + apsidal precession) tears a
+                  polytrope star crossing Hills radius R_t into a {telemetry.tdeStretchRatio.toFixed(1)}×{' '}
+                  stretched tidal ribbon &amp; circularizing Eddington flare.
                 </p>
               </>
             )}
