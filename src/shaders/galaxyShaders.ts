@@ -171,7 +171,7 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     );
 
     float depthAtten = clamp(1.22 - dist / 280.0, 0.42, 1.16);
-    float coreAdapt = mix(uCoreExposure, 1.0, smoothstep(6.0, 26.0, aOrbitRadius));
+    float coreAdapt = mix(uCoreExposure, 1.0, smoothstep(4.5, 22.0, length(worldPos)));
 
     vec3 optTrans;
     vec3 irTrans;
