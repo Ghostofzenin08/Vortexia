@@ -69,6 +69,7 @@ export class SpaceAudioEngine {
   private chirpGain: GainNode | null = null;
   private chirpHarmGain: GainNode | null = null;
   private chirpSubGain: GainNode | null = null;
+  private chirpSubFilter: BiquadFilterNode | null = null;
 
   private noiseFilter: BiquadFilterNode | null = null;
   private noiseGain: GainNode | null = null;
@@ -136,6 +137,8 @@ export class SpaceAudioEngine {
     // Default silence on chirp channels unless in Binary BH
     let chirpAmp = 0.0;
     let chirpFreq = 55;
+    let chirpSubFreq = 52;
+    let chirpSubAmp = 0.0;
     let droneFreq = 52;
     let droneAmp = 0.08;
     let fifthFreq = 78;
@@ -148,8 +151,19 @@ export class SpaceAudioEngine {
         const ligo = computeLigoSignalState(telemetry);
         chirpFreq = ligo.frequencyHz;
         chirpAmp = 0.08 + 0.24 * ligo.strainNormalized;
-        droneFreq = Math.max(38, chirpFreq * 0.5);
-        droneAmp = 0.10;
+
+        // Couple quadrupole strain h_+ directly to 40-90 Hz low-pass sub-bass, settling to ~69 Hz hum at ringdown
+        if (telemetry.bhMergerPhase === 'ringdown') {
+          const ringNorm = Math.min(1, Math.max(0, (ligo.strainNormalized - 0.14) / 0.82));
+          chirpSubFreq = 69 + ringNorm * 21;
+          chirpSubAmp = 0.08 + 0.28 * ringNorm;
+        } else {
+          chirpSubFreq = 40 + ligo.strainNormalized * 50;
+          chirpSubAmp = 0.06 + 0.34 * ligo.strainNormalized;
+        }
+
+        droneFreq = Math.max(38, chirpSubFreq * 0.78);
+        droneAmp = 0.09;
         fifthAmp = 0.01;
         windFreq = 180 + chirpFreq * 0.9;
         windAmp = 0.02 + 0.04 * ligo.strainNormalized;
@@ -201,11 +215,12 @@ export class SpaceAudioEngine {
 
     this.chirpOsc?.frequency.setTargetAtTime(chirpFreq, now, 0.04);
     this.chirpHarmOsc?.frequency.setTargetAtTime(chirpFreq * 2.0, now, 0.04);
-    this.chirpSubOsc?.frequency.setTargetAtTime(Math.max(32, chirpFreq * 0.5), now, 0.04);
+    this.chirpSubOsc?.frequency.setTargetAtTime(chirpSubFreq, now, 0.04);
+    this.chirpSubFilter?.frequency.setTargetAtTime(85 + chirpSubFreq * 0.75, now, 0.05);
 
     this.chirpGain?.gain.setTargetAtTime(chirpAmp, now, 0.05);
     this.chirpHarmGain?.gain.setTargetAtTime(chirpAmp * 0.28, now, 0.05);
-    this.chirpSubGain?.gain.setTargetAtTime(chirpAmp * 0.42, now, 0.05);
+    this.chirpSubGain?.gain.setTargetAtTime(chirpSubAmp, now, 0.05);
 
     this.droneOsc?.frequency.setTargetAtTime(droneFreq, now, 0.08);
     this.fifthOsc?.frequency.setTargetAtTime(fifthFreq, now, 0.08);
@@ -335,12 +350,19 @@ export class SpaceAudioEngine {
 
     const chirpSubOsc = ctx.createOscillator();
     chirpSubOsc.type = 'sine';
+    chirpSubOsc.frequency.setValueAtTime(52, ctx.currentTime);
+    const chirpSubFilter = ctx.createBiquadFilter();
+    chirpSubFilter.type = 'lowpass';
+    chirpSubFilter.frequency.setValueAtTime(125, ctx.currentTime);
+    chirpSubFilter.Q.setValueAtTime(1.1, ctx.currentTime);
     const chirpSubGain = ctx.createGain();
     chirpSubGain.gain.setValueAtTime(0.0, ctx.currentTime);
-    chirpSubOsc.connect(chirpSubGain);
+    chirpSubOsc.connect(chirpSubFilter);
+    chirpSubFilter.connect(chirpSubGain);
     chirpSubGain.connect(masterGain);
     chirpSubOsc.start();
     this.chirpSubOsc = chirpSubOsc;
+    this.chirpSubFilter = chirpSubFilter;
     this.chirpSubGain = chirpSubGain;
 
     // Filtered pink-noise cosmic wind
