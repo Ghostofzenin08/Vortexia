@@ -1,6 +1,10 @@
 import { clamp } from '../physics/astrophysics';
 import { getPresetById } from '../physics/presets';
-import type { GalaxyConfig } from '../types/galaxy';
+import type {
+  CosmosScenarioId,
+  GalaxyConfig,
+  SimulationMode,
+} from '../types/galaxy';
 
 const NUMERIC_BOUNDS: Partial<Record<keyof GalaxyConfig, [number, number]>> = {
   seed: [1, 999_999_999],
@@ -55,10 +59,24 @@ const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
 
 export function encodeConfigToQuery(
   config: GalaxyConfig,
-  options?: { omitStarCount?: boolean }
+  options?: {
+    omitStarCount?: boolean;
+    mode?: SimulationMode;
+    cosmosScenario?: CosmosScenarioId;
+  }
 ): string {
+  if (options?.mode === 'cosmos') {
+    const params = new URLSearchParams();
+    params.set('mode', 'cosmos');
+    params.set('ph', options.cosmosScenario ?? 'wormhole');
+    return `?${params.toString()}`;
+  }
+
   const basePreset = getPresetById(config.presetId);
   const params = new URLSearchParams();
+  if (options?.mode === 'merger') {
+    params.set('mode', 'merger');
+  }
   params.set('p', config.presetId);
 
   for (const [shortKey, prop] of Object.entries(SHORT_KEYS)) {
@@ -106,4 +124,15 @@ export function decodeConfigFromQuery(search: string): GalaxyConfig {
   }
 
   return next;
+}
+
+export function decodeModeFromQuery(search: string): SimulationMode {
+  const mode = new URLSearchParams(search).get('mode');
+  if (mode === 'merger' || mode === 'cosmos') return mode;
+  return 'observatory';
+}
+
+export function decodeCosmosScenarioFromQuery(search: string): CosmosScenarioId {
+  const ph = new URLSearchParams(search).get('ph');
+  return ph === 'bh-merger' ? 'bh-merger' : 'wormhole';
 }
