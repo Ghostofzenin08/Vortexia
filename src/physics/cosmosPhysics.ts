@@ -153,7 +153,7 @@ export function generateCosmicVoidField(
   const brightness = new Float32Array(totalCount);
   const isVoidGalaxy = new Float32Array(totalCount);
 
-  // Supercluster nodes enclosing the Boötes Void (Fibonacci shell + radial scatter outside r_void)
+  // Supercluster nodes enclosing the Boötes Void (Fibonacci shell + aperture-clear front window)
   const clusterCount = 28;
   const clusterCenters: Array<[number, number, number]> = [];
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
@@ -161,12 +161,17 @@ export function generateCosmicVoidField(
     const y = 1 - (i / Math.max(clusterCount - 1, 1)) * 2;
     const radAtY = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = goldenAngle * i + rng.range(-0.18, 0.18);
-    const shellR = rng.range(COSMIC_VOID_RADIUS * 1.08, COSMIC_VOID_RADIUS * 2.55);
-    clusterCenters.push([
-      Math.cos(theta) * radAtY * shellR,
-      y * shellR,
-      Math.sin(theta) * radAtY * shellR,
-    ]);
+    const shellR = rng.range(COSMIC_VOID_RADIUS * 1.12, COSMIC_VOID_RADIUS * 1.72);
+    let cx = Math.cos(theta) * radAtY * shellR;
+    let cy = y * shellR;
+    let cz = Math.sin(theta) * radAtY * shellR;
+    // Keep the initial +Z viewing corridor unobstructed so the hollow cavity reads immediately
+    if (cz > COSMIC_VOID_RADIUS * 0.45 && Math.hypot(cx, cy - 3.5) < 13.5) {
+      const k = 14.5 / Math.max(Math.hypot(cx, cy - 3.5), 1.0);
+      cx *= k;
+      cy = (cy - 3.5) * k + 3.5;
+    }
+    clusterCenters.push([cx, cy, cz]);
   }
 
   // Interconnect nearest cluster neighbors outside the void cavity into arching web filaments
@@ -263,17 +268,20 @@ export function generateCosmicVoidField(
       size = rng.range(1.2, 2.7);
       bright = rng.range(0.45, 0.95);
     } else {
-      // Outer cosmic web sheet shell (> COSMIC_VOID_RADIUS)
-      const r = rng.range(COSMIC_VOID_RADIUS * 1.02, COSMIC_VOID_RADIUS * 3.15);
+      // Outer cosmic web sheet shell (> COSMIC_VOID_RADIUS, keeping +Z portal cone clear)
+      const r = rng.range(COSMIC_VOID_RADIUS * 1.06, COSMIC_VOID_RADIUS * 1.98);
       const cosT = rng.range(-1, 1);
       const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
       const phi = rng.range(0, Math.PI * 2);
       x = r * sinT * Math.cos(phi);
       y = r * cosT;
       z = r * sinT * Math.sin(phi);
+      if (z > COSMIC_VOID_RADIUS * 0.4 && Math.hypot(x, y - 3.5) < 13.0) {
+        z = -Math.abs(z);
+      }
       temp = rng.range(3800, 13000);
-      size = rng.range(1.0, 2.2);
-      bright = rng.range(0.28, 0.72);
+      size = rng.range(1.0, 2.0);
+      bright = rng.range(0.28, 0.68);
     }
 
     positions[o3] = x;
@@ -458,16 +466,16 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
     const r = Math.hypot(x, y, z);
     if (r < rCut) {
       // Captured across event horizon: smoothly fold back into circularized inner hot flare ring
-      const angle = Math.atan2(z, x) + 0.35;
-      const ringR = schwarzschildR * 1.9 + ((i % 97) / 97) * 1.6;
+      const angle = Math.atan2(z, x) + 0.35 + ((i % 23) - 11) * 0.04;
+      const ringR = schwarzschildR * 2.15 + ((i % 97) / 97) * 2.4;
       x = Math.cos(angle) * ringR;
       z = Math.sin(angle) * ringR;
-      y *= 0.25;
+      y = y * 0.22 + (((i % 19) - 9) * 0.025);
       const vCirc = Math.sqrt(gBh / (ringR * Math.pow(Math.max(ringR - schwarzschildR, 0.35), 2))) * ringR;
-      vx = -Math.sin(angle) * vCirc * 0.65;
-      vy = -y * 0.5;
-      vz = Math.cos(angle) * vCirc * 0.65;
-      heatValues[i] = 1.0;
+      vx = -Math.sin(angle) * vCirc * 0.68;
+      vy = -y * 0.45;
+      vz = Math.cos(angle) * vCirc * 0.68;
+      heatValues[i] = 0.88;
     } else {
       // Paczyński–Wiita potential acceleration reproduces relativistic apsidal precession & 3 R_s ISCO
       const denom = Math.max(r - schwarzschildR, 0.35);
@@ -482,12 +490,12 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
         az += (state.starCom[2] - z) * cohesion;
       }
 
-      // Mild hydrodynamic viscosity / shock heating near pericenter circularization
+      // Hydrodynamic shock heating at close periapsis + natural radiative cooling in outer tail
       if (state.disrupted && r < tidalRadius * 0.72) {
-        heatValues[i] = Math.min(1.0, (heatValues[i] ?? 0) + dt * 0.95);
+        heatValues[i] = Math.min(1.0, (heatValues[i] ?? 0) + dt * 0.86);
         ay -= y * 0.9 * dt;
       } else {
-        heatValues[i] = Math.max(0.15, (heatValues[i] ?? 0.3) - dt * 0.08);
+        heatValues[i] = Math.max(0.14, (heatValues[i] ?? 0.32) - dt * 0.16);
       }
 
       vx += ax * dt;
@@ -506,17 +514,21 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
     velocities[o3 + 2] = vz;
 
     const postR = Math.hypot(x, y, z);
-    if (postR < minR) minR = postR;
-    if (postR > maxR) maxR = postR;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
+    if (postR < 75.0) {
+      if (postR < minR) minR = postR;
+      if (postR > maxR) maxR = postR;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
   }
 
   state.simTime += dt;
-  const span = Math.max(2.96, maxR - minR, Math.hypot(maxX - minX, maxZ - minZ));
-  state.stretchRatio = Number(Math.max(1.0, span / 2.96).toFixed(1));
+  const span = maxX > minX
+    ? Math.max(2.96, maxR - minR, Math.hypot(maxX - minX, maxZ - minZ))
+    : 2.96;
+  state.stretchRatio = Number(Math.min(68.0, Math.max(1.0, span / 2.96)).toFixed(1));
 
   if (!state.disrupted) {
     state.phase = 'approach';
