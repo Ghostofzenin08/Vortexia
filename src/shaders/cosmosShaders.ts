@@ -71,7 +71,7 @@ export const WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER = /* glsl */ `
 
     float d2 = dot(local - jitter, local - jitter);
     float mag = (h - threshold) / (1.0 - threshold);
-    float core = exp(-d2 * 56.0) * pow(mag, 2.4) * gain;
+    float core = exp(-d2 * 135.0) * pow(mag, 2.2) * gain;
     vec3 col = mix(tintA, tintB, hash31(cell + 151.3));
     return col * core;
   }
@@ -80,8 +80,8 @@ export const WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER = /* glsl */ `
     vec3 ray = normalize(vDir);
     int octaves = uMobileProfile > 0.5 ? 2 : 3;
 
-    // Rich alien cosmos: emerald-cyan nebula belt & golden-amber giant supercluster glow
-    vec3 col = vec3(0.0012, 0.0045, 0.0062);
+    // Rich alien cosmos: dark sapphire void, crisp emerald-cyan filaments & golden supercluster glow
+    vec3 col = vec3(0.0008, 0.0022, 0.0036);
 
     vec3 bRay = mat3(
       0.550,  0.620, -0.560,
@@ -89,33 +89,34 @@ export const WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER = /* glsl */ `
       0.440,  0.370,  0.816
     ) * ray;
 
-    float nebBand = exp(-pow(bRay.y * 2.8, 2.0));
-    float cloudA = fbm3(bRay * 2.9 + vec3(4.2, -1.7, 4.2), octaves);
-    float cloudB = fbm3(bRay * 6.2 + vec3(-2.3, 5.1, 3.4), octaves);
+    float nebBand = exp(-pow(bRay.y * 3.6, 2.0));
+    float cloudA = fbm3(bRay * 3.8 + vec3(4.2, -1.7, 4.2), octaves);
+    float cloudB = fbm3(bRay * 8.4 + vec3(-2.3, 5.1, 3.4), octaves);
 
-    vec3 emeraldMist = vec3(0.018, 0.165, 0.145);
-    vec3 amberFlame = vec3(0.42, 0.165, 0.025);
-    vec3 auroraCyan = vec3(0.06, 0.28, 0.44);
+    vec3 emeraldMist = vec3(0.008, 0.055, 0.052);
+    vec3 amberFlame = vec3(0.28, 0.10, 0.014);
+    vec3 auroraCyan = vec3(0.030, 0.125, 0.24);
 
-    float fil = smoothstep(0.34, 0.84, cloudA);
-    float knot = smoothstep(0.50, 0.88, cloudB);
-    vec3 nebula = mix(emeraldMist, auroraCyan, smoothstep(0.25, 0.82, cloudB));
+    float fil = smoothstep(0.48, 0.88, cloudA);
+    float knot = smoothstep(0.60, 0.92, cloudB);
+    vec3 nebula = mix(emeraldMist, auroraCyan, smoothstep(0.36, 0.86, cloudB));
     nebula = mix(nebula, amberFlame, knot * 0.72);
-    col += nebula * (0.28 + 0.95 * nebBand) * (0.35 + 1.15 * fil);
+    col += nebula * (0.06 + 0.44 * nebBand) * (0.18 + 0.82 * fil);
 
     // Dark cosmic dust lanes slicing across the emerald-gold nebula ribbon
-    float rift = exp(-pow(bRay.y * 9.5, 2.0)) * smoothstep(0.42, 0.78, cloudB);
-    col *= 1.0 - rift * 0.65;
+    float rift = exp(-pow(bRay.y * 11.0, 2.0)) * smoothstep(0.38, 0.76, cloudB);
+    col *= 1.0 - rift * 0.82;
 
     // Distant luminous golden core galaxy visible across Universe B sky
     vec3 portalGalaxyDir = normalize(vec3(0.32, 0.18, -0.93));
     float galCos = max(dot(ray, portalGalaxyDir), 0.0);
-    float galCore = pow(galCos, 160.0) * 1.45 + pow(galCos, 28.0) * 0.12;
+    float galCore = pow(galCos, 190.0) * 1.45 + pow(galCos, 34.0) * 0.08;
     col += vec3(1.0, 0.72, 0.34) * galCore;
 
-    // Rich starfields in golden-cyan palette
-    col += starLayer(ray, 185.0, 0.962, 0.85 + 0.65 * nebBand, vec3(0.45, 0.95, 0.88), vec3(1.0, 0.76, 0.38));
-    col += starLayer(ray, 92.0, 0.986, 1.35, vec3(0.68, 0.96, 1.0), vec3(1.0, 0.62, 0.28));
+    // Multi-scale pinpoint starfields stay razor-sharp even inside throat zoom
+    col += starLayer(ray, 260.0, 0.946, 1.35 + 0.75 * nebBand, vec3(0.48, 0.96, 0.90), vec3(1.0, 0.78, 0.42));
+    col += starLayer(ray, 145.0, 0.970, 1.75, vec3(0.70, 0.96, 1.0), vec3(1.0, 0.68, 0.32));
+    col += starLayer(ray, 72.0, 0.988, 2.05, vec3(0.78, 0.98, 1.0), vec3(1.0, 0.58, 0.25));
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -190,12 +191,12 @@ export const WORMHOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float r = r0;
 
     float dither = ign(gl_FragCoord.xy);
-    int steps = int(clamp(uMaxSteps, 28.0, 72.0));
+    int steps = int(clamp(uMaxSteps, 26.0, 56.0));
     float dlScale = (rBound / float(steps)) * 1.35;
     float minR = r;
     bool crossedThroat = false;
 
-    for (int i = 0; i < 72; i++) {
+    for (int i = 0; i < 56; i++) {
       if (i >= steps) break;
 
       r = sqrt(b0 * b0 + l * l);
@@ -253,15 +254,14 @@ export const WORMHOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
       ? 1.0
       : smoothstep(0.025, 0.24, deflection) * edgeFeather;
 
-    // Subtle gleaming photon-ring shimmer right along critical impact horizon h ~ b0
+    // Crisp gleaming photon-ring shimmer strictly along critical impact horizon h ~ b0 (zero interior ringing)
     float ringDist = abs(h - b0) / b0;
-    float photonRing = (exp(-ringDist * 28.0) * 0.85 + exp(-ringDist * 8.0) * 0.14) * edgeFeather;
-    float throatShimmer = 0.75 + 0.25 * sin(phi * 3.0 - uTime * 1.4);
+    float photonRing = (exp(-ringDist * 34.0) * 0.90 + exp(-ringDist * 10.0) * 0.12) * edgeFeather;
     vec3 haloCol = destSide < 0.0
       ? vec3(0.42, 0.96, 0.88)
       : vec3(1.0, 0.76, 0.36);
 
-    vec3 haloGlow = haloCol * photonRing * throatShimmer * uShowExoticHalo;
+    vec3 haloGlow = haloCol * photonRing * uShowExoticHalo;
     vec3 finalRgb = skyColor * lensingWeight + haloGlow;
     float finalAlpha = clamp(max(lensingWeight, photonRing * 0.72 * uShowExoticHalo), 0.0, 1.0);
     if (finalAlpha < 0.004) discard;
@@ -310,6 +310,11 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
       f.y
     );
+  }
+
+  float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / max(k, 1e-4), 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
   }
 
   vec3 blackbodyLinearRGB(float kelvin) {
@@ -384,16 +389,19 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
     vec3 dir = rd;
 
     float dither = ign(gl_FragCoord.xy);
-    int steps = int(clamp(uMaxSteps, 44.0, 64.0));
+    int steps = int(clamp(uMaxSteps, 36.0, 52.0));
     // Guarantee every non-captured ray traverses the full chord [tEnter, tExit] cleanly
-    float farStepMin = max((tExit - tEnter) / float(steps) * 1.45, 0.92);
+    float farStepMin = max((tExit - tEnter) / float(steps) * 1.45, 0.86);
+
+    float secWeight = 1.0 - smoothstep(0.76, 0.96, uCoalesceProgress);
+    float effRs1 = uRs1 * secWeight;
 
     vec3 accumCol = vec3(0.0);
     float trans = 1.0;
     bool captured = false;
     float minRatio = 99.0;
 
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 52; i++) {
       if (i >= steps) break;
 
       vec3 r0Vec = p - uCore0Pos;
@@ -404,8 +412,8 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       float r1 = sqrt(r1Sq);
 
       float ratio0 = uRs0 > 0.01 ? r0 / uRs0 : 99.0;
-      float ratio1 = uRs1 > 0.01 ? r1 / uRs1 : 99.0;
-      float curRatio = min(ratio0, ratio1);
+      float ratio1 = effRs1 > 0.01 ? r1 / effRs1 : 99.0;
+      float curRatio = effRs1 > 0.01 ? smin(ratio0, ratio1, 0.14) : ratio0;
       minRatio = min(minRatio, curRatio);
 
       // Event horizon shadow capture
@@ -414,9 +422,9 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
         break;
       }
 
-      float nearDist = min(r0, uRs1 > 0.01 ? r1 : r0);
-      float stepFactor = curRatio < 2.4 ? 0.09 : 0.15;
-      float ds = clamp(stepFactor * nearDist, 0.032, farStepMin);
+      float nearDist = min(r0, effRs1 > 0.01 ? r1 : r0);
+      float stepFactor = curRatio < 2.4 ? 0.095 : 0.16;
+      float ds = clamp(stepFactor * nearDist, 0.036, farStepMin);
       if (i == 0) {
         ds *= 0.85 + 0.30 * dither;
       }
@@ -427,10 +435,10 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       float perp0Sq = max(r0Sq - rd0 * rd0, 0.0);
       vec3 accel = -1.5 * uRs0 * (perp0Sq / (r0Sq * r0Sq * r0)) * r0Vec;
 
-      if (uRs1 > 0.01) {
+      if (effRs1 > 0.01) {
         float rd1 = dot(r1Vec, dir);
         float perp1Sq = max(r1Sq - rd1 * rd1, 0.0);
-        accel += -1.5 * uRs1 * (perp1Sq / (r1Sq * r1Sq * r1)) * r1Vec;
+        accel += -1.5 * effRs1 * (perp1Sq / (r1Sq * r1Sq * r1)) * r1Vec;
       }
 
       vec3 nextDir = normalize(dir + accel * ds);
@@ -538,7 +546,7 @@ export const COSMIC_VOID_VERTEX_SHADER = /* glsl */ `
     float distAtten = clamp(1.25 - dist / 240.0, 0.32, 1.25);
     vAlpha = aBrightness * depthDim * distAtten;
 
-    gl_PointSize = clamp(aSize * uPixelRatio * (128.0 / dist), 1.4, 22.0);
+    gl_PointSize = clamp(aSize * uPixelRatio * (112.0 / dist), 1.3, 11.5);
   }
 `;
 
@@ -586,15 +594,18 @@ export const TDE_STAR_VERTEX_SHADER = /* glsl */ `
     float shadowOcc = 1.0;
     if (tClosest > 0.0 && tClosest < rayLen) {
       float impactR = length(cameraPosition + dir * tClosest);
-      shadowOcc = smoothstep(uSchwarzschildR * 2.38, uSchwarzschildR * 2.74, impactR);
+      shadowOcc = smoothstep(uSchwarzschildR * 2.48, uSchwarzschildR * 2.76, impactR);
     }
 
-    // Shock-heated pericenter stream surges toward dazzling Eddington blue-white flare
-    vec3 flareCol = mix(aColor, vec3(0.88, 0.94, 1.0), smoothstep(0.45, 1.0, aHeat) * 0.65);
-    vColor = flareCol;
-    vAlpha = (0.68 + 0.95 * aHeat) * shadowOcc;
+    // Cooling crimson-amber outer tidal tail -> fiery gold -> blazing cyan-white periapsis Eddington shock
+    vec3 coolCrimson = mix(aColor, vec3(1.0, 0.28, 0.04), 0.78);
+    vec3 moltenGold = vec3(1.0, 0.64, 0.16);
+    vec3 eddingtonBlue = vec3(0.68, 0.90, 1.0);
+    vec3 streamCol = mix(coolCrimson, moltenGold, smoothstep(0.16, 0.56, aHeat));
+    vColor = mix(streamCol, eddingtonBlue, smoothstep(0.62, 1.0, aHeat) * 0.82);
+    vAlpha = (0.36 + 0.54 * aHeat) * shadowOcc;
 
-    gl_PointSize = clamp((aSize + aHeat * 1.25) * uPixelRatio * (68.0 / dist), 1.6, 18.0);
+    gl_PointSize = clamp((aSize + aHeat * 0.95) * uPixelRatio * (52.0 / dist), 1.35, 7.8);
   }
 `;
 
@@ -609,10 +620,10 @@ export const TDE_STAR_FRAGMENT_SHADER = /* glsl */ `
     float d = length(uv);
     if (d > 0.5) discard;
 
-    float core = exp(-d * d * 36.0);
-    float glow = exp(-d * d * 9.5) * 0.48;
-    float intensity = (core * 1.35 + glow) * smoothstep(0.5, 0.14, d) * vAlpha;
-    gl_FragColor = vec4(vColor * min(intensity, 2.2), clamp(intensity, 0.0, 1.0));
+    float core = exp(-d * d * 48.0);
+    float glow = exp(-d * d * 10.5) * 0.36;
+    float intensity = (core * 1.45 + glow) * smoothstep(0.5, 0.15, d) * vAlpha;
+    gl_FragColor = vec4(vColor * min(intensity, 1.65), clamp(intensity, 0.0, 1.0));
   }
 `;
 
@@ -644,13 +655,13 @@ export const TDE_BH_FRAGMENT_SHADER = /* glsl */ `
 
     vec3 p = ro + rd * tEnter;
     vec3 dir = rd;
-    int steps = int(clamp(uMaxSteps, 28.0, 44.0));
+    int steps = int(clamp(uMaxSteps, 26.0, 38.0));
     float farStepMin = max((tExit - tEnter) / float(steps) * 1.5, 0.35);
 
     bool captured = false;
     float minRatio = 99.0;
 
-    for (int i = 0; i < 44; i++) {
+    for (int i = 0; i < 38; i++) {
       if (i >= steps) break;
       float r2 = dot(p, p) + 1e-5;
       float r = sqrt(r2);
