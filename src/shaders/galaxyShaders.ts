@@ -25,6 +25,7 @@ const ORBIT_VERTEX_COMMON = /* glsl */ `
   uniform float uPointScale;
   uniform float uBrightnessScale;
   uniform float uCoreExposure;
+  uniform float uCoreReveal;
   uniform float uGalaxyRadius;
   uniform float uDiskThickness;
   uniform float uMorphologyMode;
@@ -171,7 +172,8 @@ export const STAR_VERTEX_SHADER = /* glsl */ `
     );
 
     float depthAtten = clamp(1.22 - dist / 280.0, 0.42, 1.16);
-    float coreAdapt = mix(uCoreExposure, 1.0, smoothstep(4.5, 22.0, length(worldPos)));
+    float bhClear = 1.0 - smoothstep(13.5, 4.8, length(worldPos)) * clamp(uCoreReveal, 0.0, 1.0);
+    float coreAdapt = mix(uCoreExposure, 1.0, smoothstep(4.5, 22.0, length(worldPos))) * bhClear;
 
     vec3 optTrans;
     vec3 irTrans;
@@ -256,8 +258,8 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
     float starBright = mix(vBrightness, vIrBrightness, effectiveIr);
     float coreGain = mix(1.75, 2.25, vCloseSharpness);
     float intensity = (core * coreGain + halo + spikes) * edgeFade * starBright;
-    vec3 finalColor = mix(starCol, vec3(1.0), smoothstep(0.68, 1.0, core) * mix(0.22, 0.34, vCloseSharpness));
-    gl_FragColor = vec4(finalColor * min(intensity, 2.4), clamp(intensity, 0.0, 1.0));
+    vec3 finalColor = mix(starCol, vec3(1.0), smoothstep(0.76, 1.0, core) * mix(0.08, 0.15, vCloseSharpness));
+    gl_FragColor = vec4(finalColor * min(intensity, 1.85), clamp(intensity, 0.0, 1.0));
   }
 `;
 
@@ -520,14 +522,15 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
     }
 
     float depthFade = clamp(1.24 - dist / 320.0, 0.45, 1.16);
+    float closeDamp = smoothstep(5.0, 28.0, dist) * 0.54 + 0.46;
     vColor = optCol;
     vIrColor = irCol;
-    vBrightness = optBright * depthFade;
-    vIrBrightness = irBright * depthFade;
+    vBrightness = optBright * depthFade * closeDamp;
+    vIrBrightness = irBright * depthFade * closeDamp;
     vKind = aKind;
 
-    float px = sz * uPixelRatio * (132.0 / dist);
-    gl_PointSize = clamp(px, aKind > 0.5 ? 2.5 : 1.2, aKind > 0.5 ? 48.0 : 26.0);
+    float px = sz * uPixelRatio * (126.0 / dist);
+    gl_PointSize = clamp(px, aKind > 0.5 ? 1.8 : 1.05, aKind > 0.5 ? 11.5 : 7.2);
   }
 `;
 
@@ -580,8 +583,8 @@ export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
       intensity = (core * 1.85 + halo) * edgeFade * bright;
     }
 
-    vec3 finalColor = mix(col, vec3(1.0), vKind < 0.5 ? smoothstep(0.75, 1.0, exp(-d * d * 52.0)) * 0.18 : 0.0);
-    gl_FragColor = vec4(finalColor * min(intensity, 2.2), clamp(intensity, 0.0, 1.0));
+    vec3 finalColor = mix(col, vec3(1.0), vKind < 0.5 ? smoothstep(0.80, 1.0, exp(-d * d * 52.0)) * 0.08 : 0.0);
+    gl_FragColor = vec4(finalColor * min(intensity, 1.82), clamp(intensity, 0.0, 1.0));
   }
 `;
 
