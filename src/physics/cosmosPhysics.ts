@@ -140,6 +140,9 @@ export interface CosmicVoidFieldData {
   sizes: Float32Array;
   brightness: Float32Array;
   isVoidGalaxy: Float32Array;
+  filamentPositions: Float32Array;
+  filamentColors: Float32Array;
+  filamentVertexCount: number;
 }
 
 export function generateCosmicVoidField(
@@ -265,8 +268,8 @@ export function generateCosmicVoidField(
         z *= push;
       }
       temp = rng.next() < 0.55 ? rng.range(6800, 15000) : rng.range(3900, 5800);
-      size = rng.range(1.2, 2.7);
-      bright = rng.range(0.45, 0.95);
+      size = rng.next() < 0.06 ? rng.range(5.5, 9.2) : rng.range(1.2, 2.7);
+      bright = size > 4.5 ? rng.range(0.06, 0.11) : rng.range(0.45, 0.95);
     } else {
       // Outer cosmic web sheet shell (> COSMIC_VOID_RADIUS, keeping +Z portal cone clear)
       const r = rng.range(COSMIC_VOID_RADIUS * 1.06, COSMIC_VOID_RADIUS * 1.98);
@@ -297,6 +300,61 @@ export function generateCosmicVoidField(
     isVoidGalaxy[i] = inVoid;
   }
 
+  // Build luminous IllustrisTNG-style dark matter web filaments connecting cluster walls
+  const subSegments = 5;
+  const filamentPositions = new Float32Array(edges.length * subSegments * 6);
+  const filamentColors = new Float32Array(edges.length * subSegments * 6);
+  let fCursor = 0;
+
+  for (let e = 0; e < edges.length; e++) {
+    const edge = edges[e]!;
+    const a = clusterCenters[edge[0]!]!;
+    const b = clusterCenters[edge[1]!]!;
+    const midX = 0.5 * (a[0] + b[0]);
+    const midY = 0.5 * (a[1] + b[1]);
+    const midZ = 0.5 * (a[2] + b[2]);
+    const midR = Math.max(Math.hypot(midX, midY, midZ), 0.1);
+    // Arch filaments gently around the void sphere cavity
+    const archScale = Math.max(1.06, (COSMIC_VOID_RADIUS * 1.18) / midR);
+    const ctrlX = midX * archScale;
+    const ctrlY = midY * archScale;
+    const ctrlZ = midZ * archScale;
+
+    for (let s = 0; s < subSegments; s++) {
+      const t0 = s / subSegments;
+      const t1 = (s + 1) / subSegments;
+      const omt0 = 1 - t0;
+      const omt1 = 1 - t1;
+
+      const x0 = omt0 * omt0 * a[0] + 2 * omt0 * t0 * ctrlX + t0 * t0 * b[0];
+      const y0 = omt0 * omt0 * a[1] + 2 * omt0 * t0 * ctrlY + t0 * t0 * b[1];
+      const z0 = omt0 * omt0 * a[2] + 2 * omt0 * t0 * ctrlZ + t0 * t0 * b[2];
+
+      const x1 = omt1 * omt1 * a[0] + 2 * omt1 * t1 * ctrlX + t1 * t1 * b[0];
+      const y1 = omt1 * omt1 * a[1] + 2 * omt1 * t1 * ctrlY + t1 * t1 * b[1];
+      const z1 = omt1 * omt1 * a[2] + 2 * omt1 * t1 * ctrlZ + t1 * t1 * b[2];
+
+      // Golden supercluster nodes -> electric-violet cosmic-web tendrils at midpoint
+      const node0 = Math.pow(Math.abs(2 * t0 - 1), 1.5);
+      const node1 = Math.pow(Math.abs(2 * t1 - 1), 1.5);
+
+      filamentPositions[fCursor] = x0;
+      filamentPositions[fCursor + 1] = y0;
+      filamentPositions[fCursor + 2] = z0;
+      filamentPositions[fCursor + 3] = x1;
+      filamentPositions[fCursor + 4] = y1;
+      filamentPositions[fCursor + 5] = z1;
+
+      filamentColors[fCursor] = 0.56 + 0.44 * node0;
+      filamentColors[fCursor + 1] = 0.34 + 0.36 * node0;
+      filamentColors[fCursor + 2] = 1.0 - 0.68 * node0;
+      filamentColors[fCursor + 3] = 0.56 + 0.44 * node1;
+      filamentColors[fCursor + 4] = 0.34 + 0.36 * node1;
+      filamentColors[fCursor + 5] = 1.0 - 0.68 * node1;
+      fCursor += 6;
+    }
+  }
+
   return {
     count: totalCount,
     voidGalaxyCount: voidQuota,
@@ -305,6 +363,9 @@ export function generateCosmicVoidField(
     sizes,
     brightness,
     isVoidGalaxy,
+    filamentPositions,
+    filamentColors,
+    filamentVertexCount: edges.length * subSegments * 2,
   };
 }
 
