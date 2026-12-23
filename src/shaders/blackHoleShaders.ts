@@ -221,12 +221,12 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     int diskCrossings = 0;
 
     float uEscape = 1.0 / (rBoundRs * 1.02);
-    int maxStepCount = int(clamp(uMaxSteps, 84.0, 140.0));
+    int maxStepCount = int(clamp(uMaxSteps, 58.0, 96.0));
 
-    for (int stepIdx = 0; stepIdx < 140; stepIdx++) {
+    for (int stepIdx = 0; stepIdx < 96; stepIdx++) {
       if (stepIdx >= maxStepCount) break;
 
-      float baseDPhi = mix(0.072, 0.022, clamp(u * 1.55, 0.0, 1.0));
+      float baseDPhi = mix(0.088, 0.028, clamp(u * 1.55, 0.0, 1.0));
       float dPhi = (stepIdx == 0) ? baseDPhi * firstJitter : baseDPhi;
       rk4Step(u, v, dPhi);
       phi += dPhi;
@@ -287,7 +287,7 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
       exp(-pow((uMax - 0.667) * 85.0, 2.0)) *
       smoothstep(3.2, 4.8, phi) *
       transmittance;
-    vec3 photonRingGlow = vec3(1.0, 0.42, 0.08) * photonRim * uDiskIntensity * 5.8;
+    vec3 photonRingGlow = vec3(1.0, 0.44, 0.10) * photonRim * uDiskIntensity * 4.2;
 
     // Compute exact deflected escape direction for background starfield lensing
     vec3 rHatEnd = cos(phi) * e1 + sin(phi) * e2;
@@ -297,11 +297,12 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
 
     vec3 bgLensed = vec3(0.0);
     if (uHasEnvCube > 0.5) {
-      bgLensed = textureCube(uGalaxyEnvCube, escapeDir).rgb;
+      vec3 rawEnv = textureCube(uGalaxyEnvCube, escapeDir).rgb;
+      bgLensed = rawEnv / (1.0 + 0.72 * rawEnv);
     }
 
-    float edgeFeather = smoothstep(1.0, 0.68, boundRatio);
-    float lensingWeight = smoothstep(0.05, 0.28, deflection) * edgeFeather * uLensingOpacity;
+    float edgeFeather = smoothstep(0.86, 0.44, boundRatio);
+    float lensingWeight = smoothstep(0.11, 0.45, deflection) * edgeFeather * uLensingOpacity * 0.46;
 
     float diskOpacity = 1.0 - transmittance;
     float rawAlpha = clamp(max(diskOpacity, max(lensingWeight, photonRim * 0.65)), 0.0, 1.0);
@@ -318,13 +319,16 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
 export const AGN_JET_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vLocalPos;
+  varying vec3 vWorldPos;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
 
   void main() {
     vUv = uv;
     vLocalPos = position;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vec4 mvPos = viewMatrix * wp;
     vNormalView = normalize(normalMatrix * normal);
     vViewDir = normalize(-mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
@@ -336,9 +340,11 @@ export const AGN_JET_FRAGMENT_SHADER = /* glsl */ `
 
   uniform float uTime;
   uniform float uJetIntensity;
+  uniform float uSchwarzschildR;
 
   varying vec2 vUv;
   varying vec3 vLocalPos;
+  varying vec3 vWorldPos;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
 
@@ -346,15 +352,28 @@ export const AGN_JET_FRAGMENT_SHADER = /* glsl */ `
     float axial = abs(vLocalPos.y);
     float t = clamp(axial / 28.0, 0.0, 1.0);
 
+    // Occlude rear jet segments behind the Schwarzschild shadow and clear the horizon launch zone
+    vec3 ray = vWorldPos - cameraPosition;
+    float rayLen = max(length(ray), 1e-4);
+    vec3 dir = ray / rayLen;
+    float tClosest = dot(-cameraPosition, dir);
+    float shadowOcc = 1.0;
+    if (tClosest > 0.0 && tClosest < rayLen) {
+      float impactR = length(cameraPosition + dir * tClosest);
+      shadowOcc = smoothstep(uSchwarzschildR * 2.50, uSchwarzschildR * 2.82, impactR);
+    }
+    float launchClear = smoothstep(uSchwarzschildR * 2.68, uSchwarzschildR * 3.60, length(vWorldPos));
+
     float viewCore = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.75);
     float azimuth = atan(vLocalPos.z, vLocalPos.x);
     float shockKnots = 0.62 + 0.38 * sin(axial * 1.45 - uTime * 6.8 + azimuth * 2.0);
-    float fade = smoothstep(0.02, 0.14, t) * pow(1.0 - t, 1.75);
+    float fade = smoothstep(0.03, 0.16, t) * pow(1.0 - t, 1.75);
 
     // Linear-space synchrotron blue-violet plasma jet
     vec3 jetColor = mix(vec3(0.32, 0.68, 1.0), vec3(0.42, 0.16, 1.0), t);
-    float alpha = fade * viewCore * (0.4 + 0.6 * shockKnots) * uJetIntensity;
+    float alpha = fade * viewCore * (0.4 + 0.6 * shockKnots) * uJetIntensity * shadowOcc * launchClear;
+    if (alpha < 0.004) discard;
 
-    gl_FragColor = vec4(jetColor * alpha * 2.15, clamp(alpha, 0.0, 0.92));
+    gl_FragColor = vec4(jetColor * alpha * 1.95, clamp(alpha, 0.0, 0.90));
   }
 `;
