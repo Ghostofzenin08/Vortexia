@@ -1,0 +1,505 @@
+/**
+ * Relativistic GPU raymarch shaders for Cosmos Phenomena mode:
+ *   1. Universe B Cubemap Shader (alien emerald-gold cosmos refracted inside Wormhole)
+ *   2. Morris–Thorne / Ellis Traversable Wormhole Null-Geodesic Raymarcher
+ *   3. Binary Black Hole Merger & Quadrupole Gravitational-Wave Ringdown Raymarcher
+ */
+
+export const WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform float uMobileProfile;
+  varying vec3 vDir;
+
+  float hash31(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float noise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+  }
+
+  float fbm3(vec3 p, int octaves) {
+    float sum = 0.0;
+    float amp = 0.52;
+    mat3 rot = mat3(
+      0.00,  0.80,  0.60,
+     -0.80,  0.36, -0.48,
+     -0.60, -0.48,  0.64
+    );
+    for (int i = 0; i < 4; i++) {
+      if (i >= octaves) break;
+      sum += amp * noise3(p);
+      p = rot * p * 2.04 + vec3(11.3, 19.7, 7.1);
+      amp *= 0.5;
+    }
+    return sum;
+  }
+
+  vec3 starLayer(vec3 dir, float scale, float threshold, float gain, vec3 tintA, vec3 tintB) {
+    vec3 p = dir * scale;
+    vec3 cell = floor(p);
+    vec3 local = fract(p) - 0.5;
+    float h = hash31(cell);
+    if (h < threshold) return vec3(0.0);
+
+    vec3 jitter = vec3(
+      hash31(cell + 19.3) - 0.5,
+      hash31(cell + 43.1) - 0.5,
+      hash31(cell + 97.7) - 0.5
+    ) * 0.55;
+
+    float d2 = dot(local - jitter, local - jitter);
+    float mag = (h - threshold) / (1.0 - threshold);
+    float core = exp(-d2 * 56.0) * pow(mag, 2.4) * gain;
+    vec3 col = mix(tintA, tintB, hash31(cell + 151.3));
+    return col * core;
+  }
+
+  void main() {
+    vec3 ray = normalize(vDir);
+    int octaves = uMobileProfile > 0.5 ? 2 : 3;
+
+    // Rich alien cosmos: emerald-cyan nebula belt & golden-amber giant supercluster glow
+    vec3 col = vec3(0.0012, 0.0045, 0.0062);
+
+    vec3 bRay = mat3(
+      0.550,  0.620, -0.560,
+     -0.710,  0.690,  0.140,
+      0.440,  0.370,  0.816
+    ) * ray;
+
+    float nebBand = exp(-pow(bRay.y * 2.8, 2.0));
+    float cloudA = fbm3(bRay * 2.9 + vec3(4.2, -1.7, 4.2), octaves);
+    float cloudB = fbm3(bRay * 6.2 + vec3(-2.3, 5.1, 3.4), octaves);
+
+    vec3 emeraldMist = vec3(0.018, 0.165, 0.145);
+    vec3 amberFlame = vec3(0.42, 0.165, 0.025);
+    vec3 auroraCyan = vec3(0.06, 0.28, 0.44);
+
+    float fil = smoothstep(0.34, 0.84, cloudA);
+    float knot = smoothstep(0.50, 0.88, cloudB);
+    vec3 nebula = mix(emeraldMist, auroraCyan, smoothstep(0.25, 0.82, cloudB));
+    nebula = mix(nebula, amberFlame, knot * 0.72);
+    col += nebula * (0.28 + 0.95 * nebBand) * (0.35 + 1.15 * fil);
+
+    // Dark cosmic dust lanes slicing across the emerald-gold nebula ribbon
+    float rift = exp(-pow(bRay.y * 9.5, 2.0)) * smoothstep(0.42, 0.78, cloudB);
+    col *= 1.0 - rift * 0.65;
+
+    // Distant luminous golden core galaxy visible across Universe B sky
+    vec3 portalGalaxyDir = normalize(vec3(0.32, 0.18, -0.93));
+    float galCos = max(dot(ray, portalGalaxyDir), 0.0);
+    float galCore = pow(galCos, 160.0) * 1.45 + pow(galCos, 28.0) * 0.12;
+    col += vec3(1.0, 0.72, 0.34) * galCore;
+
+    // Rich starfields in golden-cyan palette
+    col += starLayer(ray, 185.0, 0.962, 0.85 + 0.65 * nebBand, vec3(0.45, 0.95, 0.88), vec3(1.0, 0.76, 0.38));
+    col += starLayer(ray, 92.0, 0.986, 1.35, vec3(0.68, 0.96, 1.0), vec3(1.0, 0.62, 0.28));
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+export const COSMOS_RAYMARCH_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+export const WORMHOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform samplerCube uUniverseACube;
+  uniform samplerCube uUniverseBCube;
+  uniform float uTime;
+  uniform float uThroatRadius;
+  uniform float uBoundRadius;
+  uniform float uLensingStrength;
+  uniform float uCameraSide; // +1.0 = Universe A side, -1.0 = Universe B side
+  uniform float uShowExoticHalo;
+  uniform float uMaxSteps;
+
+  varying vec3 vWorldPos;
+
+  float ign(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+  }
+
+  void main() {
+    vec3 ro = cameraPosition;
+    vec3 rd = normalize(vWorldPos - cameraPosition);
+
+    float b0 = max(uThroatRadius, 0.6);
+    float rBound = max(uBoundRadius, b0 * 2.5);
+
+    // Intersect outer bounding sphere cleanly (handles camera inside or outside sphere)
+    float b = dot(ro, rd);
+    float c = dot(ro, ro) - rBound * rBound;
+    float disc = b * b - c;
+    if (disc <= 0.0) discard;
+
+    float sqrtDisc = sqrt(disc);
+    float tEnter = max(-b - sqrtDisc, 0.0);
+    float tExit = -b + sqrtDisc;
+    if (tExit <= tEnter) discard;
+
+    vec3 p0 = ro + rd * tEnter;
+    float r0 = max(length(p0), b0 * 1.001);
+
+    // Radial-tangential basis in the spherical symmetry plane
+    vec3 e_r = p0 / length(p0);
+    vec3 perp = rd - dot(rd, e_r) * e_r;
+    float perpLen = length(perp);
+    vec3 e_phi = perpLen > 1e-5
+      ? perp / perpLen
+      : normalize(cross(e_r, abs(e_r.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+
+    // Conserved photon angular momentum scaled cleanly by user lensing control
+    float h = r0 * perpLen * mix(0.65, 1.45, clamp(uLensingStrength, 0.2, 1.5) * 0.65);
+    float vl = dot(rd, e_r);
+
+    // Proper radial coordinate l starts positive on camera's universe side
+    float l = sqrt(max(r0 * r0 - b0 * b0, 1e-4));
+    float lEscape = sqrt(max(rBound * rBound - b0 * b0, 1e-2));
+    float phi = 0.0;
+    float r = r0;
+
+    float dither = ign(gl_FragCoord.xy);
+    int steps = int(clamp(uMaxSteps, 28.0, 72.0));
+    float dlScale = (rBound / float(steps)) * 1.35;
+    float minR = r;
+    bool crossedThroat = false;
+
+    for (int i = 0; i < 72; i++) {
+      if (i >= steps) break;
+
+      r = sqrt(b0 * b0 + l * l);
+      minR = min(minR, r);
+
+      // Adaptive step size: tiny near throat for sharp Einstein ring, larger in far field
+      float ds = clamp(0.11 * r, 0.045, dlScale) * (i == 0 ? 0.65 + 0.70 * dither : 1.0);
+
+      // Velocity-Verlet geodesic advance in Morris–Thorne metric:
+      //   d^2 l / d_lambda^2 = h^2 * l / r^4,   d phi / d_lambda = h / r^2
+      float r2 = r * r;
+      float r4 = r2 * r2;
+      float a0 = (h * h * l) / r4;
+      float omega0 = h / r2;
+
+      float vlHalf = vl + 0.5 * a0 * ds;
+      float lNext = l + vlHalf * ds;
+      float rNext = sqrt(b0 * b0 + lNext * lNext);
+      float rNext2 = rNext * rNext;
+      float a1 = (h * h * lNext) / (rNext2 * rNext2);
+      float vlNext = vlHalf + 0.5 * a1 * ds;
+      float omega1 = h / rNext2;
+
+      phi += 0.5 * (omega0 + omega1) * ds;
+      if (l * lNext <= 0.0) {
+        crossedThroat = true;
+      }
+      l = lNext;
+      vl = vlNext;
+
+      if (abs(l) > lEscape) break;
+    }
+
+    r = sqrt(b0 * b0 + l * l);
+    if (l < 0.0) {
+      crossedThroat = true;
+    }
+
+    // Asymptotic 3D ray exit direction matches flat space cleanly at b0 -> 0
+    vec3 outRadial = cos(phi) * e_r + sin(phi) * e_phi;
+    vec3 outTangent = -sin(phi) * e_r + cos(phi) * e_phi;
+    vec3 exitDir = normalize(abs(vl) * outRadial + clamp(h / max(r, 1e-3), 0.0, 0.999) * outTangent);
+
+    // Pick which universe the ray exits into: opposite cube when passing through l = 0 throat
+    float destSide = crossedThroat ? -uCameraSide : uCameraSide;
+    vec3 skyColor = destSide > 0.0
+      ? textureCube(uUniverseACube, exitDir).rgb
+      : textureCube(uUniverseBCube, exitDir).rgb;
+
+    // Smooth edge feathering eliminates sphere seam while keeping throat portal 100% opaque
+    float deflection = acos(clamp(dot(rd, exitDir), -1.0, 1.0));
+    float boundRatio = length(cross(ro, rd)) / rBound;
+    float edgeFeather = smoothstep(1.0, 0.62, boundRatio);
+    float lensingWeight = crossedThroat
+      ? 1.0
+      : smoothstep(0.025, 0.24, deflection) * edgeFeather;
+
+    // Subtle gleaming photon-ring shimmer right along critical impact horizon h ~ b0
+    float ringDist = abs(h - b0) / b0;
+    float photonRing = (exp(-ringDist * 28.0) * 0.85 + exp(-ringDist * 8.0) * 0.14) * edgeFeather;
+    float throatShimmer = 0.75 + 0.25 * sin(phi * 3.0 - uTime * 1.4);
+    vec3 haloCol = destSide < 0.0
+      ? vec3(0.42, 0.96, 0.88)
+      : vec3(1.0, 0.76, 0.36);
+
+    vec3 haloGlow = haloCol * photonRing * throatShimmer * uShowExoticHalo;
+    vec3 finalRgb = skyColor * lensingWeight + haloGlow;
+    float finalAlpha = clamp(max(lensingWeight, photonRing * 0.72 * uShowExoticHalo), 0.0, 1.0);
+    if (finalAlpha < 0.004) discard;
+
+    gl_FragColor = vec4(finalRgb, finalAlpha);
+  }
+`;
+
+export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform samplerCube uSkyCube;
+  uniform float uTime;
+  uniform vec3 uCore0Pos;
+  uniform vec3 uCore1Pos;
+  uniform float uRs0;
+  uniform float uRs1;
+  uniform float uSeparation;
+  uniform float uOrbitalAngle;
+  uniform float uCoalesceProgress;
+  uniform float uGwWaveAmp;
+  uniform float uGwWavePhase;
+  uniform float uGwWaveRadius;
+  uniform float uDiskIntensity;
+  uniform float uBoundRadius;
+  uniform float uMaxSteps;
+
+  varying vec3 vWorldPos;
+
+  float ign(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+  }
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  vec3 blackbodyLinearRGB(float kelvin) {
+    float t = clamp((kelvin - 1800.0) / 14000.0, 0.0, 1.0);
+    vec3 crimson = vec3(0.62, 0.024, 0.004);
+    vec3 amber = vec3(1.0, 0.19, 0.015);
+    vec3 gold = vec3(1.0, 0.56, 0.16);
+    vec3 whiteHot = vec3(1.0, 0.92, 0.80);
+    if (t < 0.28) return mix(crimson, amber, t / 0.28);
+    if (t < 0.65) return mix(amber, gold, (t - 0.28) / 0.37);
+    return mix(gold, whiteHot, (t - 0.65) / 0.35);
+  }
+
+  vec4 sampleCircumbinaryPlasma(vec3 hitPos, vec3 rayDir) {
+    float r = length(hitPos.xz);
+    float innerGap = max(uSeparation * 0.88, 2.45 * (uRs0 + uRs1)) * (1.0 - 0.50 * uCoalesceProgress);
+    float outerDisk = 11.8;
+
+    float d0 = length(hitPos.xz - uCore0Pos.xz);
+    float d1 = uRs1 > 0.02 ? length(hitPos.xz - uCore1Pos.xz) : 99.0;
+
+    float mini0 = (uRs0 > 0.05)
+      ? smoothstep(uRs0 * 1.50, uRs0 * 2.15, d0) * smoothstep(max(uRs0 * 3.8, uSeparation * 0.44), uRs0 * 2.4, d0)
+      : 0.0;
+    float mini1 = (uRs1 > 0.05)
+      ? smoothstep(uRs1 * 1.50, uRs1 * 2.15, d1) * smoothstep(max(uRs1 * 3.8, uSeparation * 0.42), uRs1 * 2.4, d1)
+      : 0.0;
+
+    float circum = smoothstep(innerGap * 0.72, innerGap * 1.18, r) * smoothstep(outerDisk, outerDisk * 0.54, r);
+    float densityMask = max(circum, max(mini0, mini1) * 1.05);
+    if (densityMask < 0.01) return vec4(0.0);
+
+    float phi = atan(hitPos.z, hitPos.x);
+    float shearAngle = phi - uOrbitalAngle * 0.65 - log(max(r, 0.5)) * 2.4;
+    vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
+    float swirlA = noise2(ringCoord * (2.2 + r * 0.28) + vec2(r * 0.36 - uTime * 0.42, uTime * 0.25));
+    float swirlB = noise2(ringCoord * (4.8 + r * 0.42) + vec2(-r * 0.52, -uTime * 0.55));
+    float fil = pow(clamp(mix(swirlA, swirlB, 0.42), 0.0, 1.0), 1.35);
+    float twoArmTide = 0.58 + 0.42 * cos(2.0 * (phi - uOrbitalAngle) - log(max(r, 0.5)) * 2.8);
+    float plasma = densityMask * (0.28 + 0.92 * fil) * twoArmTide;
+
+    float heat = clamp(1.0 - (r - 1.5) / outerDisk, 0.0, 1.0);
+    float T = mix(2100.0, 9600.0, heat) + max(mini0, mini1) * 2600.0 + uCoalesceProgress * 1800.0;
+
+    // Relativistic Doppler beaming of rotating circumbinary plasma
+    vec3 velDir = normalize(vec3(-hitPos.z, 0.0, hitPos.x) + 1e-4);
+    float beta = clamp(sqrt(0.48 / max(r, 1.2)), 0.0, 0.58);
+    float gDoppler = 1.0 / max(1.0 - beta * dot(velDir, -normalize(rayDir)), 0.45);
+    float beam = clamp(pow(gDoppler, 2.2), 0.32, 2.6);
+
+    vec3 col = blackbodyLinearRGB(T) * plasma * beam * uDiskIntensity * 0.92;
+    float alpha = clamp(plasma * 0.80, 0.0, 0.88);
+    return vec4(col, alpha);
+  }
+
+  void main() {
+    vec3 ro = cameraPosition;
+    vec3 rd = normalize(vWorldPos - cameraPosition);
+
+    float rBound = max(uBoundRadius, 16.0);
+    float b = dot(ro, rd);
+    float c = dot(ro, ro) - rBound * rBound;
+    float disc = b * b - c;
+    if (disc <= 0.0) discard;
+
+    float sqrtDisc = sqrt(disc);
+    float tEnter = max(-b - sqrtDisc, 0.0);
+    float tExit = -b + sqrtDisc;
+    if (tExit <= tEnter) discard;
+
+    vec3 p = ro + rd * tEnter;
+    vec3 dir = rd;
+
+    float dither = ign(gl_FragCoord.xy);
+    int steps = int(clamp(uMaxSteps, 44.0, 64.0));
+    // Guarantee every non-captured ray traverses the full chord [tEnter, tExit] cleanly
+    float farStepMin = max((tExit - tEnter) / float(steps) * 1.45, 0.92);
+
+    vec3 accumCol = vec3(0.0);
+    float trans = 1.0;
+    bool captured = false;
+    float minRatio = 99.0;
+
+    for (int i = 0; i < 64; i++) {
+      if (i >= steps) break;
+
+      vec3 r0Vec = p - uCore0Pos;
+      vec3 r1Vec = p - uCore1Pos;
+      float r0Sq = dot(r0Vec, r0Vec) + 1e-5;
+      float r1Sq = dot(r1Vec, r1Vec) + 1e-5;
+      float r0 = sqrt(r0Sq);
+      float r1 = sqrt(r1Sq);
+
+      float ratio0 = uRs0 > 0.01 ? r0 / uRs0 : 99.0;
+      float ratio1 = uRs1 > 0.01 ? r1 / uRs1 : 99.0;
+      float curRatio = min(ratio0, ratio1);
+      minRatio = min(minRatio, curRatio);
+
+      // Event horizon shadow capture
+      if (ratio0 <= 1.04 || ratio1 <= 1.04) {
+        captured = true;
+        break;
+      }
+
+      float nearDist = min(r0, uRs1 > 0.01 ? r1 : r0);
+      float stepFactor = curRatio < 2.4 ? 0.09 : 0.15;
+      float ds = clamp(stepFactor * nearDist, 0.032, farStepMin);
+      if (i == 0) {
+        ds *= 0.85 + 0.30 * dither;
+      }
+
+      // Analytic dual-center Schwarzschild null-geodesic bending:
+      //   d(dir)/d_lambda = sum_j [ -1.5 * R_sj * (|r_j x dir|^2 / r_j^5) * r_j ]
+      float rd0 = dot(r0Vec, dir);
+      float perp0Sq = max(r0Sq - rd0 * rd0, 0.0);
+      vec3 accel = -1.5 * uRs0 * (perp0Sq / (r0Sq * r0Sq * r0)) * r0Vec;
+
+      if (uRs1 > 0.01) {
+        float rd1 = dot(r1Vec, dir);
+        float perp1Sq = max(r1Sq - rd1 * rd1, 0.0);
+        accel += -1.5 * uRs1 * (perp1Sq / (r1Sq * r1Sq * r1)) * r1Vec;
+      }
+
+      vec3 nextDir = normalize(dir + accel * ds);
+      vec3 nextP = p + 0.5 * (dir + nextDir) * ds;
+
+      // Check equatorial disk plane y = 0 crossing along curved step
+      if (uDiskIntensity > 0.01 && p.y * nextP.y <= 0.0) {
+        float tHit = abs(p.y) / max(abs(p.y - nextP.y), 1e-5);
+        vec3 hitPos = mix(p, nextP, tHit);
+        vec4 diskSample = sampleCircumbinaryPlasma(hitPos, dir);
+        if (diskSample.a > 0.005) {
+          accumCol += trans * diskSample.rgb;
+          trans *= 1.0 - diskSample.a;
+          if (trans < 0.02) break;
+        }
+      }
+
+      p = nextP;
+      dir = nextDir;
+
+      if (dot(p, p) > rBound * rBound * 1.02 && i > 2) break;
+    }
+
+    // Crisp Einstein photon rings along 1.50 R_s critical rims of escaping grazing rays
+    float rimGlow = captured
+      ? 0.0
+      : exp(-pow((minRatio - 1.50) / 0.16, 2.0)) * (1.05 + 0.55 * uCoalesceProgress);
+    vec3 ringGlow = vec3(1.0, 0.58, 0.18) * rimGlow * (0.85 + 0.65 * uDiskIntensity);
+    accumCol += trans * ringGlow;
+
+    vec3 outDir = normalize(dir);
+    float deflection = acos(clamp(dot(rd, outDir), -1.0, 1.0));
+    float boundRatio = length(cross(ro, rd)) / rBound;
+    float edgeFeather = smoothstep(1.0, 0.64, boundRatio);
+
+    float rayImpact = length(cross(ro, rd));
+    float waveFront = mod(uGwWaveRadius - 6.0, rBound * 0.95) + 6.0;
+    float waveBand = exp(-pow((rayImpact - waveFront) / 4.8, 2.0));
+    float gwMask = mix(0.24, 1.0, waveBand) * edgeFeather * uGwWaveAmp;
+
+    vec3 skyCol = vec3(0.0);
+    vec3 gwTint = vec3(0.0);
+    float lensingWeight = 0.0;
+
+    if (!captured && trans > 0.01) {
+      if (uGwWaveAmp > 0.01) {
+        float skyPhi = atan(outDir.z, outDir.x);
+        float skyTheta = acos(clamp(outDir.y, -1.0, 1.0));
+        float strainPlus = sin(2.0 * skyPhi - uGwWavePhase + skyTheta * 5.2) * gwMask;
+        float strainCross = cos(2.0 * skyPhi - uGwWavePhase + skyTheta * 5.2) * gwMask;
+        vec3 tang = normalize(cross(outDir, abs(outDir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 bitang = normalize(cross(outDir, tang));
+        outDir = normalize(outDir + tang * (strainPlus * 0.048) + bitang * (strainCross * 0.028));
+        gwTint = vec3(0.14, 0.36, 0.88) * pow(max(strainPlus, 0.0), 1.6) * waveBand * 0.20;
+      }
+      skyCol = textureCube(uSkyCube, outDir).rgb;
+      lensingWeight = max(
+        smoothstep(0.03, 0.24, deflection) * edgeFeather,
+        smoothstep(0.08, 0.35, gwMask) * 0.55
+      );
+    }
+
+    float diskOpacity = 1.0 - trans;
+    vec3 finalRgb = accumCol + trans * (skyCol * lensingWeight + gwTint);
+    float finalAlpha = captured
+      ? 1.0
+      : clamp(max(diskOpacity, max(lensingWeight, rimGlow * 0.68)), 0.0, 1.0);
+    if (finalAlpha < 0.004) discard;
+
+    gl_FragColor = vec4(finalRgb, finalAlpha);
+  }
+`;
