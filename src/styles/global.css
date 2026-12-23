@@ -1308,18 +1308,28 @@ body,
   }
 }
 
-@media (max-width: 390px) {
+@media (max-width: 420px) {
   .brand-wordmark {
-    font-size: 11px;
-    letter-spacing: 0.09em;
+    font-size: 10.5px;
+    letter-spacing: 0.08em;
   }
 
   .minimal-bar {
-    padding: 4px 7px;
+    padding: 4px 6px;
+  }
+
+  .toolbar-bar {
+    gap: 2px;
+    padding: 2px;
   }
 
   .mode-tab {
-    padding: 4px 6px;
+    padding: 4px 5.5px;
+    font-size: 10px;
+  }
+
+  .toolbar-lab-btn {
+    padding: 0 6px;
     font-size: 10.5px;
   }
 
