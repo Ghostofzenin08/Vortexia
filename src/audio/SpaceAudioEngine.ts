@@ -1,0 +1,376 @@
+import type { SimTelemetry } from '../types/galaxy';
+
+export interface LigoSignalMetrics {
+  frequencyHz: number;
+  strainNormalized: number; // [0..1]
+  phaseLabel: string;
+}
+
+/**
+ * Maps current Binary Black Hole telemetry into audible & visual LIGO chirp parameters:
+ *   f_GW(t) = 2 * f_orb(t) ~ sep(t)^(-3/2) sweeping 45 Hz -> 310 Hz at horizon contact,
+ *   followed by an exponentially damped quasi-normal mode ringdown.
+ */
+export function computeLigoSignalState(telemetry: SimTelemetry): LigoSignalMetrics {
+  const chirp = Math.max(1.0, telemetry.gwChirpFactor || 1.0);
+  const phase = telemetry.bhMergerPhase;
+
+  if (phase === 'coalescence') {
+    const t = Math.min(1, Math.max(0, (chirp - 5.0) / 1.8));
+    return {
+      frequencyHz: Math.round(215 + t * 95), // 215 Hz -> 310 Hz peak chirp
+      strainNormalized: 0.78 + 0.22 * t,
+      phaseLabel: 'CHIRP PEAK',
+    };
+  }
+
+  if (phase === 'ringdown') {
+    const env = Math.min(1, Math.max(0, (chirp - 1.0) / 5.8));
+    return {
+      frequencyHz: Math.round(62 + 195 * Math.pow(env, 0.75)),
+      strainNormalized: 0.14 + 0.82 * env,
+      phaseLabel: env > 0.25 ? 'QNM RINGDOWN' : 'REMNANT HUM',
+    };
+  }
+
+  // Inspiral: sweep smoothly 45 Hz -> 215 Hz as separation decays
+  const sep = Math.max(0.95, telemetry.bhSeparationRs || 4.5);
+  const inspiralT = Math.min(1, Math.max(0, (4.5 - sep) / 3.2));
+  const keplerScale = Math.pow(4.5 / sep, 1.32);
+  const frequencyHz = Math.min(215, Math.max(45, Math.round(45 * keplerScale)));
+  const strainNormalized = Math.min(0.78, 0.16 + 0.60 * Math.pow(inspiralT, 1.35));
+  return {
+    frequencyHz,
+    strainNormalized,
+    phaseLabel: 'INSPIRAL',
+  };
+}
+
+/**
+ * Procedural Web Audio API synthesizer generating:
+ *   - Real-time LIGO gravitational-wave chirp synced to Binary BH coalescence
+ *   - Sub-bass spacetime drone near Vortexia A*, tidal tension in TDE,
+ *     void silence/wind, and resonant traversal sweep for Morris–Thorne portals.
+ */
+export class SpaceAudioEngine {
+  private ctx: AudioContext | null = null;
+  private enabled = false;
+  private paused = false;
+
+  private masterGain: GainNode | null = null;
+  private droneOsc: OscillatorNode | null = null;
+  private fifthOsc: OscillatorNode | null = null;
+  private droneGain: GainNode | null = null;
+  private fifthGain: GainNode | null = null;
+
+  private chirpOsc: OscillatorNode | null = null;
+  private chirpHarmOsc: OscillatorNode | null = null;
+  private chirpSubOsc: OscillatorNode | null = null;
+  private chirpGain: GainNode | null = null;
+  private chirpHarmGain: GainNode | null = null;
+  private chirpSubGain: GainNode | null = null;
+
+  private noiseFilter: BiquadFilterNode | null = null;
+  private noiseGain: GainNode | null = null;
+
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  public isSupported(): boolean {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext
+    );
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const target = this.enabled && !paused ? 0.55 : 0.0;
+    this.masterGain.gain.setTargetAtTime(target, now, 0.08);
+  }
+
+  public async setEnabled(enable: boolean): Promise<boolean> {
+    if (!this.isSupported()) {
+      this.enabled = false;
+      return false;
+    }
+
+    if (enable) {
+      this.ensureGraph();
+      if (!this.ctx || !this.masterGain) return false;
+      if (this.ctx.state === 'suspended') {
+        try {
+          await this.ctx.resume();
+        } catch {
+          this.enabled = false;
+          return false;
+        }
+      }
+      this.enabled = true;
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(this.paused ? 0.0 : 0.55, now, 0.12);
+      return true;
+    }
+
+    this.enabled = false;
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.06);
+    }
+    return false;
+  }
+
+  public update(telemetry: SimTelemetry): void {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const active = !this.paused;
+    this.masterGain.gain.setTargetAtTime(active ? 0.55 : 0.0, now, 0.08);
+    if (!active) return;
+
+    // Default silence on chirp channels unless in Binary BH
+    let chirpAmp = 0.0;
+    let chirpFreq = 55;
+    let droneFreq = 52;
+    let droneAmp = 0.08;
+    let fifthFreq = 78;
+    let fifthAmp = 0.02;
+    let windFreq = 260;
+    let windAmp = 0.015;
+
+    if (telemetry.mode === 'cosmos') {
+      if (telemetry.cosmosScenario === 'bh-merger') {
+        const ligo = computeLigoSignalState(telemetry);
+        chirpFreq = ligo.frequencyHz;
+        chirpAmp = 0.08 + 0.24 * ligo.strainNormalized;
+        droneFreq = Math.max(38, chirpFreq * 0.5);
+        droneAmp = 0.10;
+        fifthAmp = 0.01;
+        windFreq = 180 + chirpFreq * 0.9;
+        windAmp = 0.02 + 0.04 * ligo.strainNormalized;
+      } else if (telemetry.cosmosScenario === 'tde') {
+        const stretch = Math.min(1, Math.max(0, (telemetry.tdeStretchRatio - 1) / 36));
+        const isFlare = telemetry.tdePhase === 'accretion-flare';
+        droneFreq = 54 + stretch * 68;
+        droneAmp = 0.11 + (isFlare ? 0.07 : 0.03 * stretch);
+        fifthFreq = droneFreq * 1.5;
+        fifthAmp = isFlare ? 0.065 : 0.025 * stretch;
+        windFreq = 320 + stretch * 640;
+        windAmp = 0.025 + 0.04 * stretch;
+      } else if (telemetry.cosmosScenario === 'wormhole') {
+        const isB = telemetry.wormholeSide < 0;
+        droneFreq = isB ? 73.4 : 65.4;
+        fifthFreq = isB ? 110.0 : 98.0;
+        droneAmp = 0.095;
+        fifthAmp = 0.055;
+        windFreq = isB ? 480 : 340;
+        windAmp = 0.028;
+      } else if (telemetry.cosmosScenario === 'cosmic-void') {
+        droneFreq = 44;
+        fifthFreq = 66;
+        droneAmp = telemetry.voidInside ? 0.045 : 0.08;
+        fifthAmp = telemetry.voidInside ? 0.012 : 0.024;
+        windFreq = telemetry.voidInside ? 170 : 250;
+        windAmp = telemetry.voidInside ? 0.008 : 0.018;
+      }
+    } else if (telemetry.mode === 'merger') {
+      const sepKpc = Math.max(1.5, telemetry.coreSeparationKpc || 20);
+      const proximity = Math.min(1, Math.max(0, (24 - sepKpc) / 22));
+      droneFreq = 48 + proximity * 24;
+      droneAmp = 0.08 + proximity * 0.09;
+      fifthFreq = droneFreq * 1.498;
+      fifthAmp = 0.02 + proximity * 0.035;
+      windFreq = 220 + proximity * 320;
+      windAmp = 0.015 + proximity * 0.03;
+    } else {
+      // Observatory: deep gravitational sub-bass near Vortexia A*
+      const distKpc = Math.max(2.0, telemetry.cameraDistanceKpc || 40);
+      const coreNear = Math.min(1, Math.max(0, (18 - distKpc) / 14));
+      droneFreq = 46 + coreNear * 22;
+      droneAmp = 0.065 + coreNear * 0.14;
+      fifthFreq = droneFreq * 1.5;
+      fifthAmp = 0.018 + coreNear * 0.03;
+      windFreq = 200 + coreNear * 460;
+      windAmp = 0.012 + coreNear * 0.045;
+    }
+
+    this.chirpOsc?.frequency.setTargetAtTime(chirpFreq, now, 0.04);
+    this.chirpHarmOsc?.frequency.setTargetAtTime(chirpFreq * 2.0, now, 0.04);
+    this.chirpSubOsc?.frequency.setTargetAtTime(Math.max(32, chirpFreq * 0.5), now, 0.04);
+
+    this.chirpGain?.gain.setTargetAtTime(chirpAmp, now, 0.05);
+    this.chirpHarmGain?.gain.setTargetAtTime(chirpAmp * 0.28, now, 0.05);
+    this.chirpSubGain?.gain.setTargetAtTime(chirpAmp * 0.42, now, 0.05);
+
+    this.droneOsc?.frequency.setTargetAtTime(droneFreq, now, 0.08);
+    this.fifthOsc?.frequency.setTargetAtTime(fifthFreq, now, 0.08);
+    this.droneGain?.gain.setTargetAtTime(droneAmp, now, 0.08);
+    this.fifthGain?.gain.setTargetAtTime(fifthAmp, now, 0.08);
+
+    this.noiseFilter?.frequency.setTargetAtTime(windFreq, now, 0.1);
+    this.noiseGain?.gain.setTargetAtTime(windAmp, now, 0.1);
+  }
+
+  public playPortalSweep(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(88, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 1.55);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 3.25);
+
+    osc2.frequency.setValueAtTime(132, now);
+    osc2.frequency.exponentialRampToValueAtTime(630, now + 1.55);
+    osc2.frequency.exponentialRampToValueAtTime(165, now + 3.25);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 1.45);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 3.35);
+
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 3.4);
+    osc2.stop(now + 3.4);
+  }
+
+  public dispose(): void {
+    if (this.ctx) {
+      try {
+        void this.ctx.close();
+      } catch {
+        // ignore close failures during teardown
+      }
+      this.ctx = null;
+    }
+    this.enabled = false;
+  }
+
+  private ensureGraph(): void {
+    if (this.ctx) return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-16, ctx.currentTime);
+    compressor.knee.setValueAtTime(18, ctx.currentTime);
+    compressor.ratio.setValueAtTime(4, ctx.currentTime);
+    compressor.attack.setValueAtTime(0.005, ctx.currentTime);
+    compressor.release.setValueAtTime(0.18, ctx.currentTime);
+    compressor.connect(ctx.destination);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    masterGain.connect(compressor);
+    this.masterGain = masterGain;
+
+    // Ambient gravitational drone + harmonic fifth
+    const droneOsc = ctx.createOscillator();
+    droneOsc.type = 'sine';
+    droneOsc.frequency.setValueAtTime(52, ctx.currentTime);
+    const droneGain = ctx.createGain();
+    droneGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    droneOsc.connect(droneGain);
+    droneGain.connect(masterGain);
+    droneOsc.start();
+    this.droneOsc = droneOsc;
+    this.droneGain = droneGain;
+
+    const fifthOsc = ctx.createOscillator();
+    fifthOsc.type = 'triangle';
+    fifthOsc.frequency.setValueAtTime(78, ctx.currentTime);
+    const fifthFilter = ctx.createBiquadFilter();
+    fifthFilter.type = 'lowpass';
+    fifthFilter.frequency.setValueAtTime(340, ctx.currentTime);
+    const fifthGain = ctx.createGain();
+    fifthGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    fifthOsc.connect(fifthFilter);
+    fifthFilter.connect(fifthGain);
+    fifthGain.connect(masterGain);
+    fifthOsc.start();
+    this.fifthOsc = fifthOsc;
+    this.fifthGain = fifthGain;
+
+    // LIGO GW chirp oscillator stack
+    const chirpOsc = ctx.createOscillator();
+    chirpOsc.type = 'sine';
+    const chirpGain = ctx.createGain();
+    chirpGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    chirpOsc.connect(chirpGain);
+    chirpGain.connect(masterGain);
+    chirpOsc.start();
+    this.chirpOsc = chirpOsc;
+    this.chirpGain = chirpGain;
+
+    const chirpHarmOsc = ctx.createOscillator();
+    chirpHarmOsc.type = 'sine';
+    const chirpHarmGain = ctx.createGain();
+    chirpHarmGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    chirpHarmOsc.connect(chirpHarmGain);
+    chirpHarmGain.connect(masterGain);
+    chirpHarmOsc.start();
+    this.chirpHarmOsc = chirpHarmOsc;
+    this.chirpHarmGain = chirpHarmGain;
+
+    const chirpSubOsc = ctx.createOscillator();
+    chirpSubOsc.type = 'sine';
+    const chirpSubGain = ctx.createGain();
+    chirpSubGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    chirpSubOsc.connect(chirpSubGain);
+    chirpSubGain.connect(masterGain);
+    chirpSubOsc.start();
+    this.chirpSubOsc = chirpSubOsc;
+    this.chirpSubGain = chirpSubGain;
+
+    // Filtered pink-noise cosmic wind
+    const bufLen = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < bufLen; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = (b0 + b1 + b2 + white * 0.04) * 0.28;
+    }
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = noiseBuf;
+    noiseSrc.loop = true;
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(260, ctx.currentTime);
+    noiseFilter.Q.setValueAtTime(1.4, ctx.currentTime);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    noiseSrc.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(masterGain);
+    noiseSrc.start();
+    this.noiseFilter = noiseFilter;
+    this.noiseGain = noiseGain;
+  }
+}
