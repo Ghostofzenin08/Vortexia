@@ -105,4 +105,4 @@ npm audit --omit=dev
 
 Dependency audit status: `npm audit --omit=dev` passes with **0 vulnerabilities** in production dependencies (`three`, `react`, `react-dom`, `lucide-react`); `npm audit` flags 3 upstream advisories (1 moderate in `@vitest/mocker`, 2 critical in `tinypool`) confined to `vitest` in `devDependencies`.
 
-Original Python/Pygame prototypes are preserved in [`legacy/`](./legacy/README.md). Licensed under [MIT](./LICENSE).
+Original Python/Pygame prototypes are preserved in [`legacy/`](./legacy/README.md). Copyright © 2026 Oldest_dream08 — All rights reserved. See [LICENSE](./LICENSE).
