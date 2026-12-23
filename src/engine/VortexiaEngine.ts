@@ -10,6 +10,10 @@ import {
   temperatureToLinearColor,
 } from '../physics/astrophysics';
 import {
+  computeBinaryBhMergerState,
+  type BinaryBhState,
+} from '../physics/cosmosPhysics';
+import {
   generateGalaxyData,
   type GeneratedGalaxyData,
   type ParticleAttributeBuffers,
@@ -44,6 +48,12 @@ import {
   BLACK_HOLE_RAYMARCH_VERTEX_SHADER,
 } from '../shaders/blackHoleShaders';
 import {
+  BINARY_BH_FRAGMENT_SHADER,
+  COSMOS_RAYMARCH_VERTEX_SHADER,
+  WORMHOLE_RAYMARCH_FRAGMENT_SHADER,
+  WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER,
+} from '../shaders/cosmosShaders';
+import {
   DEEP_SPACE_DOME_FRAGMENT_SHADER,
   DEEP_SPACE_DOME_SAMPLE_FRAGMENT_SHADER,
   DEEP_SPACE_DOME_VERTEX_SHADER,
@@ -72,6 +82,7 @@ import {
 } from '../shaders/galaxyVolumeShaders';
 import type {
   CameraMode,
+  CosmosScenarioId,
   DirectorRailId,
   GalaxyConfig,
   GalaxyMorphology,
@@ -231,6 +242,31 @@ export class VortexiaEngine {
   // Merger Sandbox Mode (Milestone 1)
   private sandboxGroup!: THREE.Group;
   private sandboxPoints: THREE.Points | null = null;
+
+  // Cosmos Phenomena Mode (Traversable Wormhole + Binary Black Hole Merger)
+  private cosmosGroup!: THREE.Group;
+  private cosmosScenario: CosmosScenarioId = 'wormhole';
+  private wormholeSkyCubeRT: THREE.WebGLCubeRenderTarget | null = null;
+  private wormholeSphere: THREE.Mesh | null = null;
+  private wormholeMat: THREE.ShaderMaterial | null = null;
+  private wormholeThroatRadius = 3.6;
+  private wormholeLensing = 1.0;
+  private wormholeSide: 1 | -1 = 1;
+  private wormholeShowHalo = true;
+  private wormholePortalAnim: {
+    startMs: number;
+    switched: boolean;
+    dirSign: 1 | -1;
+    startPos: THREE.Vector3;
+    endPos: THREE.Vector3;
+  } | null = null;
+  private binaryBhSphere: THREE.Mesh | null = null;
+  private binaryBhMat: THREE.ShaderMaterial | null = null;
+  private binaryBhSimTime = 0;
+  private binaryBhMassRatio = 0.65;
+  private binaryBhSpeed = 1.0;
+  private binaryBhDiskIntensity = 1.2;
+  private binaryBhState: BinaryBhState = computeBinaryBhMergerState(0, 0.65, 1.0);
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
   private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
@@ -330,6 +366,7 @@ export class VortexiaEngine {
     this.buildVolumetricGalaxyLayer();
     this.buildRaymarchedBlackHoleCore();
     this.buildSandboxSceneObjects();
+    this.buildCosmosSceneObjects();
     this.rebuildGalaxyGeometry();
     this.syncUniforms();
     this.bindCanvasEvents();
@@ -380,7 +417,9 @@ export class VortexiaEngine {
     this.observatoryGroup = new THREE.Group();
     this.sandboxGroup = new THREE.Group();
     this.sandboxGroup.visible = false;
-    this.scene.add(this.observatoryGroup, this.sandboxGroup);
+    this.cosmosGroup = new THREE.Group();
+    this.cosmosGroup.visible = false;
+    this.scene.add(this.observatoryGroup, this.sandboxGroup, this.cosmosGroup);
 
     this.camera = new THREE.PerspectiveCamera(48, width / height, 0.15, 1400);
     this.camera.position.set(...initialCamera.position);
@@ -398,6 +437,7 @@ export class VortexiaEngine {
     this.controls.addEventListener('start', () => {
       this.isDragging = true;
       this.flight = null;
+      this.wormholePortalAnim = null;
       if (this.directorTrack) {
         this.directorTrack = null;
         this.cameraMode = 'orbit';
@@ -1084,23 +1124,287 @@ export class VortexiaEngine {
     this.envCubeDirty = false;
   }
 
+  // --- Cosmos Phenomena Mode (Traversable Wormhole + Binary Black Hole Merger) ---
+
+  private ensureWormholeSkyCube(force = false): void {
+    if (!this.renderer || this.contextLost) return;
+    if (this.wormholeSkyCubeRT && !force) return;
+
+    const skyRes = this.capabilities.isMobileOrLowEnd ? 512 : 768;
+    const rtType = this.capabilities.supportsHalfFloatRenderTarget
+      ? THREE.HalfFloatType
+      : THREE.UnsignedByteType;
+
+    if (!this.wormholeSkyCubeRT) {
+      this.wormholeSkyCubeRT = new THREE.WebGLCubeRenderTarget(skyRes, {
+        type: rtType,
+        generateMipmaps: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+    }
+
+    const bakeScene = new THREE.Scene();
+    const bakeGeo = new THREE.SphereGeometry(10, 24, 16);
+    const bakeMat = new THREE.ShaderMaterial({
+      vertexShader: DEEP_SPACE_DOME_VERTEX_SHADER,
+      fragmentShader: WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER,
+      uniforms: {
+        uMobileProfile: { value: this.capabilities.isMobileOrLowEnd ? 1.0 : 0.0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+    });
+    bakeScene.add(new THREE.Mesh(bakeGeo, bakeMat));
+
+    const bakeCam = new THREE.CubeCamera(0.1, 100, this.wormholeSkyCubeRT);
+    const prevTarget = this.renderer.getRenderTarget();
+    bakeCam.update(this.renderer, bakeScene);
+    this.renderer.setRenderTarget(prevTarget);
+
+    bakeGeo.dispose();
+    bakeMat.dispose();
+
+    setUniform(this.wormholeMat, 'uUniverseBCube', this.wormholeSkyCubeRT.texture);
+  }
+
+  private syncCosmosSkyDome(): void {
+    if (!this.deepSpaceMat) return;
+    const showUniverseB =
+      this.mode === 'cosmos' &&
+      this.cosmosScenario === 'wormhole' &&
+      this.wormholeSide === -1 &&
+      Boolean(this.wormholeSkyCubeRT);
+
+    const targetCube = showUniverseB
+      ? this.wormholeSkyCubeRT?.texture ?? null
+      : this.skyCubeRT?.texture ?? null;
+    setUniform(this.deepSpaceMat, 'uSkyCube', targetCube);
+
+    if (this.bgPoints) this.bgPoints.visible = !showUniverseB;
+    if (this.distantGalaxyPoints) this.distantGalaxyPoints.visible = !showUniverseB;
+  }
+
+  private buildCosmosSceneObjects(): void {
+    if (!this.cosmosGroup) return;
+    const sphereGeo = new THREE.SphereGeometry(1, 48, 32);
+
+    this.wormholeMat = new THREE.ShaderMaterial({
+      vertexShader: COSMOS_RAYMARCH_VERTEX_SHADER,
+      fragmentShader: WORMHOLE_RAYMARCH_FRAGMENT_SHADER,
+      uniforms: {
+        uUniverseACube: { value: this.skyCubeRT?.texture ?? null },
+        uUniverseBCube: { value: null },
+        uTime: { value: 0 },
+        uThroatRadius: { value: this.wormholeThroatRadius },
+        uBoundRadius: { value: 18.0 },
+        uLensingStrength: { value: this.wormholeLensing },
+        uCameraSide: { value: this.wormholeSide },
+        uShowExoticHalo: { value: this.wormholeShowHalo ? 1.0 : 0.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 36.0 : 52.0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.BackSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquation: THREE.AddEquation,
+    });
+    this.wormholeSphere = new THREE.Mesh(sphereGeo, this.wormholeMat);
+    this.wormholeSphere.scale.setScalar(18.0);
+    this.wormholeSphere.renderOrder = 10;
+    this.wormholeSphere.frustumCulled = false;
+
+    this.binaryBhMat = new THREE.ShaderMaterial({
+      vertexShader: COSMOS_RAYMARCH_VERTEX_SHADER,
+      fragmentShader: BINARY_BH_FRAGMENT_SHADER,
+      uniforms: {
+        uSkyCube: { value: this.skyCubeRT?.texture ?? null },
+        uTime: { value: 0 },
+        uCore0Pos: { value: new THREE.Vector3(3.0, 0, 0) },
+        uCore1Pos: { value: new THREE.Vector3(-4.5, 0, 0) },
+        uRs0: { value: 0.94 },
+        uRs1: { value: 0.61 },
+        uSeparation: { value: 7.5 },
+        uOrbitalAngle: { value: 0.0 },
+        uCoalesceProgress: { value: 0.0 },
+        uGwWaveAmp: { value: 0.14 },
+        uGwWavePhase: { value: 0.0 },
+        uGwWaveRadius: { value: 6.0 },
+        uDiskIntensity: { value: this.binaryBhDiskIntensity },
+        uBoundRadius: { value: 26.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 64.0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.BackSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendEquation: THREE.AddEquation,
+    });
+    this.binaryBhSphere = new THREE.Mesh(sphereGeo, this.binaryBhMat);
+    this.binaryBhSphere.scale.setScalar(26.0);
+    this.binaryBhSphere.renderOrder = 10;
+    this.binaryBhSphere.frustumCulled = false;
+    this.binaryBhSphere.visible = false;
+
+    this.cosmosGroup.add(this.wormholeSphere, this.binaryBhSphere);
+  }
+
+  public setCosmosScenario(scenario: CosmosScenarioId): void {
+    this.cosmosScenario = scenario;
+    this.wormholePortalAnim = null;
+
+    if (scenario === 'wormhole') {
+      this.ensureWormholeSkyCube();
+      if (this.wormholeSphere) this.wormholeSphere.visible = true;
+      if (this.binaryBhSphere) this.binaryBhSphere.visible = false;
+      this.flyTo([0, 3.6, 15.5], [0, 0, 0], 950);
+    } else {
+      if (this.wormholeSphere) this.wormholeSphere.visible = false;
+      if (this.binaryBhSphere) this.binaryBhSphere.visible = true;
+      this.restartBinaryBhMerger(false);
+      this.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
+    }
+
+    if (this.controls) {
+      this.controls.minDistance = scenario === 'wormhole' ? this.wormholeThroatRadius * 1.15 : 4.2;
+    }
+    this.syncCosmosSkyDome();
+    this.emitTelemetryNow();
+  }
+
+  public traverseWormholePortal(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'wormhole' || !this.camera) return;
+    this.ensureWormholeSkyCube();
+    this.directorTrack = null;
+    this.flight = null;
+
+    const camPos = this.camera.position;
+    const len = Math.max(camPos.length(), 1e-3);
+    const dirSign: 1 | -1 = camPos.z >= 0 ? 1 : -1;
+    const startPos = camPos.clone();
+    const endPos = new THREE.Vector3(
+      -(camPos.x / len) * 6.5,
+      clamp(camPos.y * 0.45, -3.5, 4.5),
+      -dirSign * 14.2
+    );
+
+    this.wormholePortalAnim = {
+      startMs: performance.now(),
+      switched: false,
+      dirSign,
+      startPos,
+      endPos,
+    };
+  }
+
+  public toggleWormholeUniverse(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'wormhole') return;
+    this.ensureWormholeSkyCube();
+    this.wormholeSide = this.wormholeSide === 1 ? -1 : 1;
+    setUniform(this.wormholeMat, 'uCameraSide', this.wormholeSide);
+    this.syncCosmosSkyDome();
+    this.emitTelemetryNow();
+  }
+
+  public restartBinaryBhMerger(jumpToPlunge = false): void {
+    this.binaryBhSimTime = jumpToPlunge ? 11.4 : 0;
+    this.binaryBhState = computeBinaryBhMergerState(
+      this.binaryBhSimTime,
+      this.binaryBhMassRatio,
+      1.0
+    );
+    this.syncBinaryBhUniforms();
+    this.emitTelemetryNow();
+  }
+
+  public updateCosmosSettings(options: {
+    throatRadius?: number;
+    wormholeLensing?: number;
+    wormholeShowHalo?: boolean;
+    massRatio?: number;
+    bhSpeed?: number;
+    bhDiskIntensity?: number;
+  }): void {
+    if (options.throatRadius !== undefined) {
+      this.wormholeThroatRadius = clamp(options.throatRadius, 1.8, 5.2);
+      setUniform(this.wormholeMat, 'uThroatRadius', this.wormholeThroatRadius);
+      if (this.controls && this.mode === 'cosmos' && this.cosmosScenario === 'wormhole') {
+        this.controls.minDistance = this.wormholeThroatRadius * 1.15;
+      }
+    }
+    if (options.wormholeLensing !== undefined) {
+      this.wormholeLensing = clamp(options.wormholeLensing, 0.35, 1.65);
+      setUniform(this.wormholeMat, 'uLensingStrength', this.wormholeLensing);
+    }
+    if (options.wormholeShowHalo !== undefined) {
+      this.wormholeShowHalo = options.wormholeShowHalo;
+      setUniform(this.wormholeMat, 'uShowExoticHalo', this.wormholeShowHalo ? 1.0 : 0.0);
+    }
+    if (options.massRatio !== undefined) {
+      this.binaryBhMassRatio = clamp(options.massRatio, 0.25, 1.0);
+    }
+    if (options.bhSpeed !== undefined) {
+      this.binaryBhSpeed = clamp(options.bhSpeed, 0.3, 2.5);
+    }
+    if (options.bhDiskIntensity !== undefined) {
+      this.binaryBhDiskIntensity = clamp(options.bhDiskIntensity, 0.3, 2.0);
+      setUniform(this.binaryBhMat, 'uDiskIntensity', this.binaryBhDiskIntensity);
+    }
+  }
+
+  private syncBinaryBhUniforms(): void {
+    if (!this.binaryBhMat) return;
+    const s = this.binaryBhState;
+    (this.binaryBhMat.uniforms.uCore0Pos?.value as THREE.Vector3 | undefined)?.set(...s.core0Pos);
+    (this.binaryBhMat.uniforms.uCore1Pos?.value as THREE.Vector3 | undefined)?.set(...s.core1Pos);
+    setUniform(this.binaryBhMat, 'uRs0', s.rs0);
+    setUniform(this.binaryBhMat, 'uRs1', s.rs1);
+    setUniform(this.binaryBhMat, 'uSeparation', Math.hypot(s.core0Pos[0] - s.core1Pos[0], s.core0Pos[2] - s.core1Pos[2]));
+    setUniform(this.binaryBhMat, 'uOrbitalAngle', s.orbitalAngleRad);
+    setUniform(this.binaryBhMat, 'uCoalesceProgress', s.coalesceProgress);
+    setUniform(this.binaryBhMat, 'uGwWaveAmp', s.gwWaveAmp);
+    setUniform(this.binaryBhMat, 'uGwWavePhase', s.gwWavePhase);
+    setUniform(this.binaryBhMat, 'uGwWaveRadius', s.gwWaveRadius);
+  }
+
   // --- Milestone 1: Merger Sandbox Mode Management ---
 
-  public setSimulationMode(mode: SimulationMode, scenario?: MergerScenarioId): void {
+  public setSimulationMode(
+    mode: SimulationMode,
+    scenario?: MergerScenarioId,
+    cosmosScenario?: CosmosScenarioId
+  ): void {
     this.mode = mode;
     if (scenario) {
       this.sandboxScenario = scenario;
     }
+    if (cosmosScenario) {
+      this.cosmosScenario = cosmosScenario;
+    }
 
-    const isMerger = mode === 'merger';
-    this.observatoryGroup.visible = !isMerger;
-    this.sandboxGroup.visible = isMerger;
+    this.observatoryGroup.visible = mode === 'observatory';
+    this.sandboxGroup.visible = mode === 'merger';
+    this.cosmosGroup.visible = mode === 'cosmos';
     this.setRogueLaunchArmed(false);
+    this.wormholePortalAnim = null;
 
-    if (isMerger) {
+    if (mode === 'merger') {
+      if (this.controls) this.controls.minDistance = 1.8;
+      this.syncCosmosSkyDome();
       this.initMergerSimulation(this.sandboxScenario);
       this.flyTo([0, 56, 84], [0, 0, 0], 1100);
+    } else if (mode === 'cosmos') {
+      this.setCosmosScenario(this.cosmosScenario);
     } else {
+      if (this.controls) this.controls.minDistance = 1.8;
+      this.syncCosmosSkyDome();
       this.envCubeDirty = true;
     }
     this.emitLandmarksNow();
@@ -1459,6 +1763,10 @@ export class VortexiaEngine {
   private readonly onWebGLContextRestored = (): void => {
     this.contextLost = false;
     this.bakeDeepSpaceSkyCube();
+    if (this.wormholeSkyCubeRT) {
+      this.ensureWormholeSkyCube(true);
+    }
+    this.syncCosmosSkyDome();
     this.updateDiskMap(true);
     this.rebuildGalaxyGeometry();
     this.syncUniforms();
@@ -1895,19 +2203,25 @@ export class VortexiaEngine {
     const v8 = Math.round(computeCircularVelocityKms(8.2, params));
 
     const isMerger = this.mode === 'merger';
+    const isCosmos = this.mode === 'cosmos';
     const starParticles = isMerger
       ? this.sandboxPoints?.geometry.getAttribute('position')?.count ?? this.sandboxStarCount
-      : this.generatedData?.stars.count ?? 0;
-    const nebulaParticles = isMerger ? 0 : this.generatedData?.nebulae.count ?? 0;
-    const dustParticles = isMerger ? 0 : this.generatedData?.dust.count ?? 0;
+      : isCosmos
+        ? 0
+        : this.generatedData?.stars.count ?? 0;
+    const nebulaParticles = isMerger || isCosmos ? 0 : this.generatedData?.nebulae.count ?? 0;
+    const dustParticles = isMerger || isCosmos ? 0 : this.generatedData?.dust.count ?? 0;
     const backgroundParticles =
       (this.generatedData?.background.count ?? 0) +
       (this.generatedData?.distantGalaxies.count ?? 0);
     const totalParticles =
       starParticles + nebulaParticles + dustParticles + backgroundParticles;
 
-    const currentTimeMyr =
-      (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
+    const currentTimeMyr = isCosmos
+      ? this.cosmosScenario === 'bh-merger'
+        ? this.binaryBhSimTime
+        : this.visualTime
+      : (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
     this.callbacks.onTelemetry({
       fps: this.currentFps,
@@ -1925,6 +2239,11 @@ export class VortexiaEngine {
       autoQuality: this.autoQuality,
       coreSeparationKpc: Number((this.sandboxCoreSep * WORLD_TO_KPC).toFixed(1)),
       mergerPhase: this.mergerPhaseTracker.phase,
+      cosmosScenario: this.cosmosScenario,
+      wormholeSide: this.wormholeSide,
+      bhMergerPhase: this.binaryBhState.phase,
+      bhSeparationRs: this.binaryBhState.separationRs,
+      gwChirpFactor: this.binaryBhState.gwChirpFactor,
       rogueCount: this.sandboxRogueCount,
       contextLost: this.contextLost,
     });
@@ -2005,6 +2324,16 @@ export class VortexiaEngine {
       // 1 real second at rotationSpeed=1 advances 0.8 simTime = 8 Myr
       this.simTime += rawDt * 0.8 * this.config.rotationSpeed;
       this.visualTime += rawDt;
+
+      if (this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger') {
+        this.binaryBhSimTime += rawDt * this.binaryBhSpeed;
+        this.binaryBhState = computeBinaryBhMergerState(
+          this.binaryBhSimTime,
+          this.binaryBhMassRatio,
+          1.0
+        );
+        this.syncBinaryBhUniforms();
+      }
     }
 
     // Step N-body Merger Sandbox at decoupled fixed dt (0.032 simTime = 0.32 Myr/step)
@@ -2078,6 +2407,44 @@ export class VortexiaEngine {
         this.cameraMode = 'orbit';
         this.callbacks.onDirectorFinished();
       }
+    } else if (this.wormholePortalAnim) {
+      const anim = this.wormholePortalAnim;
+      const t = clamp((nowMs - anim.startMs) / 2100, 0, 1);
+      const throatDiveDist = this.wormholeThroatRadius * 1.05;
+      const pLen = Math.max(anim.startPos.length(), throatDiveDist);
+      const entryDirX = anim.startPos.x / pLen;
+      const entryDirY = anim.startPos.y / pLen;
+      const entryDirZ = anim.startPos.z / pLen;
+
+      if (t < 0.48) {
+        const u = t / 0.48;
+        const ease = u * u * u;
+        const dist = pLen + (throatDiveDist - pLen) * ease;
+        this.camera.position.set(entryDirX * dist, entryDirY * dist, entryDirZ * dist);
+        this.controls.target.set(0, 0, 0);
+      } else {
+        if (!anim.switched) {
+          anim.switched = true;
+          this.wormholeSide = this.wormholeSide === 1 ? -1 : 1;
+          setUniform(this.wormholeMat, 'uCameraSide', this.wormholeSide);
+          this.syncCosmosSkyDome();
+          this.emitTelemetryNow();
+        }
+        const u = (t - 0.48) / 0.52;
+        const ease = 1 - Math.pow(1 - u, 4);
+        const emergeStartX = -entryDirX * throatDiveDist;
+        const emergeStartY = -entryDirY * throatDiveDist;
+        const emergeStartZ = -entryDirZ * throatDiveDist;
+        this.camera.position.set(
+          emergeStartX + (anim.endPos.x - emergeStartX) * ease,
+          emergeStartY + (anim.endPos.y - emergeStartY) * ease,
+          emergeStartZ + (anim.endPos.z - emergeStartZ) * ease
+        );
+        this.controls.target.set(0, 0, 0);
+        if (t >= 1) {
+          this.wormholePortalAnim = null;
+        }
+      }
     } else if (this.flight) {
       const tRaw = (nowMs - this.flight.startTimeMs) / this.flight.durationMs;
       const t = clamp(tRaw, 0, 1);
@@ -2128,13 +2495,25 @@ export class VortexiaEngine {
 
     this.renderer.toneMappingExposure = 1.08 - 0.14 * coreReveal;
     if (this.bloomPass) {
-      const baseBloom = this.glowEnabled ? this.config.bloomStrength : 0.0;
+      const baseBloom = this.glowEnabled
+        ? this.mode === 'cosmos'
+          ? Math.min(this.config.bloomStrength, 0.72)
+          : this.config.bloomStrength
+        : 0.0;
       this.bloomPass.strength = baseBloom * (1.0 - 0.36 * coreReveal);
     }
     const coreExposure = 1.0 - 0.88 * coreReveal;
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
+    }
+
+    if (this.mode === 'cosmos') {
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 50.0 : 64.0;
+      setUniform(this.wormholeMat, 'uTime', this.visualTime);
+      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 36.0 : 52.0);
+      setUniform(this.binaryBhMat, 'uTime', this.visualTime);
+      setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
     }
 
     for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
@@ -2190,6 +2569,7 @@ export class VortexiaEngine {
     this.controls?.dispose();
     this.cubeRenderTarget?.dispose();
     this.skyCubeRT?.dispose();
+    this.wormholeSkyCubeRT?.dispose();
     this.diskMapRT?.dispose();
     if (this.diskMapQuad) {
       this.diskMapQuad.geometry.dispose();
@@ -2207,6 +2587,8 @@ export class VortexiaEngine {
       this.sandboxPoints,
       ...(this.coreMarkers ?? []),
       this.blackHoleSphere,
+      this.wormholeSphere,
+      this.binaryBhSphere,
       this.rogueLaunchLine,
     ];
     for (const obj of disposables) {
