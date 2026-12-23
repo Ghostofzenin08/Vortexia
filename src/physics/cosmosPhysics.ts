@@ -114,8 +114,8 @@ export function computeBinaryBhMergerState(
   const postT = t - (inspiralDuration + plungeDuration);
   const ringEnvelope = Math.exp(-postT * 0.16);
   const waveRadius = 9.0 + postT * 6.8;
-  // Crisp ~0.45s incandescent blue-white ringdown energy flash right at horizon contact
-  const contactFlash = postT < 0.75 ? Math.exp(-postT / 0.18) : 0;
+  // Crisp ~0.4s incandescent blue-white ringdown energy flash right at horizon contact
+  const contactFlash = postT < 0.62 ? Math.exp(-postT / 0.13) : 0;
 
   return {
     core0Pos: [0, 0, 0],
