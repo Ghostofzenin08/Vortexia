@@ -68,12 +68,12 @@ export function probeGraphicsCapabilities(
     : isMobileOrLowEnd
       ? 'balanced'
       : 'ultra';
-  const recommendedCubeSize = isMobileDevice ? 192 : isMobileOrLowEnd ? 256 : 512;
-  // Cap DPR at 1.55 (desktop) / 1.35 (low-end) / 1.2 (mobile) to cut fragment fill while keeping stars crisp
+  const recommendedCubeSize = isMobileDevice ? 256 : isMobileOrLowEnd ? 320 : 512;
+  // Cap DPR at 1.25 (desktop) / 1.12 (low-end) / 1.05 (mobile) to slash full-screen raymarch & bloom fill while keeping UI crisp
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const cappedPixelRatio = Math.min(
     rawDpr,
-    isMobileDevice ? 1.2 : isMobileOrLowEnd ? 1.35 : 1.55
+    isMobileDevice ? 1.05 : isMobileOrLowEnd ? 1.12 : 1.25
   );
 
   return {
