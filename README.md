@@ -4,7 +4,7 @@
 
 ![Vortexia Preview](public/og-preview.png)
 
-Real-time WebGL2 galactic dynamics simulator with a **Linear HDR (`AgX`) Hybrid Volumetric + Particle Observatory** (up to 340K GPU stars, Beer–Lambert dust extinction, deep-field cosmos), an **RK4 Schwarzschild geodesic raymarched core**, and a **restricted N-body Merger Sandbox** (Toomre & Toomre style).
+Real-time WebGL2 galactic dynamics simulator with a **Linear HDR (`AgX`) Hybrid Volumetric + Particle Observatory** (up to 340K GPU stars, Beer–Lambert dust extinction, deep-field cosmos), an **RK4 Schwarzschild geodesic raymarched core**, a **restricted N-body Merger Sandbox** (Toomre & Toomre style), and **Cosmos Relativistic Phenomena** (**Morris–Thorne Traversable Wormhole** & **Binary Black Hole Merger + GW Ringdown**).
 
 ---
 
@@ -50,6 +50,10 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 - **Dynamical Friction & Symplecticity**: Optional **Chandrasekhar dynamical friction** uses overlapping NFW density $\rho_{\text{NFW}}(r)$ and the Maxwellian bracket $\operatorname{erf}(X) - \frac{2X}{\sqrt{\pi}}e^{-X^2}$. Integration is strictly symplectic and energy-conserving only when friction is `0` (with no active rogues); enabling friction dissipates orbital energy while keeping core-pair momentum balanced.
 - **One-Way Rogue Perturbers**: **Launch Rogue Black Hole** injects moving Plummer potentials $\Phi_p(r) = -\frac{G M_p}{\sqrt{r^2 + \epsilon^2}}$ that orbit under both cores and scatter tracer stars without back-reaction on the cores (total momentum is not conserved while rogues are active).
 
+### Cosmos Phenomena Mode (`src/physics/cosmosPhysics.ts`, `src/shaders/cosmosShaders.ts`)
+- **Morris–Thorne Traversable Wormhole**: Integrates null geodesics across the proper radial metric $r(l) = \sqrt{b_0^2 + l^2}$ between Universe A (Milky Way / Hubble deep-field cubemap) and Universe B (emerald-amber alien cosmos cubemap), featuring a razor-sharp photon throat ring and animated **Traverse Portal** camera dive (`A ↔ B`).
+- **Binary Black Hole Merger & GW Ringdown**: Evaluates analytic Peters–Mathews quadrupole orbital decay ($a(t) \propto (1 - t/\tau)^{1/4}$) and rising chirp frequency inside a dual-center Schwarzschild null-geodesic raymarcher, rendering warped shadows, circumbinary + mini accretion disks, and outward-propagating quadrupole gravitational-wave ($h_+/h_\times$) spacetime ripples through coalescence and ringdown.
+
 ### Director Mode, Capture & Resilience (`src/engine/directorSplines.ts`, `src/utils/videoRecorder.ts`, `src/utils/capabilities.ts`)
 - Interruptible `1.8s` quintic ease-out opening arrival glide on fresh loads (skipped when URL parameters or `mode=merger` are present).
 - Three interruptible `CatmullRomCurve3` camera rails (`Grand Flythrough`, `Core Dive`, `Merger Time-Lapse`), clean `MediaRecorder` `.webm` capture (`V`) with `native` / `16:9` / `9:16` framing, PNG export (`P`), and URL-serialized configs (`p`, `s`, `n`, `ac`, `ir`, `mode`, `hud`, etc.).
@@ -75,7 +79,7 @@ Observatory orbital speeds (`computeOrbitalAngularSpeed`), the live `v(r)` rotat
 | Controls Dialog | `?` |
 | Close Modal / Menu / Lab, Restore HUD, or Cancel Rogue BH | `Esc` |
 
-Shareable query parameters (`src/utils/urlState.ts`, `src/App.tsx`): `?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`), `?mode=merger`, `?hud=0`, `?ac=1` (always show enlarged core), `?ir=1` (JWST infrared blend `0..1`), `?n=` star count, plus spiral, potential, and rendering parameters.
+Shareable query parameters (`src/utils/urlState.ts`, `src/App.tsx`): `?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`), `?mode=merger`, `?mode=cosmos&ph=wormhole|bh-merger`, `?hud=0`, `?ac=1` (always show enlarged core), `?ir=1` (JWST infrared blend `0..1`), `?n=` star count, plus spiral, potential, and rendering parameters.
 
 ---
 
