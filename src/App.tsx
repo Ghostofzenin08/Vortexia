@@ -40,6 +40,7 @@ import {
   tierFromStarCount,
 } from './physics/presets';
 import type {
+  CosmosScenarioId,
   DirectorRailId,
   GalaxyConfig,
   MergerPhaseId,
@@ -50,7 +51,12 @@ import type {
   SimulationMode,
 } from './types/galaxy';
 import { copyTextToClipboard, downloadBlob } from './utils/snapshot';
-import { decodeConfigFromQuery, encodeConfigToQuery } from './utils/urlState';
+import {
+  decodeConfigFromQuery,
+  decodeCosmosScenarioFromQuery,
+  decodeModeFromQuery,
+  encodeConfigToQuery,
+} from './utils/urlState';
 import {
   startCanvasRecording,
   type ActiveRecorderHandle,
@@ -82,6 +88,11 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   autoQuality: true,
   coreSeparationKpc: 23.4,
   mergerPhase: 'approach',
+  cosmosScenario: 'wormhole',
+  wormholeSide: 1,
+  bhMergerPhase: 'inspiral',
+  bhSeparationRs: 5.4,
+  gwChirpFactor: 1.0,
   rogueCount: 0,
   contextLost: false,
 };
@@ -154,6 +165,35 @@ interface TelemetryReadoutProps {
 const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
   ({ subscribe, getSnapshot }) => {
     const telemetry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    if (telemetry.mode === 'cosmos') {
+      return (
+        <div className="telemetry-line">
+          <span>
+            <strong>{telemetry.fps}</strong> fps
+          </span>
+          {telemetry.cosmosScenario === 'wormhole' ? (
+            <>
+              <span>
+                Universe <strong>{telemetry.wormholeSide > 0 ? 'A' : 'B'}</strong>
+              </span>
+              <span className="telemetry-secondary">
+                Metric <strong>Morris–Thorne</strong>
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                Sep <strong>{telemetry.bhSeparationRs.toFixed(1)}</strong> R_s
+              </span>
+              <span className="telemetry-secondary">
+                <strong>{telemetry.gwChirpFactor.toFixed(1)}×</strong> chirp
+              </span>
+            </>
+          )}
+        </div>
+      );
+    }
+
     const extraParticles =
       telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
     const extraShortLabel =
@@ -277,6 +317,7 @@ interface ContextualBottomBarProps {
   getSnapshot: () => SimTelemetry;
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
+  cosmosScenario: CosmosScenarioId;
   infraredBlend: number;
   splitEnabled: boolean;
   labOpen: boolean;
@@ -286,6 +327,7 @@ interface ContextualBottomBarProps {
   onTryCore: () => void;
   onTryJwst: () => void;
   onTryMerger: () => void;
+  onTryCosmos: () => void;
   onDismissHint: () => void;
 }
 
@@ -295,6 +337,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     getSnapshot,
     mode,
     mergerScenario,
+    cosmosScenario,
     infraredBlend,
     splitEnabled,
     labOpen,
@@ -304,6 +347,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     onTryCore,
     onTryJwst,
     onTryMerger,
+    onTryCosmos,
     onDismissHint,
   }) => {
     const telemetry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -312,7 +356,15 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     const isInCoreView = mode === 'observatory' && telemetry.cameraDistanceKpc <= 15.5;
     const isJwst = infraredBlend >= 0.5;
 
-    let momentKey: 'core' | 'merger' | 'split' | 'jwst' | null = null;
+    let momentKey:
+      | 'core'
+      | 'merger'
+      | 'wormhole-a'
+      | 'wormhole-b'
+      | 'bh-merger'
+      | 'split'
+      | 'jwst'
+      | null = null;
     let caption: { title: string; body: string } | null = null;
 
     if (isInCoreView) {
@@ -321,6 +373,38 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
         title: 'Schwarzschild Core · 1.5 R_s Photon Ring',
         body: 'Gravity bends rear accretion-disk light over & under the shadow; Doppler beaming boosts approaching gas.',
       };
+    } else if (mode === 'cosmos') {
+      if (cosmosScenario === 'wormhole') {
+        momentKey = telemetry.wormholeSide > 0 ? 'wormhole-a' : 'wormhole-b';
+        caption =
+          telemetry.wormholeSide > 0
+            ? {
+                title: 'Morris–Thorne Throat · r(l) = √(b₀² + l²)',
+                body: 'Rays inside critical radius b₀ pass seamlessly through l = 0 into Universe B; click Traverse Portal to fly through.',
+              }
+            : {
+                title: 'Universe B · Beyond the Throat',
+                body: 'Emerged on the opposite branch of the spacetime metric — orbit back to view Universe A inside the portal.',
+              };
+      } else {
+        momentKey = 'bh-merger';
+        const p = telemetry.bhMergerPhase;
+        caption =
+          p === 'ringdown'
+            ? {
+                title: 'Ringdown · Quadrupole GW Ripples',
+                body: 'Both horizons coalesced into one remnant, radiating spiral h₊ / h× spacetime strain waves across the sky.',
+              }
+            : p === 'coalescence'
+              ? {
+                  title: `Horizon Contact · ${telemetry.gwChirpFactor.toFixed(1)}× Chirp Peak`,
+                  body: 'Plunge phase! Gravitational-wave strain peaks as the asymmetric shadows snap into one.',
+                }
+              : {
+                  title: `GW Inspiral · Sep ${telemetry.bhSeparationRs.toFixed(1)} R_s`,
+                  body: 'Gravitational radiation drains orbital energy via Peters–Mathews decay; drag to inspect warped double shadows.',
+                };
+      }
     } else if (mode === 'merger') {
       momentKey = 'merger';
       caption = formatMergerCaption(
@@ -405,6 +489,10 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
               <button type="button" className="hint-link" onClick={onTryMerger}>
                 Merger
               </button>
+              {' / '}
+              <button type="button" className="hint-link" onClick={onTryCosmos}>
+                Wormhole
+              </button>
             </span>
             <button
               type="button"
@@ -442,10 +530,21 @@ export function App(): React.ReactElement {
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const qualityMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [mode, setMode] = useState<SimulationMode>(
-    initialQuery.get('mode') === 'merger' ? 'merger' : 'observatory'
+  const [mode, setMode] = useState<SimulationMode>(() =>
+    decodeModeFromQuery(window.location.search)
   );
   const [mergerScenario, setMergerScenario] = useState<MergerScenarioId>('mw-andromeda');
+  const [cosmosScenario, setCosmosScenario] = useState<CosmosScenarioId>(() =>
+    decodeCosmosScenarioFromQuery(window.location.search)
+  );
+  const [cosmosSettings, setCosmosSettings] = useState({
+    throatRadius: 3.6,
+    wormholeLensing: 1.0,
+    wormholeShowHalo: true,
+    bhMassRatio: 0.65,
+    bhSpeed: 1.0,
+    bhDiskIntensity: 1.2,
+  });
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
   const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
   const latestTelemetryRef = useRef<SimTelemetry>(INITIAL_TELEMETRY);
@@ -563,10 +662,11 @@ export function App(): React.ReactElement {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const initialMode = decodeModeFromQuery(window.location.search);
     const hasCustomQuery = window.location.search.length > 0;
     const [cx, cy, cz] = initialPreset.defaultCamera.position;
     const startCamera =
-      !hasCustomQuery && initialQuery.get('mode') !== 'merger'
+      !hasCustomQuery && initialMode === 'observatory'
         ? {
             position: [cx * 1.24 + 6, cy * 1.16 + 4, cz * 1.24 + 8] as [
               number,
@@ -618,8 +718,10 @@ export function App(): React.ReactElement {
     );
     engineRef.current = engine;
 
-    if (initialQuery.get('mode') === 'merger') {
+    if (initialMode === 'merger') {
       engine.setSimulationMode('merger', 'mw-andromeda');
+    } else if (initialMode === 'cosmos') {
+      engine.setSimulationMode('cosmos', undefined, cosmosScenario);
     } else if (!hasCustomQuery) {
       // Gentle immediately-interruptible 1.8s quintic arrival glide on fresh load
       engine.flyTo(
@@ -651,18 +753,79 @@ export function App(): React.ReactElement {
 
   const handleSwitchMode = useCallback(
     (nextMode: SimulationMode) => {
-      if (nextMode === 'merger') {
+      if (nextMode !== 'observatory') {
         dismissFirstVisitHint();
+      }
+      if (nextMode === 'cosmos' && splitEnabled) {
+        setSplitEnabled(false);
+        engineRef.current?.setSpectralSplit(null);
       }
       setMode(nextMode);
       setSelectedLandmarkId(null);
       setRogueArmed(false);
       setActiveRail(null);
       engineRef.current?.stopDirectorRail();
-      engineRef.current?.setSimulationMode(nextMode, mergerScenario);
+      engineRef.current?.setSimulationMode(nextMode, mergerScenario, cosmosScenario);
+      window.history.replaceState(
+        null,
+        '',
+        encodeConfigToQuery(config, {
+          omitStarCount: autoQuality,
+          mode: nextMode,
+          cosmosScenario,
+        })
+      );
     },
-    [dismissFirstVisitHint, mergerScenario]
+    [autoQuality, config, cosmosScenario, dismissFirstVisitHint, mergerScenario, splitEnabled]
   );
+
+  const handleSelectCosmosScenario = useCallback(
+    (scenario: CosmosScenarioId) => {
+      dismissFirstVisitHint();
+      setCosmosScenario(scenario);
+      engineRef.current?.setCosmosScenario(scenario);
+      window.history.replaceState(
+        null,
+        '',
+        encodeConfigToQuery(config, {
+          omitStarCount: autoQuality,
+          mode: 'cosmos',
+          cosmosScenario: scenario,
+        })
+      );
+    },
+    [autoQuality, config, dismissFirstVisitHint]
+  );
+
+  const handleUpdateCosmosSettings = useCallback(
+    (partial: Partial<typeof cosmosSettings>) => {
+      setCosmosSettings((prev) => {
+        const next = { ...prev, ...partial };
+        engineRef.current?.updateCosmosSettings({
+          throatRadius: next.throatRadius,
+          wormholeLensing: next.wormholeLensing,
+          wormholeShowHalo: next.wormholeShowHalo,
+          massRatio: next.bhMassRatio,
+          bhSpeed: next.bhSpeed,
+          bhDiskIntensity: next.bhDiskIntensity,
+        });
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleTraverseWormhole = useCallback(() => {
+    engineRef.current?.traverseWormholePortal();
+  }, []);
+
+  const handleToggleWormholeSide = useCallback(() => {
+    engineRef.current?.toggleWormholeUniverse();
+  }, []);
+
+  const handleRestartBhMerger = useCallback((jumpToPlunge = false) => {
+    engineRef.current?.restartBinaryBhMerger(jumpToPlunge);
+  }, []);
 
   const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
     setMergerScenario(scenario);
@@ -744,6 +907,12 @@ export function App(): React.ReactElement {
     engineRef.current?.stopDirectorRail();
     if (mode === 'merger') {
       engineRef.current?.flyTo([0, 56, 84], [0, 0, 0], 1100);
+    } else if (mode === 'cosmos') {
+      if (cosmosScenario === 'wormhole') {
+        engineRef.current?.flyTo([0, 3.6, 15.5], [0, 0, 0], 950);
+      } else {
+        engineRef.current?.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
+      }
     } else {
       const preset = getPresetById(config.presetId);
       engineRef.current?.flyTo(
@@ -752,7 +921,7 @@ export function App(): React.ReactElement {
         1150
       );
     }
-  }, [config.presetId, mode]);
+  }, [config.presetId, cosmosScenario, mode]);
 
   const handleSetInfraredBlend = useCallback(
     (nextBlend: number) => {
@@ -890,10 +1059,17 @@ export function App(): React.ReactElement {
     if (isRecording) {
       void stopRecordingCleanly();
     } else {
-      startRecordingCleanly(mode === 'merger' ? mergerScenario : config.presetId);
+      const recLabel =
+        mode === 'cosmos'
+          ? cosmosScenario
+          : mode === 'merger'
+            ? mergerScenario
+            : config.presetId;
+      startRecordingCleanly(recLabel);
     }
   }, [
     config.presetId,
+    cosmosScenario,
     isRecording,
     mergerScenario,
     mode,
@@ -907,17 +1083,27 @@ export function App(): React.ReactElement {
       showToast('Snapshot failed');
       return;
     }
-    downloadBlob(blob, `vortexia-${config.presetId}-${config.seed}.png`);
+    const snapLabel =
+      mode === 'cosmos'
+        ? cosmosScenario
+        : mode === 'merger'
+          ? mergerScenario
+          : `${config.presetId}-${config.seed}`;
+    downloadBlob(blob, `vortexia-${snapLabel}.png`);
     showToast('Captured PNG frame');
-  }, [config.presetId, config.seed, showToast]);
+  }, [config.presetId, config.seed, cosmosScenario, mergerScenario, mode, showToast]);
 
   const handleShare = useCallback(async () => {
-    const query = encodeConfigToQuery(config, { omitStarCount: autoQuality });
+    const query = encodeConfigToQuery(config, {
+      omitStarCount: autoQuality,
+      mode,
+      cosmosScenario,
+    });
     window.history.replaceState(null, '', query);
     const fullUrl = `${window.location.origin}${window.location.pathname}${query}`;
     const copied = await copyTextToClipboard(fullUrl);
     showToast(copied ? 'URL copied' : 'URL updated');
-  }, [autoQuality, config, showToast]);
+  }, [autoQuality, config, cosmosScenario, mode, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1231,6 +1417,15 @@ export function App(): React.ReactElement {
               >
                 Merger
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'cosmos'}
+                className={`mode-tab ${mode === 'cosmos' ? 'active' : ''}`}
+                onClick={() => handleSwitchMode('cosmos')}
+              >
+                Cosmos
+              </button>
             </div>
 
             <button
@@ -1322,6 +1517,8 @@ export function App(): React.ReactElement {
           <AstrophysicsLab
             mode={mode}
             mergerScenario={mergerScenario}
+            cosmosScenario={cosmosScenario}
+            cosmosSettings={cosmosSettings}
             config={config}
             subscribeTelemetry={subscribeTelemetry}
             getTelemetrySnapshot={getTelemetrySnapshot}
@@ -1334,6 +1531,11 @@ export function App(): React.ReactElement {
             rogueArmed={rogueArmed}
             autoQuality={autoQuality}
             onUpdateConfig={handleUpdateConfig}
+            onUpdateCosmosSettings={handleUpdateCosmosSettings}
+            onSelectCosmosScenario={handleSelectCosmosScenario}
+            onTraverseWormhole={handleTraverseWormhole}
+            onToggleWormholeSide={handleToggleWormholeSide}
+            onRestartBhMerger={handleRestartBhMerger}
             onSetAutoQuality={handleSetAutoQuality}
             onSelectQualityTier={handleSelectQualityTier}
             onToggleGlow={handleToggleGlow}
@@ -1345,9 +1547,11 @@ export function App(): React.ReactElement {
             onSetAspectRatio={setAspectRatio}
             onToggleRecording={handleToggleRecording}
             onResetPreset={() =>
-              mode === 'merger'
-                ? handleSelectMergerScenario(mergerScenario)
-                : handleSelectPreset(config.presetId)
+              mode === 'cosmos'
+                ? handleSelectCosmosScenario(cosmosScenario)
+                : mode === 'merger'
+                  ? handleSelectMergerScenario(mergerScenario)
+                  : handleSelectPreset(config.presetId)
             }
             onClose={() => setLabOpen(false)}
           />
@@ -1360,6 +1564,7 @@ export function App(): React.ReactElement {
             getSnapshot={getTelemetrySnapshot}
             mode={mode}
             mergerScenario={mergerScenario}
+            cosmosScenario={cosmosScenario}
             infraredBlend={config.infraredBlend}
             splitEnabled={splitEnabled}
             labOpen={labOpen}
@@ -1369,6 +1574,7 @@ export function App(): React.ReactElement {
             onTryCore={handleDiveToCore}
             onTryJwst={() => handleSetInfraredBlend(1.0)}
             onTryMerger={() => handleSwitchMode('merger')}
+            onTryCosmos={() => handleSwitchMode('cosmos')}
             onDismissHint={dismissFirstVisitHint}
           />
 
@@ -1386,7 +1592,7 @@ export function App(): React.ReactElement {
                   </button>
                 ))}
               </nav>
-            ) : (
+            ) : mode === 'merger' ? (
               <div className="bottom-dock" role="toolbar" aria-label="Merger Sandbox Controls">
                 <button
                   type="button"
@@ -1418,9 +1624,62 @@ export function App(): React.ReactElement {
                   Restart
                 </button>
               </div>
+            ) : (
+              <div className="bottom-dock" role="toolbar" aria-label="Cosmos Phenomena Controls">
+                <button
+                  type="button"
+                  className={`dock-btn ${cosmosScenario === 'wormhole' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('wormhole')}
+                >
+                  Wormhole
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${cosmosScenario === 'bh-merger' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('bh-merger')}
+                >
+                  Binary BH Merger
+                </button>
+                {cosmosScenario === 'wormhole' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleTraverseWormhole}
+                    >
+                      Traverse Portal
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleToggleWormholeSide}
+                    >
+                      Switch Sky
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={() => handleRestartBhMerger(true)}
+                    >
+                      Jump to Merger
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={() => handleRestartBhMerger(false)}
+                    >
+                      Restart Inspiral
+                    </button>
+                  </>
+                )}
+              </div>
             )}
 
-            <div className="bottom-utility-pills">
+            {mode !== 'cosmos' && (
+              <div className="bottom-utility-pills">
               <div
                 className="spectral-pill"
                 role="group"
@@ -1513,6 +1772,7 @@ export function App(): React.ReactElement {
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>
