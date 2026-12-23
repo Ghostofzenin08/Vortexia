@@ -55,7 +55,11 @@ export interface GalaxyPreset {
   config: GalaxyConfig;
 }
 
-export type SimulationMode = 'observatory' | 'merger';
+export type SimulationMode = 'observatory' | 'merger' | 'cosmos';
+
+export type CosmosScenarioId = 'wormhole' | 'bh-merger';
+
+export type BhMergerPhaseId = 'inspiral' | 'coalescence' | 'ringdown';
 
 export type DirectorRailId = 'grand-flythrough' | 'core-dive' | 'merger-timelapse';
 
@@ -77,6 +81,11 @@ export interface SimTelemetry {
   autoQuality: boolean;
   coreSeparationKpc: number;
   mergerPhase: MergerPhaseId;
+  cosmosScenario: CosmosScenarioId;
+  wormholeSide: 1 | -1;
+  bhMergerPhase: BhMergerPhaseId;
+  bhSeparationRs: number;
+  gwChirpFactor: number;
   rogueCount: number;
   contextLost: boolean;
 }
