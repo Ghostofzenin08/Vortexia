@@ -71,67 +71,72 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     return v;
   }
 
-  // Incandescent linear-light thermal plasma ramp (deep crimson -> molten orange -> blazing gold -> white-hot)
+  // Incandescent linear-light thermal plasma ramp (deep crimson -> molten orange -> blazing gold -> electric blue-white)
   vec3 blackbodyLinearRGB(float kelvin) {
-    float t = clamp((kelvin - 1600.0) / 14000.0, 0.0, 1.0);
-    vec3 deepCrimson = vec3(0.55, 0.018, 0.003);
+    float t = clamp((kelvin - 1500.0) / 21000.0, 0.0, 1.0);
+    vec3 deepCrimson = vec3(0.45, 0.012, 0.002);
     vec3 moltenOrange = vec3(1.0, 0.16, 0.012);
-    vec3 blazingGold = vec3(1.0, 0.54, 0.14);
-    vec3 hotWhiteGold = vec3(1.0, 0.90, 0.78);
-    if (t < 0.28) {
-      return mix(deepCrimson, moltenOrange, t / 0.28);
-    } else if (t < 0.65) {
-      return mix(moltenOrange, blazingGold, (t - 0.28) / 0.37);
+    vec3 blazingGold = vec3(1.0, 0.58, 0.16);
+    vec3 hotWhiteGold = vec3(1.0, 0.92, 0.80);
+    vec3 dopplerBlue = vec3(0.72, 0.88, 1.0);
+    if (t < 0.22) {
+      return mix(deepCrimson, moltenOrange, t / 0.22);
+    } else if (t < 0.50) {
+      return mix(moltenOrange, blazingGold, (t - 0.22) / 0.28);
+    } else if (t < 0.78) {
+      return mix(blazingGold, hotWhiteGold, (t - 0.50) / 0.28);
     }
-    return mix(blazingGold, hotWhiteGold, (t - 0.65) / 0.35);
+    return mix(hotWhiteGold, dopplerBlue, (t - 0.78) / 0.22);
   }
 
   // Evaluate thin equatorial accretion disk emission & opacity at crossing hitPos (in R_s units)
   vec4 sampleAccretionDisk(vec3 hitPos, vec3 rayDirAtHit) {
     float r = length(hitPos.xz);
     float rIsco = 3.0;
-    float rOut = 10.8;
+    float rOut = 11.2;
     if (r < rIsco || r > rOut) return vec4(0.0);
 
     float tRad = clamp((r - rIsco) / (rOut - rIsco), 0.0, 1.0);
     float phi = atan(hitPos.z, hitPos.x);
 
     // Keplerian angular frequency Omega_K ~ r^(-3/2)
-    float omegaK = 14.0 / pow(r, 1.5);
-    float shearAngle = phi + uTime * omegaK - 7.4 * log(r);
+    float omegaK = 14.5 / pow(r, 1.5);
+    float shearAngle = phi + uTime * omegaK - 6.8 * log(r);
     vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
 
-    float plasmaA = fbm(ringCoord * (2.6 + tRad * 5.4) + vec2(tRad * 4.4, -uTime * 0.24));
-    float plasmaB = fbm(ringCoord * (5.6 + tRad * 9.0) + vec2(-tRad * 6.8, uTime * 0.36));
-    float spiralFilaments = 0.62 + 0.38 * sin(r * 4.8 - uTime * 1.9 + plasmaA * 2.8);
-    float density = mix(plasmaA, plasmaB, 0.45) * spiralFilaments;
+    float plasmaA = fbm(ringCoord * (1.85 + tRad * 2.2) + vec2(tRad * 2.4, -uTime * 0.28));
+    float plasmaB = fbm(ringCoord * (3.6 + tRad * 3.8) + vec2(-tRad * 3.2, uTime * 0.42));
+    float shearVeins = pow(clamp(mix(plasmaA, plasmaB, 0.46) * 1.15, 0.0, 1.0), 1.45);
+    float magneticTrough = smoothstep(0.18, 0.78, plasmaA * 0.65 + plasmaB * 0.35);
+    float spiralRibbon = 0.54 + 0.46 * sin(r * 2.15 - uTime * 1.85 + plasmaA * 3.8);
+    float density = magneticTrough * (0.16 + 1.38 * shearVeins) * spiralRibbon;
 
-    // Shakura-Sunyaev radial temperature profile: hot white-gold ISCO -> fiery amber -> deep crimson outer edge
-    float innerRamp = smoothstep(rIsco, rIsco + 0.32, r);
-    float outerFade = pow(1.0 - tRad, 2.2) * smoothstep(rOut, rOut - 1.8, r);
+    // Shakura-Sunyaev radial temperature profile: hot blue-white approaching ISCO -> glowing ember receding tail
+    float innerRamp = smoothstep(rIsco, rIsco + 0.28, r);
+    float outerFade = pow(1.0 - tRad, 2.05) * smoothstep(rOut, rOut - 1.8, r);
     float ssFactor = pow(rIsco / r, 0.75) * pow(max(1.0 - sqrt(rIsco / r) * 0.90, 0.06), 0.25);
-    float T_emit = 10800.0 * ssFactor;
+    float T_emit = 11200.0 * ssFactor;
 
     // Relativistic circular velocity beta = sqrt(M / (r - 2M)) = sqrt(0.5 / (r - 1.0))
-    float beta = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.62);
+    float beta = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.64);
     vec3 velTangent = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
     vec3 photonToObs = -normalize(rayDirAtHit);
     float betaDotN = dot(velTangent * beta, photonToObs);
 
     float gamma = inversesqrt(max(1.0 - beta * beta, 0.05));
     float gravRedshift = sqrt(max(1.0 - 1.0 / r, 0.05));
-    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.24)), 0.32, 2.08);
+    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.22)), 0.28, 2.32);
 
     float T_obs = clamp(T_emit * gFactor, 1500.0, 26000.0);
     vec3 emissionColor = blackbodyLinearRGB(T_obs);
 
-    // True HDR radiance driven by g^3.5 beaming; AgX rolls intense approaching ISCO smoothly into blinding white-gold
-    float rawBeaming = pow(gFactor, 3.5);
-    float beaming = rawBeaming / (1.0 + 0.045 * rawBeaming);
+    // Asymmetric Doppler beaming boosted to cinematic dynamic range
+    float rawBeaming = pow(gFactor, 3.6);
+    float beaming = rawBeaming / (1.0 + 0.042 * rawBeaming);
 
     float profile = innerRamp * outerFade;
-    float alpha = clamp(profile * (0.45 + 0.55 * density) * clamp(rawBeaming * 0.62, 0.32, 0.96), 0.0, 0.95);
-    vec3 radiance = emissionColor * profile * (0.48 + 1.25 * density) * beaming * uDiskIntensity * 1.55;
+    float alpha = clamp(profile * (0.34 + 0.66 * density) * clamp(rawBeaming * 0.65, 0.28, 0.96), 0.0, 0.96);
+    vec3 radiance = emissionColor * profile * (0.36 + 1.48 * density) * beaming * uDiskIntensity * 1.65;
 
     return vec4(radiance, alpha);
   }
@@ -364,16 +369,28 @@ export const AGN_JET_FRAGMENT_SHADER = /* glsl */ `
     }
     float launchClear = smoothstep(uSchwarzschildR * 2.68, uSchwarzschildR * 3.60, length(vWorldPos));
 
-    float viewCore = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.75);
+    float viewCore = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.15);
     float azimuth = atan(vLocalPos.z, vLocalPos.x);
-    float shockKnots = 0.62 + 0.38 * sin(axial * 1.45 - uTime * 6.8 + azimuth * 2.0);
-    float fade = smoothstep(0.03, 0.16, t) * pow(1.0 - t, 1.75);
+    float ySign = vLocalPos.y >= 0.0 ? 1.0 : -1.0;
 
-    // Linear-space synchrotron blue-violet plasma jet
-    vec3 jetColor = mix(vec3(0.32, 0.68, 1.0), vec3(0.42, 0.16, 1.0), t);
-    float alpha = fade * viewCore * (0.4 + 0.6 * shockKnots) * uJetIntensity * shadowOcc * launchClear;
+    // Double helical braided magnetic filaments + bright moving synchrotron shock knots
+    float braidA = pow(0.5 + 0.5 * sin(azimuth * 2.0 - axial * 0.92 * ySign + uTime * 7.8), 3.2);
+    float braidB = pow(0.5 + 0.5 * sin(azimuth * 3.0 + axial * 1.25 * ySign - uTime * 6.0), 2.8);
+    float spine = smoothstep(0.14, 0.92, braidA * 0.72 + braidB * 0.48);
+    float shockKnots = pow(0.5 + 0.5 * sin(axial * 1.65 - uTime * 8.4 + braidA * 1.4), 2.6);
+    float fade = smoothstep(0.03, 0.14, t) * pow(1.0 - t, 1.55);
+
+    // Saturated electric cyan-blue & UV-violet braided plasma (avoids flat white AgX saturation)
+    vec3 coreCyan = vec3(0.16, 0.68, 1.0);
+    vec3 violetPlasma = vec3(0.52, 0.14, 1.0);
+    vec3 knotFlash = vec3(0.68, 0.88, 1.0);
+    vec3 jetColor = mix(coreCyan, violetPlasma, clamp(t * 0.85, 0.0, 1.0));
+    jetColor = mix(jetColor, knotFlash, shockKnots * 0.42);
+
+    float intensity = (0.10 + 0.96 * spine) * (0.40 + 0.78 * shockKnots);
+    float alpha = fade * viewCore * intensity * uJetIntensity * shadowOcc * launchClear;
     if (alpha < 0.004) discard;
 
-    gl_FragColor = vec4(jetColor * alpha * 1.95, clamp(alpha, 0.0, 0.90));
+    gl_FragColor = vec4(jetColor * alpha * 1.12, clamp(alpha, 0.0, 0.88));
   }
 `;
