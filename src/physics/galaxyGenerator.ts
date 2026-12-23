@@ -325,10 +325,10 @@ export function generateGalaxyData(config: GalaxyConfig): GeneratedGalaxyData {
     let cg: number;
     let cb: number;
     if (isHii) {
-      [cr, cg, cb] = srgbToLinearColor([1.0, rng.range(0.20, 0.42), rng.range(0.52, 0.76)]);
+      [cr, cg, cb] = srgbToLinearColor([1.0, rng.range(0.14, 0.34), rng.range(0.46, 0.72)]);
     } else {
-      const temp = lerp(4600, config.armTemperatureK + 3500, Math.pow(proximity, 1.25));
-      [cr, cg, cb] = temperatureToLinearColor(temp, 1.28);
+      const temp = lerp(6200, config.armTemperatureK + 4500, Math.pow(proximity, 1.15));
+      [cr, cg, cb] = temperatureToLinearColor(temp, 1.38);
     }
 
     const lumTail = Math.pow(rng.next(), 1.9);
