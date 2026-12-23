@@ -69,11 +69,11 @@ export function probeGraphicsCapabilities(
       ? 'balanced'
       : 'ultra';
   const recommendedCubeSize = isMobileDevice ? 256 : isMobileOrLowEnd ? 320 : 512;
-  // Cap DPR at 1.25 (desktop) / 1.12 (low-end) / 1.05 (mobile) to slash full-screen raymarch & bloom fill while keeping UI crisp
+  // Crisp native-clarity DPR for particles & dust (heavy raymarch passes clamp independently to <= 1.15)
   const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   const cappedPixelRatio = Math.min(
     rawDpr,
-    isMobileDevice ? 1.05 : isMobileOrLowEnd ? 1.12 : 1.25
+    isMobileDevice ? 1.35 : isMobileOrLowEnd ? 1.40 : 1.55
   );
 
   return {
