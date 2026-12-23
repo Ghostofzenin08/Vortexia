@@ -218,6 +218,8 @@ export class VortexiaEngine {
   private controls!: OrbitControls;
   private composer!: EffectComposer;
   private bloomPass!: UnrealBloomPass;
+  private outputPass!: OutputPass;
+  private readonly chromaticPulseUniform: THREE.IUniform<number> = { value: 0.0 };
 
   // Deep-Space Backdrop & Observatory Mode GPU groups
   private skyCubeRT: THREE.WebGLCubeRenderTarget | null = null;
@@ -287,7 +289,7 @@ export class VortexiaEngine {
   private cosmicVoidData: CosmicVoidFieldData | null = null;
   private cosmicVoidPoints: THREE.Points | null = null;
   private cosmicVoidMat: THREE.ShaderMaterial | null = null;
-  private cosmicVoidFilaments: THREE.LineSegments | null = null;
+  private cosmicVoidFilaments: THREE.Mesh | null = null;
   private cosmicVoidFilamentMat: THREE.ShaderMaterial | null = null;
   private voidLambda = 0.7;
   private voidDepth = 0.85;
@@ -298,6 +300,10 @@ export class VortexiaEngine {
   private tdeBhMat: THREE.ShaderMaterial | null = null;
   private tdePlungeStarMesh: THREE.Mesh | null = null;
   private tdePlungeStarMat: THREE.ShaderMaterial | null = null;
+  private tdeStarDissolved = false;
+  private readonly tdeQuat = new THREE.Quaternion();
+  private readonly tdeUpVec = new THREE.Vector3(0, 1, 0);
+  private readonly tdeRadialVec = new THREE.Vector3();
   private tdeBhMass = 1.0;
   private tdeImpact = 0.62;
   private tdeSpeed = 1.0;
@@ -350,6 +356,7 @@ export class VortexiaEngine {
   private warmupSeconds = 0;
   private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
+  private raymarchDprScale = 1.0;
   private lastTelemetryTimeMs = 0;
   private lastAudioTimeMs = 0;
   private lastLandmarksTimeMs = 0;
@@ -502,7 +509,7 @@ export class VortexiaEngine {
       new THREE.Vector2(width, height),
       this.config.bloomStrength,
       0.52,
-      0.94
+      0.96
     );
     // Replace Three.js's 1-sigma truncated Gaussian (which produces faint square halos around bright point stars)
     // with a smooth 2.4-sigma falloff per mip kernel
@@ -516,11 +523,68 @@ export class VortexiaEngine {
         }
       }
     }
-    const outputPass = new OutputPass();
+    this.outputPass = new OutputPass();
+    // Inject zero-extra-target filmic output: subtle vignette, edge chromatic dispersion & 1/255 IGN dithering
+    (this.outputPass.uniforms as Record<string, THREE.IUniform>).uChromaticPulse =
+      this.chromaticPulseUniform;
+    this.outputPass.material.uniforms.uChromaticPulse = this.chromaticPulseUniform;
+    this.outputPass.material.fragmentShader = /* glsl */ `
+      precision highp float;
+
+      uniform sampler2D tDiffuse;
+      uniform float uChromaticPulse;
+
+      #include <tonemapping_pars_fragment>
+      #include <colorspace_pars_fragment>
+
+      varying vec2 vUv;
+
+      float ignDither(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+
+      void main() {
+        vec2 centered = vUv - 0.5;
+        float r2 = dot(centered, centered);
+        float ca = (0.0012 + uChromaticPulse * 0.0125) * r2;
+        vec2 offset = centered * ca;
+
+        vec4 baseSample = texture2D(tDiffuse, vUv);
+        float rChan = texture2D(tDiffuse, clamp(vUv + offset, 0.001, 0.999)).r;
+        float bChan = texture2D(tDiffuse, clamp(vUv - offset, 0.001, 0.999)).b;
+        vec3 col = vec3(rChan, baseSample.g, bChan);
+
+        // Subtle ~11% cinematic radial vignette
+        col *= 1.0 - smoothstep(0.26, 0.88, r2) * 0.115;
+
+        gl_FragColor = vec4(col, baseSample.a);
+
+        #ifdef LINEAR_TONE_MAPPING
+          gl_FragColor.rgb = LinearToneMapping(gl_FragColor.rgb);
+        #elif defined(REINHARD_TONE_MAPPING)
+          gl_FragColor.rgb = ReinhardToneMapping(gl_FragColor.rgb);
+        #elif defined(CINEON_TONE_MAPPING)
+          gl_FragColor.rgb = CineonToneMapping(gl_FragColor.rgb);
+        #elif defined(AGX_TONE_MAPPING)
+          gl_FragColor.rgb = AgXToneMapping(gl_FragColor.rgb);
+        #elif defined(NEUTRAL_TONE_MAPPING)
+          gl_FragColor.rgb = NeutralToneMapping(gl_FragColor.rgb);
+        #endif
+
+        #ifdef SRGB_TRANSFER
+          gl_FragColor = sRGBTransferOETF(gl_FragColor);
+        #endif
+
+        // 1/255 triangular IGN dithering eliminates 8-bit dark-space banding
+        float tpdf = ignDither(gl_FragCoord.xy) + ignDither(gl_FragCoord.xy + vec2(17.0, 31.0)) - 1.0;
+        gl_FragColor.rgb = clamp(gl_FragColor.rgb + tpdf / 255.0, 0.0, 1.0);
+      }
+    `;
+    this.outputPass.material.needsUpdate = true;
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(outputPass);
+    this.composer.addPass(this.outputPass);
 
     // Offscreen cubemap for real background gravitational lensing around Vortexia A*
     this.cubeRenderTarget = new THREE.WebGLCubeRenderTarget(
@@ -801,7 +865,7 @@ export class VortexiaEngine {
       transparent: true,
       depthWrite: false,
       depthTest: true,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       blending: THREE.AdditiveBlending,
     });
 
@@ -1265,10 +1329,11 @@ export class VortexiaEngine {
     this.cosmicVoidPoints.visible = false;
     this.cosmosGroup.add(this.cosmicVoidPoints);
 
-    // Glowing dark-matter cosmic web filaments bridging adjacent supercluster walls
+    // Glowing translucent IllustrisTNG-style crossed 3D dark-matter filament ribbons
     const filGeo = new THREE.BufferGeometry();
-    filGeo.setAttribute('position', new THREE.BufferAttribute(data.filamentPositions, 3));
-    filGeo.setAttribute('aColor', new THREE.BufferAttribute(data.filamentColors, 3));
+    filGeo.setAttribute('position', new THREE.BufferAttribute(data.filamentRibbonPositions, 3));
+    filGeo.setAttribute('aColor', new THREE.BufferAttribute(data.filamentRibbonColors, 3));
+    filGeo.setAttribute('aAcross', new THREE.BufferAttribute(data.filamentRibbonAcross, 1));
     filGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 120);
 
     this.cosmicVoidFilamentMat = new THREE.ShaderMaterial({
@@ -1282,9 +1347,10 @@ export class VortexiaEngine {
       transparent: true,
       depthWrite: false,
       depthTest: true,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    this.cosmicVoidFilaments = new THREE.LineSegments(filGeo, this.cosmicVoidFilamentMat);
+    this.cosmicVoidFilaments = new THREE.Mesh(filGeo, this.cosmicVoidFilamentMat);
     this.cosmicVoidFilaments.renderOrder = 2;
     this.cosmicVoidFilaments.frustumCulled = false;
     this.cosmicVoidFilaments.visible = false;
@@ -1429,9 +1495,10 @@ export class VortexiaEngine {
         uGwWaveAmp: { value: 0.14 },
         uGwWavePhase: { value: 0.0 },
         uGwWaveRadius: { value: 6.0 },
+        uContactFlash: { value: 0.0 },
         uDiskIntensity: { value: this.binaryBhDiskIntensity },
         uBoundRadius: { value: 26.0 },
-        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 64.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 34.0 : 42.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -1494,6 +1561,7 @@ export class VortexiaEngine {
               : 5.6;
     }
     this.syncCosmosSkyDome();
+    this.handleResize();
     this.emitTelemetryNow();
   }
 
@@ -1530,9 +1598,12 @@ export class VortexiaEngine {
       geo.setAttribute('aVel', new THREE.BufferAttribute(tde.velocities, 3));
     }
     if (this.tdePlungeStarMesh) {
+      this.tdeStarDissolved = tde.disrupted || tde.stretchRatio >= 2.5;
       this.tdePlungeStarMesh.position.set(...tde.starCom);
-      this.tdePlungeStarMesh.visible = !tde.disrupted;
-      setUniform(this.tdePlungeStarMat, 'uOpacity', tde.disrupted ? 0.0 : 1.0);
+      this.tdePlungeStarMesh.scale.set(1, 1, 1);
+      this.tdePlungeStarMesh.quaternion.identity();
+      this.tdePlungeStarMesh.visible = !this.tdeStarDissolved;
+      setUniform(this.tdePlungeStarMat, 'uOpacity', this.tdeStarDissolved ? 0.0 : 1.0);
     }
     setUniform(this.tdeMat, 'uSchwarzschildR', tde.schwarzschildR);
     setUniform(this.tdeBhMat, 'uSchwarzschildR', tde.schwarzschildR);
@@ -1571,6 +1642,7 @@ export class VortexiaEngine {
     this.wormholeSide = this.wormholeSide === 1 ? -1 : 1;
     setUniform(this.wormholeMat, 'uCameraSide', this.wormholeSide);
     this.syncCosmosSkyDome();
+    this.handleResize();
     this.emitTelemetryNow();
   }
 
@@ -1663,6 +1735,7 @@ export class VortexiaEngine {
     setUniform(this.binaryBhMat, 'uGwWaveAmp', s.gwWaveAmp);
     setUniform(this.binaryBhMat, 'uGwWavePhase', s.gwWavePhase);
     setUniform(this.binaryBhMat, 'uGwWaveRadius', s.gwWaveRadius);
+    setUniform(this.binaryBhMat, 'uContactFlash', s.contactFlash);
   }
 
   // --- Milestone 1: Merger Sandbox Mode Management ---
@@ -1699,6 +1772,7 @@ export class VortexiaEngine {
       }
       this.syncCosmosSkyDome();
       this.envCubeDirty = true;
+      this.handleResize();
     }
     this.emitLandmarksNow();
     this.emitTelemetryNow();
@@ -2449,7 +2523,16 @@ export class VortexiaEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    const pixelRatio = Math.max(0.55, this.capabilities.cappedPixelRatio * this.adaptiveResolutionScale);
+    const isHeavyRaymarch =
+      this.mode === 'cosmos' &&
+      (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'wormhole');
+    const baseDpr = isHeavyRaymarch
+      ? Math.min(this.capabilities.cappedPixelRatio, 1.15)
+      : this.capabilities.cappedPixelRatio;
+    const scale = isHeavyRaymarch
+      ? Math.min(this.adaptiveResolutionScale, this.raymarchDprScale)
+      : this.adaptiveResolutionScale;
+    const pixelRatio = Math.max(isHeavyRaymarch ? 0.72 : 0.55, baseDpr * scale);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -2572,18 +2655,30 @@ export class VortexiaEngine {
       this.fpsSamples = 0;
       this.fpsAccumulator = 0;
 
+      const isHeavyRaymarch =
+        this.mode === 'cosmos' &&
+        (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'wormhole');
+      const fpsFloor = isHeavyRaymarch ? 50 : 32;
+
       if (
         this.warmupSeconds >= 1.4 &&
         !this.paused &&
         !document.hidden &&
         this.currentFps > 0 &&
-        this.currentFps < 32
+        this.currentFps < fpsFloor
       ) {
         this.lowFpsSeconds++;
         const currentTier = tierFromStarCount(this.config.starCount);
         const severeLag = this.currentFps < 20;
 
-        if (
+        if (isHeavyRaymarch && this.lowFpsSeconds >= 1 && this.raymarchDprScale > 0.74) {
+          this.lowFpsSeconds = 0;
+          this.raymarchDprScale = Math.max(
+            0.74,
+            Number((this.raymarchDprScale - (this.currentFps < 38 ? 0.16 : 0.10)).toFixed(2))
+          );
+          this.handleResize();
+        } else if (
           this.autoQuality &&
           this.mode === 'observatory' &&
           this.lowFpsSeconds >= 2 &&
@@ -2656,13 +2751,37 @@ export class VortexiaEngine {
             true;
         }
         if (this.tdePlungeStarMesh && this.tdeState) {
-          this.tdePlungeStarMesh.position.set(...this.tdeState.starCom);
-          const comR = Math.hypot(...this.tdeState.starCom);
-          const fadeR = this.tdeState.disrupted
-            ? smoothstep(this.tdeState.tidalRadius * 0.58, this.tdeState.tidalRadius * 0.98, comR) * 0.5
-            : 1.0;
-          this.tdePlungeStarMesh.visible = fadeR > 0.02;
-          setUniform(this.tdePlungeStarMat, 'uOpacity', fadeR);
+          if (
+            this.tdeStarDissolved ||
+            this.tdeState.disrupted ||
+            this.tdeState.stretchRatio >= 2.5
+          ) {
+            // Permanently dissolve sphere once tidal disruption starts (never survives past pericenter)
+            this.tdeStarDissolved = true;
+            this.tdePlungeStarMesh.visible = false;
+            setUniform(this.tdePlungeStarMat, 'uOpacity', 0.0);
+          } else {
+            const [sx, sy, sz] = this.tdeState.starCom;
+            const comR = Math.hypot(sx, sy, sz);
+            this.tdePlungeStarMesh.position.set(sx, sy, sz);
+
+            // Physically stretch star along radial tidal axis into ~5 : 0.45 : 0.45 spindle approaching R_t
+            const approachT = clamp(
+              (this.tdeState.tidalRadius * 1.95 - comR) / Math.max(this.tdeState.tidalRadius * 0.95, 0.5),
+              0,
+              1
+            );
+            const lengthScale = 1.0 + 4.0 * Math.pow(approachT, 1.5);
+            const perpScale = 1.0 - 0.55 * approachT;
+            this.tdeRadialVec.set(-sx, -sy, -sz).normalize();
+            this.tdeQuat.setFromUnitVectors(this.tdeUpVec, this.tdeRadialVec);
+            this.tdePlungeStarMesh.quaternion.copy(this.tdeQuat);
+            this.tdePlungeStarMesh.scale.set(perpScale, lengthScale, perpScale);
+
+            const fadeOut = 1.0 - smoothstep(0.72, 1.0, approachT);
+            this.tdePlungeStarMesh.visible = fadeOut > 0.02;
+            setUniform(this.tdePlungeStarMat, 'uOpacity', fadeOut);
+          }
         }
       }
     }
@@ -2831,23 +2950,33 @@ export class VortexiaEngine {
     if (this.bloomPass) {
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
-          ? this.cosmosScenario === 'tde'
-            ? Math.min(this.config.bloomStrength, 0.54)
-            : Math.min(this.config.bloomStrength, 0.64)
+          ? this.cosmosScenario === 'bh-merger'
+            ? Math.min(this.config.bloomStrength, 0.34)
+            : this.cosmosScenario === 'tde'
+              ? Math.min(this.config.bloomStrength, 0.44)
+              : Math.min(this.config.bloomStrength, 0.58)
           : this.config.bloomStrength
         : 0.0;
-      this.bloomPass.strength = baseBloom * (1.0 - 0.46 * coreReveal);
+      this.bloomPass.strength = baseBloom * (1.0 - 0.58 * coreReveal);
     }
     const coreExposure = 1.0 - 0.92 * coreReveal;
+
+    // Drive filmic chromatic shock pulse during Binary BH Horizon Contact & Wormhole Traversal
+    const contactChromatic =
+      this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger'
+        ? this.binaryBhState.contactFlash
+        : 0.0;
+    const wormholeChromatic = this.wormholePortalAnim ? (warpPulse / 26.0) * 0.85 : 0.0;
+    this.chromaticPulseUniform.value = Math.max(contactChromatic, wormholeChromatic);
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
     }
 
     if (this.mode === 'cosmos') {
-      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 40.0 : 50.0;
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 34.0 : 42.0;
       setUniform(this.wormholeMat, 'uTime', this.visualTime);
-      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 32.0 : 46.0);
+      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 30.0 : 44.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
       setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
       setUniform(this.cosmicVoidMat, 'uTime', this.visualTime);
