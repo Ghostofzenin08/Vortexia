@@ -316,12 +316,15 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
   uniform float uGwWaveAmp;
   uniform float uGwWavePhase;
   uniform float uGwWaveRadius;
-  uniform float uContactFlash;
   uniform float uDiskIntensity;
   uniform float uBoundRadius;
   uniform float uMaxSteps;
 
   varying vec3 vWorldPos;
+
+  float ign(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+  }
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -346,74 +349,55 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
   }
 
   vec3 blackbodyLinearRGB(float kelvin) {
-    float t = clamp((kelvin - 1700.0) / 14500.0, 0.0, 1.0);
-    vec3 crimson = vec3(0.46, 0.014, 0.002);
-    vec3 amber = vec3(1.0, 0.18, 0.012);
-    vec3 gold = vec3(1.0, 0.58, 0.15);
-    vec3 whiteHot = vec3(1.0, 0.93, 0.82);
+    float t = clamp((kelvin - 1800.0) / 14000.0, 0.0, 1.0);
+    vec3 crimson = vec3(0.62, 0.024, 0.004);
+    vec3 amber = vec3(1.0, 0.19, 0.015);
+    vec3 gold = vec3(1.0, 0.56, 0.16);
+    vec3 whiteHot = vec3(1.0, 0.92, 0.80);
     if (t < 0.28) return mix(crimson, amber, t / 0.28);
     if (t < 0.65) return mix(amber, gold, (t - 0.28) / 0.37);
     return mix(gold, whiteHot, (t - 0.65) / 0.35);
   }
 
   vec4 sampleCircumbinaryPlasma(vec3 hitPos, vec3 rayDir) {
-    // Smooth propagating quadrupole spacetime strain (h_+, h_x) across the circumbinary disk
-    float rRaw = length(hitPos.xz);
-    float rawPhi = atan(hitPos.z, hitPos.x);
-    float waveFront = mod(uGwWaveRadius - 6.0, max(uBoundRadius, 16.0) * 0.95) + 6.0;
-    float diskWave = exp(-pow((rRaw - waveFront) / 5.0, 2.0)) * uGwWaveAmp * smoothstep(2.0, 4.5, rRaw);
-    float hPlus = sin(2.0 * rawPhi - uGwWavePhase + rRaw * 0.30) * diskWave;
-    float hCross = cos(2.0 * rawPhi - uGwWavePhase + rRaw * 0.30) * diskWave;
-    vec3 strainedPos = vec3(
-      hitPos.x * (1.0 + hPlus * 0.075) + hitPos.z * (hCross * 0.055),
-      hitPos.y,
-      hitPos.z * (1.0 - hPlus * 0.075) + hitPos.x * (hCross * 0.055)
-    );
+    float r = length(hitPos.xz);
+    float innerGap = max(uSeparation * 0.88, 2.45 * (uRs0 + uRs1)) * (1.0 - 0.50 * uCoalesceProgress);
+    float outerDisk = 11.8;
 
-    float r = length(strainedPos.xz);
-    float innerGap = max(uSeparation * 0.88, 2.35 * (uRs0 + uRs1)) * (1.0 - 0.52 * uCoalesceProgress);
-    float outerDisk = 12.2;
-
-    float d0 = length(strainedPos.xz - uCore0Pos.xz);
-    float d1 = uRs1 > 0.02 ? length(strainedPos.xz - uCore1Pos.xz) : 99.0;
+    float d0 = length(hitPos.xz - uCore0Pos.xz);
+    float d1 = uRs1 > 0.02 ? length(hitPos.xz - uCore1Pos.xz) : 99.0;
 
     float mini0 = (uRs0 > 0.05)
-      ? smoothstep(uRs0 * 1.44, uRs0 * 2.05, d0) * smoothstep(max(uRs0 * 3.8, uSeparation * 0.44), uRs0 * 2.35, d0)
+      ? smoothstep(uRs0 * 1.50, uRs0 * 2.15, d0) * smoothstep(max(uRs0 * 3.8, uSeparation * 0.44), uRs0 * 2.4, d0)
       : 0.0;
     float mini1 = (uRs1 > 0.05)
-      ? smoothstep(uRs1 * 1.44, uRs1 * 2.05, d1) * smoothstep(max(uRs1 * 3.8, uSeparation * 0.42), uRs1 * 2.35, d1)
+      ? smoothstep(uRs1 * 1.50, uRs1 * 2.15, d1) * smoothstep(max(uRs1 * 3.8, uSeparation * 0.42), uRs1 * 2.4, d1)
       : 0.0;
 
-    float circum = smoothstep(innerGap * 0.72, innerGap * 1.18, r) * smoothstep(outerDisk, outerDisk * 0.50, r);
-    float densityMask = max(circum, max(mini0, mini1) * 1.10);
+    float circum = smoothstep(innerGap * 0.72, innerGap * 1.18, r) * smoothstep(outerDisk, outerDisk * 0.54, r);
+    float densityMask = max(circum, max(mini0, mini1) * 1.05);
     if (densityMask < 0.01) return vec4(0.0);
 
-    // Silky band-limited swept plasma filaments (zero pixel stippling or concentric stripes)
-    float phi = atan(strainedPos.z, strainedPos.x);
-    float logR = log(max(r, 0.5));
-    float omegaShear = uTime * 2.4 / pow(max(r, 1.15), 1.35);
-    float shearAngle = phi - uOrbitalAngle * 0.68 + omegaShear - logR * 2.6;
+    float phi = atan(hitPos.z, hitPos.x);
+    float shearAngle = phi - uOrbitalAngle * 0.65 - log(max(r, 0.5)) * 2.4;
     vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
+    float swirlA = noise2(ringCoord * (2.2 + r * 0.28) + vec2(r * 0.36 - uTime * 0.42, uTime * 0.25));
+    float swirlB = noise2(ringCoord * (4.8 + r * 0.42) + vec2(-r * 0.52, -uTime * 0.55));
+    float fil = pow(clamp(mix(swirlA, swirlB, 0.42), 0.0, 1.0), 1.35);
+    float twoArmTide = 0.58 + 0.42 * cos(2.0 * (phi - uOrbitalAngle) - log(max(r, 0.5)) * 2.8);
+    float plasma = densityMask * (0.28 + 0.92 * fil) * twoArmTide;
 
-    float swirlA = noise2(ringCoord * 1.45 + vec2(r * 0.22 - uTime * 0.34, uTime * 0.22));
-    float swirlB = noise2(ringCoord * 2.55 + vec2(-r * 0.26, -uTime * 0.44));
-    float ridgeVal = clamp(mix(swirlA, swirlB, 0.42), 0.0, 1.0);
-    float fil = pow(ridgeVal, 1.35);
-    float troughs = smoothstep(0.16, 0.72, ridgeVal);
-    float twoArmTide = 0.52 + 0.48 * cos(2.0 * (phi - uOrbitalAngle) - logR * 2.4);
-    float plasma = densityMask * troughs * (0.20 + 1.24 * fil) * twoArmTide;
+    float heat = clamp(1.0 - (r - 1.5) / outerDisk, 0.0, 1.0);
+    float T = mix(2100.0, 9600.0, heat) + max(mini0, mini1) * 2600.0 + uCoalesceProgress * 1800.0;
 
-    float heat = clamp(1.0 - (r - 1.4) / outerDisk, 0.0, 1.0);
-    float T = mix(1900.0, 11400.0, heat) + max(mini0, mini1) * 3000.0 + uCoalesceProgress * 1900.0 + diskWave * 2200.0;
+    // Relativistic Doppler beaming of rotating circumbinary plasma
+    vec3 velDir = normalize(vec3(-hitPos.z, 0.0, hitPos.x) + 1e-4);
+    float beta = clamp(sqrt(0.48 / max(r, 1.2)), 0.0, 0.58);
+    float gDoppler = 1.0 / max(1.0 - beta * dot(velDir, -normalize(rayDir)), 0.45);
+    float beam = clamp(pow(gDoppler, 2.2), 0.32, 2.6);
 
-    // Asymmetric relativistic Doppler beaming: blazing white-gold approaching stream vs deep crimson receding tail
-    vec3 velDir = normalize(vec3(-strainedPos.z, 0.0, strainedPos.x) + 1e-4);
-    float beta = clamp(sqrt(0.52 / max(r, 1.15)), 0.0, 0.60);
-    float gDoppler = 1.0 / max(1.0 - beta * dot(velDir, -normalize(rayDir)), 0.42);
-    float beam = clamp(pow(gDoppler, 2.45), 0.28, 2.95);
-
-    vec3 col = blackbodyLinearRGB(T) * plasma * beam * uDiskIntensity * 1.02;
-    float alpha = clamp(plasma * 0.84, 0.0, 0.92);
+    vec3 col = blackbodyLinearRGB(T) * plasma * beam * uDiskIntensity * 0.92;
+    float alpha = clamp(plasma * 0.80, 0.0, 0.88);
     return vec4(col, alpha);
   }
 
@@ -432,11 +416,13 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
     float tExit = -b + sqrtDisc;
     if (tExit <= tEnter) discard;
 
-    int steps = int(clamp(uMaxSteps, 52.0, 72.0));
-    float farStepMin = max((tExit - tEnter) / float(steps) * 1.50, 0.90);
-
     vec3 p = ro + rd * tEnter;
     vec3 dir = rd;
+
+    float dither = ign(gl_FragCoord.xy);
+    int steps = int(clamp(uMaxSteps, 44.0, 64.0));
+    // Guarantee every non-captured ray traverses the full chord [tEnter, tExit] cleanly
+    float farStepMin = max((tExit - tEnter) / float(steps) * 1.45, 0.92);
 
     float secWeight = 1.0 - smoothstep(0.76, 0.96, uCoalesceProgress);
     float effRs1 = uRs1 * secWeight;
@@ -444,11 +430,9 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
     vec3 accumCol = vec3(0.0);
     float trans = 1.0;
     bool captured = false;
-    bool escaped = false;
     float minRatio = 99.0;
-    int diskHits = 0;
 
-    for (int i = 0; i < 72; i++) {
+    for (int i = 0; i < 64; i++) {
       if (i >= steps) break;
 
       vec3 r0Vec = p - uCore0Pos;
@@ -464,16 +448,20 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       minRatio = min(minRatio, curRatio);
 
       // Event horizon shadow capture
-      if (ratio0 <= 1.06 || ratio1 <= 1.06) {
+      if (ratio0 <= 1.04 || ratio1 <= 1.04) {
         captured = true;
         break;
       }
 
       float nearDist = min(r0, effRs1 > 0.01 ? r1 : r0);
-      float stepFactor = curRatio < 2.2 ? 0.092 : 0.165;
-      float ds = clamp(stepFactor * nearDist, 0.036, farStepMin);
+      float stepFactor = curRatio < 2.4 ? 0.09 : 0.15;
+      float ds = clamp(stepFactor * nearDist, 0.032, farStepMin);
+      if (i == 0) {
+        ds *= 0.85 + 0.30 * dither;
+      }
 
-      // Analytic dual-center Schwarzschild null-geodesic bending
+      // Analytic dual-center Schwarzschild null-geodesic bending:
+      //   d(dir)/d_lambda = sum_j [ -1.5 * R_sj * (|r_j x dir|^2 / r_j^5) * r_j ]
       float rd0 = dot(r0Vec, dir);
       float perp0Sq = max(r0Sq - rd0 * rd0, 0.0);
       vec3 accel = -1.5 * uRs0 * (perp0Sq / (r0Sq * r0Sq * r0)) * r0Vec;
@@ -487,34 +475,14 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       vec3 nextDir = normalize(dir + accel * ds);
       vec3 nextP = p + 0.5 * (dir + nextDir) * ds;
 
-      // Exact continuous closest approach along segment [p, nextP] eliminates shadow/photon-ring stepping
-      vec3 seg = nextP - p;
-      float segLenSq = max(dot(seg, seg), 1e-6);
-      float tSeg0 = clamp(dot(uCore0Pos - p, seg) / segLenSq, 0.0, 1.0);
-      float segRatio0 = uRs0 > 0.01 ? length((p + seg * tSeg0) - uCore0Pos) / uRs0 : 99.0;
-      float segRatio = segRatio0;
-      if (effRs1 > 0.01) {
-        float tSeg1 = clamp(dot(uCore1Pos - p, seg) / segLenSq, 0.0, 1.0);
-        float segRatio1 = length((p + seg * tSeg1) - uCore1Pos) / effRs1;
-        segRatio = smin(segRatio0, segRatio1, 0.14);
-      }
-      minRatio = min(minRatio, segRatio);
-      if (segRatio0 <= 1.06 || (effRs1 > 0.01 && segRatio <= 1.06)) {
-        captured = true;
-        break;
-      }
-
       // Check equatorial disk plane y = 0 crossing along curved step
       if (uDiskIntensity > 0.01 && p.y * nextP.y <= 0.0) {
         float tHit = abs(p.y) / max(abs(p.y - nextP.y), 1e-5);
         vec3 hitPos = mix(p, nextP, tHit);
         vec4 diskSample = sampleCircumbinaryPlasma(hitPos, dir);
         if (diskSample.a > 0.005) {
-          // Attenuate chaotic higher-order (n >= 2) sub-pixel grazing crossings to prevent aliased rings
-          float orderAtten = diskHits == 0 ? 1.0 : (diskHits == 1 ? 0.85 : 0.35);
-          accumCol += trans * diskSample.rgb * orderAtten;
-          trans *= 1.0 - diskSample.a * orderAtten;
-          diskHits++;
+          accumCol += trans * diskSample.rgb;
+          trans *= 1.0 - diskSample.a;
           if (trans < 0.02) break;
         }
       }
@@ -522,40 +490,15 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
       p = nextP;
       dir = nextDir;
 
-      if (dot(p, p) > rBound * rBound * 1.02 && i > 2) {
-        escaped = true;
-        break;
-      }
+      if (dot(p, p) > rBound * rBound * 1.02 && i > 2) break;
     }
 
-    // Any ray still spiraling inside the photon sphere when steps finish is captured (zero rim staircase)
-    if (!captured && !escaped && minRatio < 1.54) {
-      captured = true;
-    }
-
-    // Strict pure #000000 inside captured event-horizon shadows (foreground disk still preserved)
-    if (captured) {
-      vec3 capCol = (1.0 - trans) < 0.01 ? vec3(0.0) : accumCol;
-      gl_FragColor = vec4(capCol, 1.0);
-      return;
-    }
-
-    // Smooth, crisp n=1 Einstein photon rings (attenuated strictly outside shadow rim to prevent bloom haze)
-    float rimGlow =
-      exp(-pow((minRatio - 1.50) / 0.095, 2.0)) *
-      smoothstep(1.36, 1.48, minRatio) *
-      (0.92 + 0.34 * uCoalesceProgress);
-    vec3 ringGlow = vec3(1.0, 0.66, 0.28) * rimGlow * (0.68 + 0.36 * uDiskIntensity);
+    // Crisp Einstein photon rings along 1.50 R_s critical rims of escaping grazing rays
+    float rimGlow = captured
+      ? 0.0
+      : exp(-pow((minRatio - 1.50) / 0.16, 2.0)) * (1.05 + 0.55 * uCoalesceProgress);
+    vec3 ringGlow = vec3(1.0, 0.58, 0.18) * rimGlow * (0.85 + 0.65 * uDiskIntensity);
     accumCol += trans * ringGlow;
-
-    // Brief incandescent blue-white energy flash at exact Horizon Contact
-    if (uContactFlash > 0.005) {
-      float flashRadius = mix(1.58, 5.2, 1.0 - uContactFlash);
-      float shockRing = exp(-pow((minRatio - flashRadius) / 0.45, 2.0));
-      float innerBurst = exp(-pow((minRatio - 1.58) / 0.28, 2.0)) * smoothstep(1.42, 1.54, minRatio);
-      vec3 flashCol = vec3(0.66, 0.90, 1.0) * (shockRing * 0.78 + innerBurst * 0.98) * uContactFlash;
-      accumCol += trans * flashCol;
-    }
 
     vec3 outDir = normalize(dir);
     float deflection = acos(clamp(dot(rd, outDir), -1.0, 1.0));
@@ -571,7 +514,7 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
     vec3 gwTint = vec3(0.0);
     float lensingWeight = 0.0;
 
-    if (trans > 0.01) {
+    if (!captured && trans > 0.01) {
       if (uGwWaveAmp > 0.01) {
         float skyPhi = atan(outDir.z, outDir.x);
         float skyTheta = acos(clamp(outDir.y, -1.0, 1.0));
@@ -579,19 +522,21 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
         float strainCross = cos(2.0 * skyPhi - uGwWavePhase + skyTheta * 5.2) * gwMask;
         vec3 tang = normalize(cross(outDir, abs(outDir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
         vec3 bitang = normalize(cross(outDir, tang));
-        outDir = normalize(outDir + tang * (strainPlus * 0.050) + bitang * (strainCross * 0.030));
-        gwTint = vec3(0.16, 0.42, 0.92) * pow(max(strainPlus, 0.0), 1.6) * waveBand * 0.20;
+        outDir = normalize(outDir + tang * (strainPlus * 0.048) + bitang * (strainCross * 0.028));
+        gwTint = vec3(0.14, 0.36, 0.88) * pow(max(strainPlus, 0.0), 1.6) * waveBand * 0.20;
       }
       skyCol = textureCube(uSkyCube, outDir).rgb;
       lensingWeight = max(
-        smoothstep(0.025, 0.22, deflection) * edgeFeather,
-        smoothstep(0.08, 0.35, gwMask) * 0.56
+        smoothstep(0.03, 0.24, deflection) * edgeFeather,
+        smoothstep(0.08, 0.35, gwMask) * 0.55
       );
     }
 
     float diskOpacity = 1.0 - trans;
     vec3 finalRgb = accumCol + trans * (skyCol * lensingWeight + gwTint);
-    float finalAlpha = clamp(max(diskOpacity, max(lensingWeight, max(rimGlow * 0.72, uContactFlash * 0.45))), 0.0, 1.0);
+    float finalAlpha = captured
+      ? 1.0
+      : clamp(max(diskOpacity, max(lensingWeight, rimGlow * 0.68)), 0.0, 1.0);
     if (finalAlpha < 0.004) discard;
 
     gl_FragColor = vec4(finalRgb, finalAlpha);
