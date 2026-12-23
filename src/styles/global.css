@@ -286,6 +286,8 @@ body,
 
 .hud-layer.hud-hidden {
   opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .hud-layer.hud-hidden .hud-interactive {
@@ -1104,6 +1106,78 @@ body,
   pointer-events: none;
 }
 
+.toolbar-sound-btn.active {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+/* LIGO Strain Oscilloscope Card (Binary BH Mode) */
+.ligo-strain-card {
+  position: absolute;
+  left: 14px;
+  bottom: 102px;
+  width: 234px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 15;
+}
+
+.ligo-strain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ligo-strain-title {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.ligo-sound-tag {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.ligo-sound-tag.live {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.ligo-strain-svg {
+  width: 100%;
+  height: 36px;
+  display: block;
+}
+
+.ligo-strain-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.ligo-strain-meta strong {
+  color: var(--text-primary);
+}
+
 /* Modal & Recovery Overlay */
 .modal-backdrop {
   position: fixed;
@@ -1214,6 +1288,18 @@ body,
   .toolbar-lab-btn {
     padding: 0 7px;
     gap: 4px;
+  }
+
+  .ligo-strain-card {
+    left: 8px;
+    top: 76px;
+    bottom: auto;
+    width: 178px;
+    padding: 6px 8px;
+  }
+
+  .ligo-strain-svg {
+    height: 28px;
   }
 
   .toolbar-lab-btn .hud-btn-label {
