@@ -302,13 +302,13 @@ function populateGalaxyStars(
         size = rng.range(2.8, 5.2);
         bright = rng.range(0.08, 0.18);
       } else {
-        // Primary: sapphire-blue arms; Companion: warmer gold-ivory inner disk + cool cyan outer spurs
+        // Primary: vivid sapphire-blue arms; Companion: golden-amber disk rimmed with crisp ice-blue spurs
         temp =
           coreIndex === 0
-            ? lerp(rng.range(4200, 6800), rng.range(11000, 24000), Math.pow(rNorm, 0.65))
-            : lerp(rng.range(3600, 5400), rng.range(8800, 17500), Math.pow(rNorm, 0.75));
-        size = rng.range(0.60, 1.55) + lumTail * 0.65;
-        bright = lerp(0.22, 0.95, lumTail) * (inArm ? 1.05 : 0.62);
+            ? lerp(rng.range(4800, 7400), rng.range(13000, 27000), Math.pow(rNorm, 0.58))
+            : lerp(rng.range(3300, 4800), rng.range(7200, 12500), Math.pow(rNorm, 0.82));
+        size = rng.range(0.55, 1.35) + lumTail * 0.55;
+        bright = lerp(0.18, 0.78, lumTail) * (inArm ? 1.02 : 0.56);
       }
     }
 
@@ -325,8 +325,8 @@ function populateGalaxyStars(
 
     const [cr, cg, cb] =
       kind === 2
-        ? srgbToLinearColor([1.0, rng.range(0.16, 0.34), rng.range(0.46, 0.70)])
-        : temperatureToLinearColor(temp, 1.28);
+        ? srgbToLinearColor([1.0, rng.range(0.14, 0.30), rng.range(0.44, 0.68)])
+        : temperatureToLinearColor(temp, 1.40);
     state.colors[o3] = cr;
     state.colors[o3 + 1] = cg;
     state.colors[o3 + 2] = cb;
