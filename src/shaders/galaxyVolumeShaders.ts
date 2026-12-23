@@ -28,12 +28,18 @@ export const DISK_DUST_COMMON_GLSL = /* glsl */ `
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
   }
 
-  // Fast 2-octave ridged filamentary 2D noise (3x faster than 3-oct FBM + sharper veins)
+  // High-frequency domain-warped 2D ridged filaments (sharp dark obsidian dust lanes & JWST MIRI webs)
   float ridgedDust2(vec2 p) {
-    float n1 = 1.0 - abs(noise2Dust(p) * 2.0 - 1.0);
-    vec2 p2 = vec2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80) * 2.18 + vec2(7.1, 15.9);
+    vec2 warp = vec2(noise2Dust(p * 0.65 + vec2(3.7, -2.1)), noise2Dust(p * 0.65 + vec2(-5.2, 4.9))) - 0.5;
+    vec2 pw = p + warp * 0.85;
+    float n1 = 1.0 - abs(noise2Dust(pw) * 2.0 - 1.0);
+    vec2 p2 = vec2(pw.x * 0.80 - pw.y * 0.60, pw.x * 0.60 + pw.y * 0.80) * 2.35 + vec2(7.1, 15.9);
     float n2 = 1.0 - abs(noise2Dust(p2) * 2.0 - 1.0);
-    return n1 * n1 * 0.64 + n2 * n2 * 0.36;
+    vec2 p3 = vec2(pw.x * 0.60 + pw.y * 0.80, -pw.x * 0.80 + pw.y * 0.60) * 4.65 + vec2(-11.3, 6.4);
+    float n3 = 1.0 - abs(noise2Dust(p3) * 2.0 - 1.0);
+    float r1 = n1 * n1 * n1;
+    float r2 = n2 * n2;
+    return clamp(r1 * 0.46 + r2 * 0.36 + n3 * n3 * 0.18, 0.0, 1.0);
   }
 
   // Unwind XZ into co-rotating spiral coordinates (C-infinity smooth, zero +-pi seam)
@@ -458,27 +464,28 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           float opticalDustSuppress = mix(1.0 / (1.0 + dust2D * 1.35), 1.0, effectiveIr);
           vec3 armTint = mix(uArmColor, uArmColor * vec3(0.86, 0.96, 1.12), (1.0 - effectiveIr) * 0.65);
           vec3 diskCol = mix(uCoreColor * vec3(1.0, 0.85, 0.65), armTint, smoothstep(0.14, 0.56, rNorm));
-          vec3 irDiskCol = mix(vec3(0.95, 0.42, 0.14), vec3(0.75, 0.84, 1.0), smoothstep(0.20, 0.72, rNorm) * 0.55);
+          vec3 irDiskCol = mix(vec3(0.88, 0.36, 0.10), vec3(0.62, 0.78, 1.0), smoothstep(0.20, 0.72, rNorm) * 0.55);
           diskCol = mix(diskCol, irDiskCol, effectiveIr * 0.65);
-          emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.026 + 0.036 * uNebulaIntensity);
+          emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.020 + 0.030 * uNebulaIntensity);
 
           // Optical: localized H-alpha crimson-magenta knots; JWST Mid-IR: ionized star-forming hot spots
-          vec3 hiiCol = mix(vec3(1.0, 0.06, 0.28), vec3(1.0, 0.46, 0.14), effectiveIr);
+          vec3 hiiCol = mix(vec3(1.0, 0.05, 0.26), vec3(1.0, 0.44, 0.12), effectiveIr);
           emit += hiiCol * hiiSignal * opticalDustSuppress * 0.088 * uNebulaIntensity;
 
-          // JWST Mid-IR PAH emission + Optical forward-scattered dust rim illumination
+          // JWST Mid-IR PAH skeleton webs + Optical forward-scattered dust rim illumination
           if (dust2D > 1e-4) {
             if (effectiveIr < 0.995) {
-              // Warm bulge & spiral starlight scattering softly along translucent rims of dark dust veins
-              float rimEdge = smoothstep(0.12, 0.95, dust2D) * exp(-dust2D * 0.58);
-              float coreLit = exp(-rNorm * 2.35) * 0.75 + 0.25 * armWave;
-              vec3 rimTint = mix(vec3(0.45, 0.62, 0.95), vec3(1.0, 0.60, 0.28), exp(-rNorm * 2.1));
-              emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.044;
+              // Crisp starlight rimming along edges of velvety obsidian dust veins
+              float rimEdge = smoothstep(0.16, 1.05, dust2D) * exp(-dust2D * 0.72);
+              float coreLit = exp(-rNorm * 2.45) * 0.68 + 0.24 * armWave;
+              vec3 rimTint = mix(vec3(0.42, 0.60, 0.95), vec3(1.0, 0.58, 0.24), exp(-rNorm * 2.1));
+              emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.036;
             }
             if (effectiveIr > 0.005) {
-              float pahFil = pow(clamp(dust2D * 0.62, 0.0, 1.6), 1.24);
-              vec3 pahCol = mix(vec3(0.74, 0.032, 0.005), vec3(1.0, 0.32, 0.024), clamp(pahFil * 0.70, 0.0, 1.0));
-              float pahGain = isSombrero ? 0.155 : 0.115;
+              // High-contrast MIRI spiderweb PAH skeletons (dark cavities between incandescent fiery filaments)
+              float pahFil = pow(clamp(dust2D * 0.74, 0.0, 1.8), 1.72);
+              vec3 pahCol = mix(vec3(0.62, 0.024, 0.004), vec3(1.0, 0.34, 0.022), clamp(pahFil * 0.72, 0.0, 1.0));
+              float pahGain = isSombrero ? 0.145 : 0.118;
               emit += pahCol * pahFil * vertDust * uDustOpacity * effectiveIr * pahGain;
             }
 
