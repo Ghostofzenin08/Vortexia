@@ -8,6 +8,7 @@ import {
   tierFromStarCount,
 } from '../physics/presets';
 import type {
+  CosmosScenarioId,
   DirectorRailId,
   GalaxyConfig,
   QualityTier,
@@ -20,6 +21,15 @@ import { RotationCurvePlot } from './RotationCurvePlot';
 interface AstrophysicsLabProps {
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
+  cosmosScenario: CosmosScenarioId;
+  cosmosSettings: {
+    throatRadius: number;
+    wormholeLensing: number;
+    wormholeShowHalo: boolean;
+    bhMassRatio: number;
+    bhSpeed: number;
+    bhDiskIntensity: number;
+  };
   config: GalaxyConfig;
   subscribeTelemetry: (listener: () => void) => () => void;
   getTelemetrySnapshot: () => SimTelemetry;
@@ -32,6 +42,11 @@ interface AstrophysicsLabProps {
   rogueArmed: boolean;
   autoQuality: boolean;
   onUpdateConfig: (partial: Partial<GalaxyConfig>, rebuild: boolean) => void;
+  onUpdateCosmosSettings: (partial: Partial<AstrophysicsLabProps['cosmosSettings']>) => void;
+  onSelectCosmosScenario: (scenario: CosmosScenarioId) => void;
+  onTraverseWormhole: () => void;
+  onToggleWormholeSide: () => void;
+  onRestartBhMerger: (jumpToPlunge?: boolean) => void;
   onSetAutoQuality: (enabled: boolean) => void;
   onSelectQualityTier: (tier: QualityTier) => void;
   onToggleGlow: () => void;
@@ -85,6 +100,8 @@ const SliderControl: React.FC<SliderControlProps> = ({
 export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   mode,
   mergerScenario,
+  cosmosScenario,
+  cosmosSettings,
   config,
   subscribeTelemetry,
   getTelemetrySnapshot,
@@ -97,6 +114,11 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   rogueArmed,
   autoQuality,
   onUpdateConfig,
+  onUpdateCosmosSettings,
+  onSelectCosmosScenario,
+  onTraverseWormhole,
+  onToggleWormholeSide,
+  onRestartBhMerger,
   onSetAutoQuality,
   onSelectQualityTier,
   onToggleGlow,
@@ -155,35 +177,160 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
       </div>
 
       <div className="lab-scroll">
-        {/* Rotation Curve & Potential */}
-        <section className="lab-section">
-          <div className="lab-section-title">Gravitational Potential (Hernquist + MN + NFW)</div>
-          <RotationCurvePlot
-            darkMatterHalo={config.darkMatterHalo}
-            blackHoleMass={config.blackHoleMass}
-          />
-          <SliderControl
-            label="NFW Dark Matter Halo"
-            value={config.darkMatterHalo}
-            displayValue={`${config.darkMatterHalo.toFixed(2)}×`}
-            min={0}
-            max={1.5}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ darkMatterHalo: v }, mode === 'observatory')}
-          />
-          <SliderControl
-            label="Time Scale"
-            value={config.rotationSpeed}
-            displayValue={`${config.rotationSpeed.toFixed(2)}×`}
-            min={0}
-            max={3.5}
-            step={0.05}
-            onChange={(v) => onUpdateConfig({ rotationSpeed: v }, false)}
-          />
-        </section>
+        {/* Rotation Curve & Potential (Observatory + Merger) */}
+        {mode !== 'cosmos' && (
+          <section className="lab-section">
+            <div className="lab-section-title">Gravitational Potential (Hernquist + MN + NFW)</div>
+            <RotationCurvePlot
+              darkMatterHalo={config.darkMatterHalo}
+              blackHoleMass={config.blackHoleMass}
+            />
+            <SliderControl
+              label="NFW Dark Matter Halo"
+              value={config.darkMatterHalo}
+              displayValue={`${config.darkMatterHalo.toFixed(2)}×`}
+              min={0}
+              max={1.5}
+              step={0.05}
+              onChange={(v) => onUpdateConfig({ darkMatterHalo: v }, mode === 'observatory')}
+            />
+            <SliderControl
+              label="Time Scale"
+              value={config.rotationSpeed}
+              displayValue={`${config.rotationSpeed.toFixed(2)}×`}
+              min={0}
+              max={3.5}
+              step={0.05}
+              onChange={(v) => onUpdateConfig({ rotationSpeed: v }, false)}
+            />
+          </section>
+        )}
+
+        {/* Cosmos Phenomena Controls */}
+        {mode === 'cosmos' && (
+          <section className="lab-section">
+            <div className="lab-section-title">Relativistic Phenomena</div>
+            <div className="btn-row-2">
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'wormhole' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('wormhole')}
+              >
+                Wormhole
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'bh-merger' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('bh-merger')}
+              >
+                Binary BH Merger
+              </button>
+            </div>
+
+            {cosmosScenario === 'wormhole' ? (
+              <>
+                <SliderControl
+                  label="Throat Radius b₀"
+                  value={cosmosSettings.throatRadius}
+                  displayValue={`${cosmosSettings.throatRadius.toFixed(2)}`}
+                  min={1.8}
+                  max={5.2}
+                  step={0.1}
+                  onChange={(v) => onUpdateCosmosSettings({ throatRadius: v })}
+                />
+                <SliderControl
+                  label="Lensing Deflection"
+                  value={cosmosSettings.wormholeLensing}
+                  displayValue={`${cosmosSettings.wormholeLensing.toFixed(2)}×`}
+                  min={0.4}
+                  max={1.6}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ wormholeLensing: v })}
+                />
+                <button
+                  type="button"
+                  className={`toggle-pill ${cosmosSettings.wormholeShowHalo ? 'active' : ''}`}
+                  onClick={() =>
+                    onUpdateCosmosSettings({
+                      wormholeShowHalo: !cosmosSettings.wormholeShowHalo,
+                    })
+                  }
+                  style={{ width: '100%' }}
+                >
+                  <span>Exotic Throat Shimmer</span>
+                  <span className="toggle-dot" />
+                </button>
+                <div className="btn-row-2">
+                  <button type="button" className="seg-btn active" onClick={onTraverseWormhole}>
+                    Traverse Portal
+                  </button>
+                  <button type="button" className="seg-btn" onClick={onToggleWormholeSide}>
+                    {`Universe ${telemetry.wormholeSide > 0 ? 'A → B' : 'B → A'}`}
+                  </button>
+                </div>
+                <p className="lab-note">
+                  Integrates null geodesics across the Morris–Thorne metric r(l) = √(b₀² + l²).
+                  Rays inside impact radius b₀ cross l = 0 seamlessly into Universe B.
+                </p>
+              </>
+            ) : (
+              <>
+                <SliderControl
+                  label="Mass Ratio q (m₂ / m₁)"
+                  value={cosmosSettings.bhMassRatio}
+                  displayValue={`${cosmosSettings.bhMassRatio.toFixed(2)}`}
+                  min={0.25}
+                  max={1.0}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ bhMassRatio: v })}
+                />
+                <SliderControl
+                  label="Inspiral Speed"
+                  value={cosmosSettings.bhSpeed}
+                  displayValue={`${cosmosSettings.bhSpeed.toFixed(2)}×`}
+                  min={0.4}
+                  max={2.4}
+                  step={0.1}
+                  onChange={(v) => onUpdateCosmosSettings({ bhSpeed: v })}
+                />
+                <SliderControl
+                  label="Circumbinary Plasma"
+                  value={cosmosSettings.bhDiskIntensity}
+                  displayValue={`${cosmosSettings.bhDiskIntensity.toFixed(2)}×`}
+                  min={0.3}
+                  max={2.0}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ bhDiskIntensity: v })}
+                />
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={() => onRestartBhMerger(true)}
+                  >
+                    Jump to Merger
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={() => onRestartBhMerger(false)}
+                  >
+                    Restart Inspiral
+                  </button>
+                </div>
+                <p className="lab-note">
+                  Analytic Peters–Mathews quadrupole orbital decay a(t) ∝ (1 − t/τ)^(1/4)
+                  feeding a dual-center null-geodesic raymarcher and ringdown GW strain
+                  waves (Phase: {telemetry.bhMergerPhase}, Sep: {telemetry.bhSeparationRs.toFixed(1)} R_s).
+                </p>
+              </>
+            )}
+          </section>
+        )}
 
         {/* Spectral Filter (Hubble Optical <-> JWST Infrared) */}
-        <section className="lab-section">
+        {mode !== 'cosmos' && (
+          <section className="lab-section">
           <div className="lab-section-title">Spectral Filter (Hubble ↔ JWST)</div>
           <div className="btn-row">
             {[
@@ -215,6 +362,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
             penetrates dust to ignite fiery PAH filaments and 6-point hexagonal spikes.
           </p>
         </section>
+        )}
 
         {/* Merger Sandbox Controls */}
         {mode === 'merger' && (
