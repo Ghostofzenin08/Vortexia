@@ -503,3 +503,191 @@ export const BINARY_BH_FRAGMENT_SHADER = /* glsl */ `
     gl_FragColor = vec4(finalRgb, finalAlpha);
   }
 `;
+
+export const COSMIC_VOID_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aBrightness;
+  attribute float aIsVoid;
+
+  uniform float uPixelRatio;
+  uniform float uLambda;
+  uniform float uTime;
+  uniform float uVoidDepth;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    float r = max(length(position), 0.1);
+    // Accelerated Dark Energy expansion: underdense void boundary stretches mildly faster than bound clusters
+    float expansionBoost = mix(0.08, 0.24, smoothstep(14.0, 38.0, r));
+    float cycle = sin(uTime * 0.22) * 0.5 + 0.5;
+    float scale = 1.0 + uLambda * expansionBoost * cycle;
+    vec3 pos = position * scale;
+
+    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+
+    float dist = max(-mvPos.z, 1.2);
+    // Subtle cosmological redshift tint on high-distance web clusters
+    float redshift = smoothstep(22.0, 72.0, r) * (0.12 + 0.25 * uLambda);
+    vColor = mix(aColor, vec3(1.0, 0.42, 0.24), clamp(redshift, 0.0, 0.55));
+
+    float depthDim = aIsVoid > 0.5 ? mix(1.0, 0.28, clamp(uVoidDepth, 0.0, 1.0)) : 1.0;
+    float distAtten = clamp(1.25 - dist / 240.0, 0.32, 1.25);
+    vAlpha = aBrightness * depthDim * distAtten;
+
+    gl_PointSize = clamp(aSize * uPixelRatio * (128.0 / dist), 1.4, 22.0);
+  }
+`;
+
+export const COSMIC_VOID_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float core = exp(-d * d * 42.0);
+    float halo = exp(-d * d * 10.5) * 0.42;
+    float intensity = (core * 1.45 + halo) * smoothstep(0.5, 0.14, d) * vAlpha;
+    vec3 col = mix(vColor, vec3(1.0), smoothstep(0.65, 1.0, core) * 0.22);
+
+    gl_FragColor = vec4(col * min(intensity, 2.0), clamp(intensity, 0.0, 1.0));
+  }
+`;
+
+export const TDE_STAR_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aHeat;
+
+  uniform float uPixelRatio;
+  uniform float uSchwarzschildR;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+
+    float dist = max(-mvPos.z, 1.2);
+    // Analytical event-horizon shadow occlusion for debris streams passing behind the BH
+    vec3 ray = position - cameraPosition;
+    float rayLen = max(length(ray), 1e-4);
+    vec3 dir = ray / rayLen;
+    float tClosest = dot(-cameraPosition, dir);
+    float shadowOcc = 1.0;
+    if (tClosest > 0.0 && tClosest < rayLen) {
+      float impactR = length(cameraPosition + dir * tClosest);
+      shadowOcc = smoothstep(uSchwarzschildR * 2.38, uSchwarzschildR * 2.74, impactR);
+    }
+
+    // Shock-heated pericenter stream surges toward dazzling Eddington blue-white flare
+    vec3 flareCol = mix(aColor, vec3(0.88, 0.94, 1.0), smoothstep(0.45, 1.0, aHeat) * 0.65);
+    vColor = flareCol;
+    vAlpha = (0.68 + 0.95 * aHeat) * shadowOcc;
+
+    gl_PointSize = clamp((aSize + aHeat * 1.25) * uPixelRatio * (68.0 / dist), 1.6, 18.0);
+  }
+`;
+
+export const TDE_STAR_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float core = exp(-d * d * 36.0);
+    float glow = exp(-d * d * 9.5) * 0.48;
+    float intensity = (core * 1.35 + glow) * smoothstep(0.5, 0.14, d) * vAlpha;
+    gl_FragColor = vec4(vColor * min(intensity, 2.2), clamp(intensity, 0.0, 1.0));
+  }
+`;
+
+export const TDE_BH_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform samplerCube uSkyCube;
+  uniform float uSchwarzschildR;
+  uniform float uBoundRadius;
+  uniform float uMaxSteps;
+
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 ro = cameraPosition;
+    vec3 rd = normalize(vWorldPos - cameraPosition);
+
+    float rBound = max(uBoundRadius, 5.5);
+    float rs = max(uSchwarzschildR, 0.4);
+    float b = dot(ro, rd);
+    float c = dot(ro, ro) - rBound * rBound;
+    float disc = b * b - c;
+    if (disc <= 0.0) discard;
+
+    float sqrtDisc = sqrt(disc);
+    float tEnter = max(-b - sqrtDisc, 0.0);
+    float tExit = -b + sqrtDisc;
+    if (tExit <= tEnter) discard;
+
+    vec3 p = ro + rd * tEnter;
+    vec3 dir = rd;
+    int steps = int(clamp(uMaxSteps, 28.0, 44.0));
+    float farStepMin = max((tExit - tEnter) / float(steps) * 1.5, 0.35);
+
+    bool captured = false;
+    float minRatio = 99.0;
+
+    for (int i = 0; i < 44; i++) {
+      if (i >= steps) break;
+      float r2 = dot(p, p) + 1e-5;
+      float r = sqrt(r2);
+      float ratio = r / rs;
+      minRatio = min(minRatio, ratio);
+
+      if (ratio <= 1.04) {
+        captured = true;
+        break;
+      }
+
+      float ds = clamp((ratio < 2.4 ? 0.085 : 0.16) * r, 0.03, farStepMin);
+      float rdDot = dot(p, dir);
+      float perpSq = max(r2 - rdDot * rdDot, 0.0);
+      vec3 accel = -1.5 * rs * (perpSq / (r2 * r2 * r)) * p;
+
+      vec3 nextDir = normalize(dir + accel * ds);
+      p += 0.5 * (dir + nextDir) * ds;
+      dir = nextDir;
+
+      if (dot(p, p) > rBound * rBound * 1.02 && i > 2) break;
+    }
+
+    float rim = captured ? 0.0 : exp(-pow((minRatio - 1.50) / 0.16, 2.0)) * 1.15;
+    vec3 rimGlow = vec3(1.0, 0.62, 0.22) * rim;
+
+    vec3 outDir = normalize(dir);
+    float deflection = acos(clamp(dot(rd, outDir), -1.0, 1.0));
+    float boundRatio = length(cross(ro, rd)) / rBound;
+    float edgeFeather = smoothstep(1.0, 0.58, boundRatio);
+    float lensingWeight = captured ? 0.0 : smoothstep(0.03, 0.24, deflection) * edgeFeather;
+
+    vec3 skyCol = captured ? vec3(0.0) : textureCube(uSkyCube, outDir).rgb;
+    vec3 finalRgb = rimGlow + skyCol * lensingWeight;
+    float finalAlpha = captured ? 1.0 : clamp(max(lensingWeight, rim * 0.72), 0.0, 1.0);
+    if (finalAlpha < 0.004) discard;
+
+    gl_FragColor = vec4(finalRgb, finalAlpha);
+  }
+`;
