@@ -226,12 +226,12 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     int diskCrossings = 0;
 
     float uEscape = 1.0 / (rBoundRs * 1.02);
-    int maxStepCount = int(clamp(uMaxSteps, 58.0, 96.0));
+    int maxStepCount = int(clamp(uMaxSteps, 72.0, 96.0));
 
     for (int stepIdx = 0; stepIdx < 96; stepIdx++) {
       if (stepIdx >= maxStepCount) break;
 
-      float baseDPhi = mix(0.088, 0.028, clamp(u * 1.55, 0.0, 1.0));
+      float baseDPhi = mix(0.082, 0.032, clamp(u * 1.45, 0.0, 1.0));
       float dPhi = (stepIdx == 0) ? baseDPhi * firstJitter : baseDPhi;
       rk4Step(u, v, dPhi);
       phi += dPhi;
@@ -287,12 +287,12 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
       return;
     }
 
-    // Hair-fine razor-sharp incandescent Einstein photon ring strictly along r_photon = 1.5 R_s (u = 0.667)
+    // Smooth incandescent Einstein photon ring along r_photon = 1.5 R_s (u = 0.667) without sub-pixel sparkle
     float photonRim =
-      exp(-pow((uMax - 0.667) * 165.0, 2.0)) *
+      exp(-pow((uMax - 0.667) * 92.0, 2.0)) *
       smoothstep(3.2, 4.8, phi) *
       transmittance;
-    vec3 photonRingGlow = vec3(1.0, 0.72, 0.36) * photonRim * uDiskIntensity * 4.8;
+    vec3 photonRingGlow = vec3(1.0, 0.58, 0.22) * photonRim * uDiskIntensity * 4.4;
 
     // Compute exact deflected escape direction for background starfield lensing
     vec3 rHatEnd = cos(phi) * e1 + sin(phi) * e2;
