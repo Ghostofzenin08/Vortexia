@@ -356,7 +356,6 @@ export class VortexiaEngine {
   private warmupSeconds = 0;
   private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
-  private raymarchDprScale = 1.0;
   private lastTelemetryTimeMs = 0;
   private lastAudioTimeMs = 0;
   private lastLandmarksTimeMs = 0;
@@ -546,16 +545,17 @@ export class VortexiaEngine {
       void main() {
         vec2 centered = vUv - 0.5;
         float r2 = dot(centered, centered);
-        float ca = (0.0012 + uChromaticPulse * 0.0125) * r2;
-        vec2 offset = centered * ca;
-
         vec4 baseSample = texture2D(tDiffuse, vUv);
-        float rChan = texture2D(tDiffuse, clamp(vUv + offset, 0.001, 0.999)).r;
-        float bChan = texture2D(tDiffuse, clamp(vUv - offset, 0.001, 0.999)).b;
-        vec3 col = vec3(rChan, baseSample.g, bChan);
+        vec3 col = baseSample.rgb;
+        if (uChromaticPulse > 0.005) {
+          vec2 offset = centered * (uChromaticPulse * 0.0095 * r2);
+          float rChan = texture2D(tDiffuse, clamp(vUv + offset, 0.001, 0.999)).r;
+          float bChan = texture2D(tDiffuse, clamp(vUv - offset, 0.001, 0.999)).b;
+          col = vec3(rChan, baseSample.g, bChan);
+        }
 
-        // Subtle ~11% cinematic radial vignette
-        col *= 1.0 - smoothstep(0.26, 0.88, r2) * 0.115;
+        // Subtle ~10% cinematic radial vignette
+        col *= 1.0 - smoothstep(0.30, 0.90, r2) * 0.10;
 
         gl_FragColor = vec4(col, baseSample.a);
 
@@ -1368,7 +1368,7 @@ export class VortexiaEngine {
           uSkyCube: { value: this.skyCubeRT?.texture ?? null },
           uSchwarzschildR: { value: 1.05 * this.tdeBhMass },
           uBoundRadius: { value: 9.0 },
-          uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 32.0 : 42.0 },
+          uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 36.0 : 48.0 },
           uTime: { value: this.visualTime },
           uFlareProgress: { value: 0.0 },
         },
@@ -1498,7 +1498,7 @@ export class VortexiaEngine {
         uContactFlash: { value: 0.0 },
         uDiskIntensity: { value: this.binaryBhDiskIntensity },
         uBoundRadius: { value: 26.0 },
-        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 34.0 : 42.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 68.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -2180,9 +2180,9 @@ export class VortexiaEngine {
 
   private getBlackHoleMaxSteps(): number {
     const tier = tierFromStarCount(this.config.starCount);
-    if (tier === 'eco') return 60.0;
-    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 74.0;
-    return 92.0;
+    if (tier === 'eco') return 76.0;
+    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 84.0;
+    return 96.0;
   }
 
   public setAutoQualityEnabled(enabled: boolean): void {
@@ -2523,16 +2523,7 @@ export class VortexiaEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    const isHeavyRaymarch =
-      this.mode === 'cosmos' &&
-      (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'wormhole');
-    const baseDpr = isHeavyRaymarch
-      ? Math.min(this.capabilities.cappedPixelRatio, 1.15)
-      : this.capabilities.cappedPixelRatio;
-    const scale = isHeavyRaymarch
-      ? Math.min(this.adaptiveResolutionScale, this.raymarchDprScale)
-      : this.adaptiveResolutionScale;
-    const pixelRatio = Math.max(isHeavyRaymarch ? 0.72 : 0.55, baseDpr * scale);
+    const pixelRatio = Math.max(0.65, this.capabilities.cappedPixelRatio * this.adaptiveResolutionScale);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -2655,30 +2646,18 @@ export class VortexiaEngine {
       this.fpsSamples = 0;
       this.fpsAccumulator = 0;
 
-      const isHeavyRaymarch =
-        this.mode === 'cosmos' &&
-        (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'wormhole');
-      const fpsFloor = isHeavyRaymarch ? 50 : 32;
-
       if (
         this.warmupSeconds >= 1.4 &&
         !this.paused &&
         !document.hidden &&
         this.currentFps > 0 &&
-        this.currentFps < fpsFloor
+        this.currentFps < 28
       ) {
         this.lowFpsSeconds++;
         const currentTier = tierFromStarCount(this.config.starCount);
-        const severeLag = this.currentFps < 20;
+        const severeLag = this.currentFps < 18;
 
-        if (isHeavyRaymarch && this.lowFpsSeconds >= 1 && this.raymarchDprScale > 0.74) {
-          this.lowFpsSeconds = 0;
-          this.raymarchDprScale = Math.max(
-            0.74,
-            Number((this.raymarchDprScale - (this.currentFps < 38 ? 0.16 : 0.10)).toFixed(2))
-          );
-          this.handleResize();
-        } else if (
+        if (
           this.autoQuality &&
           this.mode === 'observatory' &&
           this.lowFpsSeconds >= 2 &&
@@ -2951,7 +2930,7 @@ export class VortexiaEngine {
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
           ? this.cosmosScenario === 'bh-merger'
-            ? Math.min(this.config.bloomStrength, 0.34)
+            ? Math.min(this.config.bloomStrength, 0.24)
             : this.cosmosScenario === 'tde'
               ? Math.min(this.config.bloomStrength, 0.44)
               : Math.min(this.config.bloomStrength, 0.58)
@@ -2974,14 +2953,14 @@ export class VortexiaEngine {
     }
 
     if (this.mode === 'cosmos') {
-      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 34.0 : 42.0;
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 52.0 : 68.0;
       setUniform(this.wormholeMat, 'uTime', this.visualTime);
-      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 30.0 : 44.0);
+      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 34.0 : 48.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
       setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
       setUniform(this.cosmicVoidMat, 'uTime', this.visualTime);
       setUniform(this.cosmicVoidFilamentMat, 'uTime', this.visualTime);
-      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 28.0 : 38.0);
+      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 36.0 : 48.0);
       setUniform(this.tdeBhMat, 'uTime', this.visualTime);
       setUniform(this.tdePlungeStarMat, 'uTime', this.visualTime);
       if (this.tdeState) {
