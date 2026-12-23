@@ -14,6 +14,7 @@ export interface BinaryBhState {
   gwWavePhase: number;
   gwWaveRadius: number;
   gwChirpFactor: number;
+  contactFlash: number;
 }
 
 /**
@@ -71,6 +72,7 @@ export function computeBinaryBhMergerState(
       gwWavePhase: phaseAngle * 2.0,
       gwWaveRadius: 6.0 + t * 3.8,
       gwChirpFactor: Number(chirp.toFixed(2)),
+      contactFlash: 0,
     };
   }
 
@@ -90,6 +92,7 @@ export function computeBinaryBhMergerState(
     const mergeBlend = Math.pow(smoothP, 1.35);
     const rs0 = rsTotal * (f1 * (1 - mergeBlend) + 0.94 * mergeBlend);
     const rs1 = rsTotal * f0 * (1 - mergeBlend);
+    const preContactFlash = p > 0.84 ? Math.pow((p - 0.84) / 0.16, 2.0) : 0;
 
     return {
       core0Pos: [r0 * cosA, 0, r0 * sinA],
@@ -104,12 +107,15 @@ export function computeBinaryBhMergerState(
       gwWavePhase: phaseAngle * 2.0,
       gwWaveRadius: 8.5 + (t - inspiralDuration) * 8.5,
       gwChirpFactor: Number((5.2 + smoothP * 1.6).toFixed(2)),
+      contactFlash: preContactFlash,
     };
   }
 
   const postT = t - (inspiralDuration + plungeDuration);
   const ringEnvelope = Math.exp(-postT * 0.16);
   const waveRadius = 9.0 + postT * 6.8;
+  // Crisp ~0.45s incandescent blue-white ringdown energy flash right at horizon contact
+  const contactFlash = postT < 0.75 ? Math.exp(-postT / 0.18) : 0;
 
   return {
     core0Pos: [0, 0, 0],
@@ -124,6 +130,7 @@ export function computeBinaryBhMergerState(
     gwWavePhase: postT * 5.2,
     gwWaveRadius: waveRadius,
     gwChirpFactor: Number((6.8 * ringEnvelope + 1.0 * (1 - ringEnvelope)).toFixed(2)),
+    contactFlash,
   };
 }
 
@@ -143,6 +150,10 @@ export interface CosmicVoidFieldData {
   filamentPositions: Float32Array;
   filamentColors: Float32Array;
   filamentVertexCount: number;
+  filamentRibbonPositions: Float32Array;
+  filamentRibbonColors: Float32Array;
+  filamentRibbonAcross: Float32Array;
+  filamentRibbonVertexCount: number;
 }
 
 export function generateCosmicVoidField(
@@ -300,11 +311,50 @@ export function generateCosmicVoidField(
     isVoidGalaxy[i] = inVoid;
   }
 
-  // Build luminous IllustrisTNG-style dark matter web filaments connecting cluster walls
+  // Build luminous IllustrisTNG-style translucent 3D crossed ribbon tendrils connecting supercluster hubs
   const subSegments = 5;
   const filamentPositions = new Float32Array(edges.length * subSegments * 6);
   const filamentColors = new Float32Array(edges.length * subSegments * 6);
+  // 2 crossed quads per subsegment = 4 triangles = 12 vertices per subsegment
+  const ribbonVertsPerSeg = 12;
+  const totalRibbonVerts = edges.length * subSegments * ribbonVertsPerSeg;
+  const filamentRibbonPositions = new Float32Array(totalRibbonVerts * 3);
+  const filamentRibbonColors = new Float32Array(totalRibbonVerts * 3);
+  const filamentRibbonAcross = new Float32Array(totalRibbonVerts);
   let fCursor = 0;
+  let rPosCursor = 0;
+  let rColCursor = 0;
+  let rAcrossCursor = 0;
+
+  const pushRibbonTri = (
+    ax: number, ay: number, az: number, ca: [number, number, number], aa: number,
+    bx: number, by: number, bz: number, cb: [number, number, number], ab: number,
+    cx: number, cy: number, cz: number, cc: [number, number, number], ac: number
+  ) => {
+    filamentRibbonPositions[rPosCursor++] = ax;
+    filamentRibbonPositions[rPosCursor++] = ay;
+    filamentRibbonPositions[rPosCursor++] = az;
+    filamentRibbonPositions[rPosCursor++] = bx;
+    filamentRibbonPositions[rPosCursor++] = by;
+    filamentRibbonPositions[rPosCursor++] = bz;
+    filamentRibbonPositions[rPosCursor++] = cx;
+    filamentRibbonPositions[rPosCursor++] = cy;
+    filamentRibbonPositions[rPosCursor++] = cz;
+
+    filamentRibbonColors[rColCursor++] = ca[0];
+    filamentRibbonColors[rColCursor++] = ca[1];
+    filamentRibbonColors[rColCursor++] = ca[2];
+    filamentRibbonColors[rColCursor++] = cb[0];
+    filamentRibbonColors[rColCursor++] = cb[1];
+    filamentRibbonColors[rColCursor++] = cb[2];
+    filamentRibbonColors[rColCursor++] = cc[0];
+    filamentRibbonColors[rColCursor++] = cc[1];
+    filamentRibbonColors[rColCursor++] = cc[2];
+
+    filamentRibbonAcross[rAcrossCursor++] = aa;
+    filamentRibbonAcross[rAcrossCursor++] = ab;
+    filamentRibbonAcross[rAcrossCursor++] = ac;
+  };
 
   for (let e = 0; e < edges.length; e++) {
     const edge = edges[e]!;
@@ -314,7 +364,6 @@ export function generateCosmicVoidField(
     const midY = 0.5 * (a[1] + b[1]);
     const midZ = 0.5 * (a[2] + b[2]);
     const midR = Math.max(Math.hypot(midX, midY, midZ), 0.1);
-    // Arch filaments gently around the void sphere cavity
     const archScale = Math.max(1.06, (COSMIC_VOID_RADIUS * 1.18) / midR);
     const ctrlX = midX * archScale;
     const ctrlY = midY * archScale;
@@ -334,9 +383,19 @@ export function generateCosmicVoidField(
       const y1 = omt1 * omt1 * a[1] + 2 * omt1 * t1 * ctrlY + t1 * t1 * b[1];
       const z1 = omt1 * omt1 * a[2] + 2 * omt1 * t1 * ctrlZ + t1 * t1 * b[2];
 
-      // Golden supercluster nodes -> electric-violet cosmic-web tendrils at midpoint
-      const node0 = Math.pow(Math.abs(2 * t0 - 1), 1.5);
-      const node1 = Math.pow(Math.abs(2 * t1 - 1), 1.5);
+      // Warm amber-gold supercluster hubs -> electric indigo-violet cosmic-web bridges
+      const node0 = Math.pow(Math.abs(2 * t0 - 1), 1.45);
+      const node1 = Math.pow(Math.abs(2 * t1 - 1), 1.45);
+      const col0: [number, number, number] = [
+        0.44 + 0.56 * node0,
+        0.28 + 0.42 * node0,
+        1.0 - 0.72 * node0,
+      ];
+      const col1: [number, number, number] = [
+        0.44 + 0.56 * node1,
+        0.28 + 0.42 * node1,
+        1.0 - 0.72 * node1,
+      ];
 
       filamentPositions[fCursor] = x0;
       filamentPositions[fCursor + 1] = y0;
@@ -345,13 +404,63 @@ export function generateCosmicVoidField(
       filamentPositions[fCursor + 4] = y1;
       filamentPositions[fCursor + 5] = z1;
 
-      filamentColors[fCursor] = 0.56 + 0.44 * node0;
-      filamentColors[fCursor + 1] = 0.34 + 0.36 * node0;
-      filamentColors[fCursor + 2] = 1.0 - 0.68 * node0;
-      filamentColors[fCursor + 3] = 0.56 + 0.44 * node1;
-      filamentColors[fCursor + 4] = 0.34 + 0.36 * node1;
-      filamentColors[fCursor + 5] = 1.0 - 0.68 * node1;
+      filamentColors[fCursor] = col0[0];
+      filamentColors[fCursor + 1] = col0[1];
+      filamentColors[fCursor + 2] = col0[2];
+      filamentColors[fCursor + 3] = col1[0];
+      filamentColors[fCursor + 4] = col1[1];
+      filamentColors[fCursor + 5] = col1[2];
       fCursor += 6;
+
+      // Orthogonal basis for 2 crossed translucent volumetric ribbons
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const dz = z1 - z0;
+      const segLen = Math.max(Math.hypot(dx, dy, dz), 1e-4);
+      const tx = dx / segLen;
+      const ty = dy / segLen;
+      const tz = dz / segLen;
+      const ux = Math.abs(ty) < 0.88 ? 0 : 1;
+      const uy = Math.abs(ty) < 0.88 ? 1 : 0;
+      const uz = 0;
+      // sideA = normalize(t x u)
+      let sAx = ty * uz - tz * uy;
+      let sAy = tz * ux - tx * uz;
+      let sAz = tx * uy - ty * ux;
+      const sALen = Math.max(Math.hypot(sAx, sAy, sAz), 1e-4);
+      sAx /= sALen;
+      sAy /= sALen;
+      sAz /= sALen;
+      // sideB = t x sideA
+      const sBx = ty * sAz - tz * sAy;
+      const sBy = tz * sAx - tx * sAz;
+      const sBz = tx * sAy - ty * sAx;
+
+      const w0 = 0.82 + 0.78 * node0;
+      const w1 = 0.82 + 0.78 * node1;
+
+      // Ribbon plane A
+      pushRibbonTri(
+        x0 - sAx * w0, y0 - sAy * w0, z0 - sAz * w0, col0, -1,
+        x0 + sAx * w0, y0 + sAy * w0, z0 + sAz * w0, col0, 1,
+        x1 + sAx * w1, y1 + sAy * w1, z1 + sAz * w1, col1, 1
+      );
+      pushRibbonTri(
+        x0 - sAx * w0, y0 - sAy * w0, z0 - sAz * w0, col0, -1,
+        x1 + sAx * w1, y1 + sAy * w1, z1 + sAz * w1, col1, 1,
+        x1 - sAx * w1, y1 - sAy * w1, z1 - sAz * w1, col1, -1
+      );
+      // Ribbon plane B (perpendicular so volume reads from any orbit angle)
+      pushRibbonTri(
+        x0 - sBx * w0, y0 - sBy * w0, z0 - sBz * w0, col0, -1,
+        x0 + sBx * w0, y0 + sBy * w0, z0 + sBz * w0, col0, 1,
+        x1 + sBx * w1, y1 + sBy * w1, z1 + sBz * w1, col1, 1
+      );
+      pushRibbonTri(
+        x0 - sBx * w0, y0 - sBy * w0, z0 - sBz * w0, col0, -1,
+        x1 + sBx * w1, y1 + sBy * w1, z1 + sBz * w1, col1, 1,
+        x1 - sBx * w1, y1 - sBy * w1, z1 - sBz * w1, col1, -1
+      );
     }
   }
 
@@ -366,6 +475,10 @@ export function generateCosmicVoidField(
     filamentPositions,
     filamentColors,
     filamentVertexCount: edges.length * subSegments * 2,
+    filamentRibbonPositions,
+    filamentRibbonColors,
+    filamentRibbonAcross,
+    filamentRibbonVertexCount: totalRibbonVerts,
   };
 }
 
@@ -384,6 +497,8 @@ export interface TdeSimulationState {
   colors: Float32Array;
   sizes: Float32Array;
   heatValues: Float32Array;
+  /** 1 = bound infalling accretion river (~55%), 0 = unbound escaping tail (~45%) */
+  isBound: Uint8Array;
   phase: TdePhaseId;
   stretchRatio: number;
   disrupted: boolean;
@@ -395,7 +510,7 @@ export function createTdeSimulation(options?: {
   impactFactor?: number;
   seed?: number;
 }): TdeSimulationState {
-  const count = options?.particleCount ?? 15_000;
+  const count = options?.particleCount ?? 11_000;
   const bhMass = Math.max(0.5, Math.min(2.2, options?.bhMass ?? 1.0));
   const schwarzschildR = 1.05 * bhMass;
   // Hills tidal disruption radius R_t scales cleanly with (M_BH)^(1/3)
@@ -408,50 +523,65 @@ export function createTdeSimulation(options?: {
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
   const heatValues = new Float32Array(count);
+  const isBound = new Uint8Array(count);
 
   // Start grazing-plunge star on an infalling trajectory with L > L_mb (~45.4) so it rips apart around r_p ~ 3.6 R_s
-  const startPos: [number, number, number] = [14.2, 0.8, 7.2 * impact];
-  const zTangent = 2.4 * (0.75 + 0.35 * impact);
-  const startVel: [number, number, number] = [-3.65, -0.16, zTangent];
-  const starRadius = 1.48;
-  const gEff = 280.0 * bhMass;
+  const startPos: [number, number, number] = [14.2, 0.7, 7.0 * impact];
+  const zTangent = 2.4 * (0.76 + 0.34 * impact);
+  const startVel: [number, number, number] = [-3.65, -0.14, zTangent];
+  const starRadius = 1.42;
+
+  // Radial unit vector pointing inward from star COM toward SMBH (splits bound vs unbound hemispheres)
+  const startDist = Math.hypot(startPos[0], startPos[1], startPos[2]);
+  const inX = -startPos[0] / startDist;
+  const inY = -startPos[1] / startDist;
+  const inZ = -startPos[2] / startDist;
+  const boundCount = Math.floor(count * 0.55);
 
   for (let i = 0; i < count; i++) {
     const o3 = i * 3;
-    // Polytrope-weighted radial density inside the initial star sphere
-    const fracR = Math.pow(rng.next(), 0.58);
-    const localR = fracR * starRadius;
+    const bound = i < boundCount;
+    isBound[i] = bound ? 1 : 0;
+
+    // Coherent stream tube inside stellar sphere (tight dispersion prevents confetti spray)
+    const fracR = Math.pow(rng.next(), 0.65);
+    const localR = fracR * starRadius * 0.92;
     const cosT = rng.range(-1, 1);
     const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
     const phi = rng.range(0, Math.PI * 2);
 
-    const lx = localR * sinT * Math.cos(phi);
-    const ly = localR * cosT;
-    const lz = localR * sinT * Math.sin(phi);
+    let lx = localR * sinT * Math.cos(phi);
+    let ly = localR * cosT * 0.62; // slight vertical flattening for coherent ribbon plane
+    let lz = localR * sinT * Math.sin(phi);
+
+    // Bias ~55% into the BH-facing bound hemisphere and ~45% into the outer escaping tail
+    const dotIn = lx * inX + ly * inY + lz * inZ;
+    if ((bound && dotIn < 0) || (!bound && dotIn > 0)) {
+      lx -= 2 * dotIn * inX;
+      ly -= 2 * dotIn * inY;
+      lz -= 2 * dotIn * inZ;
+    }
 
     positions[o3] = startPos[0] + lx;
     positions[o3 + 1] = startPos[1] + ly;
     positions[o3 + 2] = startPos[2] + lz;
 
-    // Slight stellar rotation + thermal sound scatter around COM velocity
-    const spinSpeed = 0.65;
-    velocities[o3] = startVel[0] - lz * spinSpeed + rng.gaussian(0, 0.14);
-    velocities[o3 + 1] = startVel[1] + rng.gaussian(0, 0.12);
-    velocities[o3 + 2] = startVel[2] + lx * spinSpeed + rng.gaussian(0, 0.14);
+    // Tight coherent orbital velocity gradient (bound river plunges tighter; unbound tail arcs cleanly outward)
+    const energyBias = bound ? -0.42 * (0.3 + 0.7 * fracR) : 0.48 * (0.3 + 0.7 * fracR);
+    velocities[o3] = startVel[0] - inX * energyBias + rng.gaussian(0, 0.036);
+    velocities[o3 + 1] = startVel[1] - inY * energyBias + rng.gaussian(0, 0.028);
+    velocities[o3 + 2] = startVel[2] - inZ * energyBias + rng.gaussian(0, 0.036);
 
-    // Hot white-cyan stellar interior -> fiery amber-crimson outer envelope
-    const temp = 3400 + (1 - fracR) * 11500;
-    const [cr, cg, cb] = temperatureToLinearColor(temp, 1.28);
+    // Molten solar gold -> fiery orange-red envelope
+    const temp = bound ? 4200 + (1 - fracR) * 6800 : 3200 + (1 - fracR) * 4200;
+    const [cr, cg, cb] = temperatureToLinearColor(temp, 1.32);
     colors[o3] = cr;
     colors[o3 + 1] = cg;
     colors[o3 + 2] = cb;
 
-    sizes[i] = fracR < 0.35 ? rng.range(1.6, 2.7) : rng.range(1.2, 2.2);
-    heatValues[i] = (1 - fracR) * 0.55;
+    sizes[i] = bound ? rng.range(1.9, 3.2) : rng.range(1.6, 2.8);
+    heatValues[i] = (1 - fracR) * 0.45 + (bound ? 0.16 : 0.04);
   }
-
-  // Reference orbital speed sanity check keeps initial orbital energy near parabolic
-  void gEff;
 
   return {
     count,
@@ -466,6 +596,7 @@ export function createTdeSimulation(options?: {
     colors,
     sizes,
     heatValues,
+    isBound,
     phase: 'approach',
     stretchRatio: 1.0,
     disrupted: false,
@@ -479,12 +610,13 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
     positions,
     velocities,
     heatValues,
+    isBound,
     schwarzschildR,
     tidalRadius,
     bhMass,
   } = state;
   const gBh = 245.0 * bhMass;
-  const rCut = schwarzschildR * 1.12;
+  const rCut = schwarzschildR * 1.15;
 
   // Advance COM position under Paczyński–Wiita potential to gauge tidal passage
   const cx = state.starCom[0];
@@ -505,8 +637,8 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
     state.disrupted = true;
   }
 
-  // Self-gravity cohesion fades cleanly once star plunges inside Hills radius R_t
-  const cohesion = state.disrupted ? 0.0 : Math.max(0, 1 - Math.exp(-(comRadius - tidalRadius) * 0.8)) * 5.2;
+  // Self-gravity cohesion dissolves cleanly once star crosses Hills radius R_t
+  const cohesion = state.disrupted ? 0.0 : Math.max(0, 1 - Math.exp(-(comRadius - tidalRadius) * 0.85)) * 5.6;
 
   let minR = 999;
   let maxR = 0;
@@ -517,6 +649,7 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
 
   for (let i = 0; i < count; i++) {
     const o3 = i * 3;
+    const bound = isBound[i] === 1;
     let x = positions[o3]!;
     let y = positions[o3 + 1]!;
     let z = positions[o3 + 2]!;
@@ -526,17 +659,17 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
 
     const r = Math.hypot(x, y, z);
     if (r < rCut) {
-      // Captured across event horizon: smoothly fold back into circularized inner hot flare ring
-      const angle = Math.atan2(z, x) + 0.35 + ((i % 23) - 11) * 0.04;
-      const ringR = schwarzschildR * 2.15 + ((i % 97) / 97) * 2.4;
+      // Smoothly fold plunging gas into circularizing inner molten accretion ring
+      const angle = Math.atan2(z, x) + 0.32;
+      const ringR = schwarzschildR * 2.55 + ((i % 97) / 97) * 2.1;
       x = Math.cos(angle) * ringR;
       z = Math.sin(angle) * ringR;
-      y = y * 0.22 + (((i % 19) - 9) * 0.025);
+      y *= 0.18;
       const vCirc = Math.sqrt(gBh / (ringR * Math.pow(Math.max(ringR - schwarzschildR, 0.35), 2))) * ringR;
-      vx = -Math.sin(angle) * vCirc * 0.68;
-      vy = -y * 0.45;
-      vz = Math.cos(angle) * vCirc * 0.68;
-      heatValues[i] = 0.88;
+      vx = -Math.sin(angle) * vCirc * 0.84;
+      vy = -y * 0.8;
+      vz = Math.cos(angle) * vCirc * 0.84;
+      heatValues[i] = 0.96;
     } else {
       // Paczyński–Wiita potential acceleration reproduces relativistic apsidal precession & 3 R_s ISCO
       const denom = Math.max(r - schwarzschildR, 0.35);
@@ -551,12 +684,24 @@ export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): voi
         az += (state.starCom[2] - z) * cohesion;
       }
 
-      // Hydrodynamic shock heating at close periapsis + natural radiative cooling in outer tail
-      if (state.disrupted && r < tidalRadius * 0.72) {
-        heatValues[i] = Math.min(1.0, (heatValues[i] ?? 0) + dt * 0.86);
-        ay -= y * 0.9 * dt;
-      } else {
-        heatValues[i] = Math.max(0.14, (heatValues[i] ?? 0.32) - dt * 0.16);
+      if (state.disrupted) {
+        if (bound && r < tidalRadius * 1.35) {
+          // Bound infalling river circularizes via shock dissipation into a swirling accretion disk
+          const rHoriz = Math.max(Math.hypot(x, z), 0.1);
+          const vRad = (x * vx + z * vz) / rHoriz;
+          const dampRad = r < tidalRadius * 0.88 ? 0.58 : 0.22;
+          ax -= (x / rHoriz) * vRad * dampRad;
+          az -= (z / rHoriz) * vRad * dampRad;
+          ay -= y * 1.45 + vy * 0.65;
+
+          // Blazing Eddington shock flash where precessing stream self-intersects behind the black hole
+          const inShockZone = r < tidalRadius * 0.78 && x < 2.2;
+          const heatRate = inShockZone ? 1.45 : 0.52;
+          heatValues[i] = Math.min(1.0, (heatValues[i] ?? 0.35) + dt * heatRate);
+        } else {
+          // Unbound escaping tail cools gently from molten gold to deep fiery red along its outer arc
+          heatValues[i] = Math.max(0.08, (heatValues[i] ?? 0.28) - dt * 0.18);
+        }
       }
 
       vx += ax * dt;
