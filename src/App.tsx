@@ -93,6 +93,11 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   bhMergerPhase: 'inspiral',
   bhSeparationRs: 5.4,
   gwChirpFactor: 1.0,
+  voidInside: false,
+  voidDistanceMpc: 126,
+  voidGalaxyCount: 140,
+  tdePhase: 'approach',
+  tdeStretchRatio: 1.0,
   rogueCount: 0,
   contextLost: false,
 };
@@ -180,13 +185,42 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
                 Metric <strong>Morris–Thorne</strong>
               </span>
             </>
-          ) : (
+          ) : telemetry.cosmosScenario === 'bh-merger' ? (
             <>
               <span>
                 Sep <strong>{telemetry.bhSeparationRs.toFixed(1)}</strong> R_s
               </span>
               <span className="telemetry-secondary">
                 <strong>{telemetry.gwChirpFactor.toFixed(1)}×</strong> chirp
+              </span>
+            </>
+          ) : telemetry.cosmosScenario === 'cosmic-void' ? (
+            <>
+              <span>
+                <strong>
+                  {telemetry.voidInside
+                    ? telemetry.voidGalaxyCount
+                    : formatParticleCount(telemetry.totalParticles)}
+                </strong>{' '}
+                {telemetry.voidInside ? 'void gal' : 'galaxies'}
+              </span>
+              <span className="telemetry-secondary">
+                {telemetry.voidInside
+                  ? `Inside Void (${telemetry.voidDistanceMpc} Mpc)`
+                  : `Web · ${telemetry.voidDistanceMpc} Mpc`}
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                Stretch <strong>{telemetry.tdeStretchRatio.toFixed(1)}×</strong>
+              </span>
+              <span className="telemetry-secondary">
+                {telemetry.tdePhase === 'accretion-flare'
+                  ? 'Eddington flare'
+                  : telemetry.tdePhase === 'spaghettification'
+                    ? 'Tidal tear'
+                    : 'Infall'}
               </span>
             </>
           )}
@@ -362,6 +396,9 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
       | 'wormhole-a'
       | 'wormhole-b'
       | 'bh-merger'
+      | 'void-web'
+      | 'void-in'
+      | 'tde'
       | 'split'
       | 'jwst'
       | null = null;
@@ -386,7 +423,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
                 title: 'Universe B · Beyond the Throat',
                 body: 'Emerged on the opposite branch of the spacetime metric — orbit back to view Universe A inside the portal.',
               };
-      } else {
+      } else if (cosmosScenario === 'bh-merger') {
         momentKey = 'bh-merger';
         const p = telemetry.bhMergerPhase;
         caption =
@@ -403,6 +440,35 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
               : {
                   title: `GW Inspiral · Sep ${telemetry.bhSeparationRs.toFixed(1)} R_s`,
                   body: 'Gravitational radiation drains orbital energy via Peters–Mathews decay; drag to inspect warped double shadows.',
+                };
+      } else if (cosmosScenario === 'cosmic-void') {
+        momentKey = telemetry.voidInside ? 'void-in' : 'void-web';
+        caption = telemetry.voidInside
+          ? {
+              title: `Inside Boötes Void · ~352 Mly Empty Cavity`,
+              body: `Over 90% sparser than the surrounding web — only ~${telemetry.voidGalaxyCount} isolated void dwarfs drift inside this silent sphere.`,
+            }
+          : {
+              title: 'Boötes Cosmic Web · Supercluster Filaments',
+              body: 'Golden cluster nodes and arching filaments enclose a 352 Mly supervoid. Click Dive Into Void to punch through the wall.',
+            };
+      } else {
+        momentKey = 'tde';
+        const tp = telemetry.tdePhase;
+        caption =
+          tp === 'accretion-flare'
+            ? {
+                title: `Eddington Flare · ${telemetry.tdeStretchRatio.toFixed(1)}× Stretched Stream`,
+                body: 'Apsidal precession causes bound stellar debris to self-intersect & shock into a luminous accretion ring.',
+              }
+            : tp === 'spaghettification'
+              ? {
+                  title: `Spaghettification · ${telemetry.tdeStretchRatio.toFixed(1)}× Elongation`,
+                  body: 'Inside Hills tidal radius R_t, differential black-hole gravity rips the star radially along its orbit.',
+                }
+              : {
+                  title: 'Tidal Plunge · Approaching Hills Radius R_t',
+                  body: 'A self-bound star plunges toward the Paczyński–Wiita event horizon before tidal forces tear it apart.',
                 };
       }
     } else if (mode === 'merger') {
@@ -544,6 +610,11 @@ export function App(): React.ReactElement {
     bhMassRatio: 0.65,
     bhSpeed: 1.0,
     bhDiskIntensity: 1.2,
+    voidLambda: 0.7,
+    voidDepth: 0.85,
+    tdeBhMass: 1.0,
+    tdeImpact: 0.62,
+    tdeSpeed: 1.0,
   });
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
   const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
@@ -808,6 +879,11 @@ export function App(): React.ReactElement {
           massRatio: next.bhMassRatio,
           bhSpeed: next.bhSpeed,
           bhDiskIntensity: next.bhDiskIntensity,
+          voidLambda: next.voidLambda,
+          voidDepth: next.voidDepth,
+          tdeBhMass: next.tdeBhMass,
+          tdeImpact: next.tdeImpact,
+          tdeSpeed: next.tdeSpeed,
         });
         return next;
       });
@@ -825,6 +901,14 @@ export function App(): React.ReactElement {
 
   const handleRestartBhMerger = useCallback((jumpToPlunge = false) => {
     engineRef.current?.restartBinaryBhMerger(jumpToPlunge);
+  }, []);
+
+  const handleToggleVoidFlight = useCallback(() => {
+    engineRef.current?.toggleCosmicVoidFlight();
+  }, []);
+
+  const handleRestartTde = useCallback((jumpToTear = false) => {
+    engineRef.current?.restartTdeSimulation(jumpToTear);
   }, []);
 
   const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
@@ -910,8 +994,12 @@ export function App(): React.ReactElement {
     } else if (mode === 'cosmos') {
       if (cosmosScenario === 'wormhole') {
         engineRef.current?.flyTo([0, 3.6, 15.5], [0, 0, 0], 950);
-      } else {
+      } else if (cosmosScenario === 'bh-merger') {
         engineRef.current?.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
+      } else if (cosmosScenario === 'cosmic-void') {
+        engineRef.current?.flyTo([0, 12.0, 42.0], [0, 0, 0], 1100);
+      } else {
+        engineRef.current?.flyTo([4.2, 9.2, 22.0], [0, 0, 0], 950);
       }
     } else {
       const preset = getPresetById(config.presetId);
@@ -1536,6 +1624,8 @@ export function App(): React.ReactElement {
             onTraverseWormhole={handleTraverseWormhole}
             onToggleWormholeSide={handleToggleWormholeSide}
             onRestartBhMerger={handleRestartBhMerger}
+            onToggleVoidFlight={handleToggleVoidFlight}
+            onRestartTde={handleRestartTde}
             onSetAutoQuality={handleSetAutoQuality}
             onSelectQualityTier={handleSelectQualityTier}
             onToggleGlow={handleToggleGlow}
@@ -1638,7 +1728,21 @@ export function App(): React.ReactElement {
                   className={`dock-btn ${cosmosScenario === 'bh-merger' ? 'active' : ''}`}
                   onClick={() => handleSelectCosmosScenario('bh-merger')}
                 >
-                  Binary BH Merger
+                  Binary BH
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${cosmosScenario === 'cosmic-void' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('cosmic-void')}
+                >
+                  Cosmic Void
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${cosmosScenario === 'tde' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('tde')}
+                >
+                  Spaghettification
                 </button>
                 {cosmosScenario === 'wormhole' ? (
                   <>
@@ -1657,7 +1761,7 @@ export function App(): React.ReactElement {
                       Switch Sky
                     </button>
                   </>
-                ) : (
+                ) : cosmosScenario === 'bh-merger' ? (
                   <>
                     <button
                       type="button"
@@ -1672,6 +1776,40 @@ export function App(): React.ReactElement {
                       onClick={() => handleRestartBhMerger(false)}
                     >
                       Restart Inspiral
+                    </button>
+                  </>
+                ) : cosmosScenario === 'cosmic-void' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleToggleVoidFlight}
+                    >
+                      Dive / Exit Void
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleResetCamera}
+                    >
+                      Reset Web
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={() => handleRestartTde(true)}
+                    >
+                      Jump to Tear
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={() => handleRestartTde(false)}
+                    >
+                      Restart Plunge
                     </button>
                   </>
                 )}
