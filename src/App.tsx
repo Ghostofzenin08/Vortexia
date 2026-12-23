@@ -26,9 +26,13 @@ import {
   Square,
   Tag,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import { SpaceAudioEngine } from './audio/SpaceAudioEngine';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
+import { LigoStrainHud } from './components/LigoStrainHud';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine } from './engine/VortexiaEngine';
 import type { MergerScenarioId } from './physics/nbodySolver';
@@ -595,6 +599,11 @@ export function App(): React.ReactElement {
   const toastTimerRef = useRef<number | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const qualityMenuRef = useRef<HTMLDivElement | null>(null);
+  const spaceAudioRef = useRef<SpaceAudioEngine | null>(null);
+
+  if (!spaceAudioRef.current) {
+    spaceAudioRef.current = new SpaceAudioEngine();
+  }
 
   const [mode, setMode] = useState<SimulationMode>(() =>
     decodeModeFromQuery(window.location.search)
@@ -646,7 +655,8 @@ export function App(): React.ReactElement {
   const [glowEnabled, setGlowEnabled] = useState(true);
   const [dustEnabled, setDustEnabled] = useState(true);
   const [nebulaEnabled, setNebulaEnabled] = useState(true);
-  const [labelsEnabled, setLabelsEnabled] = useState(true);
+  const [labelsEnabled, setLabelsEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(false);
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitPosition, setSplitPosition] = useState(0.5);
@@ -760,6 +770,9 @@ export function App(): React.ReactElement {
           );
           telemetryListenersRef.current.forEach((listener) => listener());
         },
+        onAudioTick: (nextTelemetry: SimTelemetry) => {
+          spaceAudioRef.current?.update(nextTelemetry);
+        },
         onLandmarks: (nextLandmarks: ProjectedLandmark[]) => {
           latestLandmarksRef.current = nextLandmarks;
           landmarkListenersRef.current.forEach((listener) => listener());
@@ -807,6 +820,10 @@ export function App(): React.ReactElement {
       if (recTimerRef.current !== null) {
         window.clearInterval(recTimerRef.current);
       }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      spaceAudioRef.current?.dispose();
       engine.dispose();
       engineRef.current = null;
     };
@@ -893,7 +910,24 @@ export function App(): React.ReactElement {
 
   const handleTraverseWormhole = useCallback(() => {
     engineRef.current?.traverseWormholePortal();
+    spaceAudioRef.current?.playPortalSweep();
   }, []);
+
+  const handleToggleSound = useCallback(async () => {
+    const audio = spaceAudioRef.current;
+    if (!audio) return;
+    const nextEnabled = await audio.setEnabled(!soundEnabled);
+    setSoundEnabled(nextEnabled);
+    audio.setPaused(paused);
+    if (nextEnabled) {
+      audio.update(latestTelemetryRef.current);
+      showToast('Audio on — LIGO chirp & cosmic synth');
+    } else if (!audio.isSupported()) {
+      showToast('Web Audio unavailable in this browser');
+    } else {
+      showToast('Audio muted');
+    }
+  }, [paused, showToast, soundEnabled]);
 
   const handleToggleWormholeSide = useCallback(() => {
     engineRef.current?.toggleWormholeUniverse();
@@ -997,9 +1031,9 @@ export function App(): React.ReactElement {
       } else if (cosmosScenario === 'bh-merger') {
         engineRef.current?.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
       } else if (cosmosScenario === 'cosmic-void') {
-        engineRef.current?.flyTo([0, 12.0, 42.0], [0, 0, 0], 1100);
+        engineRef.current?.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
       } else {
-        engineRef.current?.flyTo([4.2, 9.2, 22.0], [0, 0, 0], 950);
+        engineRef.current?.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
       }
     } else {
       const preset = getPresetById(config.presetId);
@@ -1077,6 +1111,7 @@ export function App(): React.ReactElement {
     setPaused((prev) => {
       const next = !prev;
       engineRef.current?.setPaused(next);
+      spaceAudioRef.current?.setPaused(next);
       return next;
     });
   }, []);
@@ -1461,9 +1496,9 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {toast && <div className="toast-banner">{toast}</div>}
+      {toast && !hudHidden && !isRecording && <div className="toast-banner">{toast}</div>}
 
-      <div className={`hud-layer ${hudHidden ? 'hud-hidden' : ''}`}>
+      <div className={`hud-layer ${hudHidden || isRecording ? 'hud-hidden' : ''}`}>
         {labelsEnabled && mode === 'observatory' && !hudHidden && !isRecording && !labOpen && (
           <LandmarkOverlay
             subscribe={subscribeLandmarks}
@@ -1471,6 +1506,14 @@ export function App(): React.ReactElement {
             selectedId={selectedLandmarkId}
             onSelectLandmark={handleSelectLandmark}
             onClearSelected={() => setSelectedLandmarkId(null)}
+          />
+        )}
+
+        {mode === 'cosmos' && cosmosScenario === 'bh-merger' && !hudHidden && !isRecording && (
+          <LigoStrainHud
+            subscribe={subscribeTelemetry}
+            getSnapshot={getTelemetrySnapshot}
+            soundEnabled={soundEnabled}
           />
         )}
 
@@ -1524,6 +1567,17 @@ export function App(): React.ReactElement {
               aria-label={paused ? 'Resume simulation' : 'Pause simulation'}
             >
               {paused ? <Play size={13} /> : <Pause size={13} />}
+            </button>
+
+            <button
+              type="button"
+              className={`hud-btn toolbar-sound-btn ${soundEnabled ? 'active' : ''}`}
+              onClick={() => void handleToggleSound()}
+              title={soundEnabled ? 'Mute Cosmic Audio & LIGO Chirp' : 'Enable Cosmic Audio & LIGO Chirp'}
+              aria-label={soundEnabled ? 'Mute audio' : 'Enable audio'}
+            >
+              {soundEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
+              <span className="hud-btn-label">Sound</span>
             </button>
 
             {secondaryToolbarActions.map((action) => (
@@ -1648,6 +1702,7 @@ export function App(): React.ReactElement {
         )}
 
         {/* Bottom HUD Stack: Context / Hint / Back-to-Galaxy + Preset Dock + Utility Pills */}
+        {!hudHidden && !isRecording && (
         <div className="bottom-hud-stack">
           <ContextualBottomBar
             subscribe={subscribeTelemetry}
@@ -1913,6 +1968,7 @@ export function App(): React.ReactElement {
             )}
           </div>
         </div>
+        )}
       </div>
 
       {hudHidden && !isRecording && (
