@@ -1124,12 +1124,17 @@ export class VortexiaEngine {
     this.bgPoints.frustumCulled = false;
     this.scene.add(this.bgPoints);
 
+    const scaleProfile = this.getObservatoryScaleProfile();
+
     // 2. Volumetric Nebulae & H-II / O-III Nurseries
     const nebulaGeo = buildParticleGeometry(data.nebulae);
     this.nebulaMaterial = new THREE.ShaderMaterial({
       vertexShader: NEBULA_VERTEX_SHADER,
       fragmentShader: NEBULA_FRAGMENT_SHADER,
-      uniforms: this.createOrbitalUniforms(1.0, this.config.nebulaIntensity),
+      uniforms: this.createOrbitalUniforms(
+        scaleProfile.nebulaPointScale,
+        this.config.nebulaIntensity * scaleProfile.nebulaBrightnessMult
+      ),
       transparent: true,
       depthWrite: false,
       depthTest: true,
@@ -1146,7 +1151,10 @@ export class VortexiaEngine {
     this.starMaterial = new THREE.ShaderMaterial({
       vertexShader: STAR_VERTEX_SHADER,
       fragmentShader: STAR_FRAGMENT_SHADER,
-      uniforms: this.createOrbitalUniforms(1.0, 0.72),
+      uniforms: this.createOrbitalUniforms(
+        scaleProfile.starPointScale,
+        scaleProfile.starBrightnessScale
+      ),
       transparent: true,
       depthWrite: false,
       depthTest: true,
@@ -2180,15 +2188,56 @@ export class VortexiaEngine {
     }
   }
 
+  private getObservatoryScaleProfile(): {
+    starPointScale: number;
+    starBrightnessScale: number;
+    nebulaPointScale: number;
+    nebulaBrightnessMult: number;
+  } {
+    const tier = tierFromStarCount(this.config.starCount);
+    if (tier === 'eco') {
+      return {
+        starPointScale: 1.24,
+        starBrightnessScale: 1.38,
+        nebulaPointScale: 0.72,
+        nebulaBrightnessMult: 0.62,
+      };
+    }
+    if (tier === 'balanced') {
+      return {
+        starPointScale: 1.14,
+        starBrightnessScale: 1.16,
+        nebulaPointScale: 0.80,
+        nebulaBrightnessMult: 0.72,
+      };
+    }
+    if (tier === 'performance') {
+      return {
+        starPointScale: 1.06,
+        starBrightnessScale: 1.02,
+        nebulaPointScale: 0.86,
+        nebulaBrightnessMult: 0.78,
+      };
+    }
+    return {
+      starPointScale: 1.0,
+      starBrightnessScale: 0.86,
+      nebulaPointScale: 0.90,
+      nebulaBrightnessMult: 0.82,
+    };
+  }
+
   private getVolumetricRaySteps(isInteractiveDragging = false): number {
     const tier = tierFromStarCount(this.config.starCount);
-    if (tier === 'eco' || tier === 'balanced') return 8.0;
+    if (tier === 'eco' || tier === 'balanced') {
+      return isInteractiveDragging ? 10.0 : 12.0;
+    }
     if (
       isInteractiveDragging ||
       this.capabilities.isMobileOrLowEnd ||
       tier === 'performance'
     ) {
-      return 10.0;
+      return 12.0;
     }
     const camDist = this.camera ? this.camera.position.length() : 80;
     return camDist < 28.0 ? 16.0 : 14.0;
@@ -2522,7 +2571,15 @@ export class VortexiaEngine {
       setUniform(this.coreHaloMats[1], 'uViewportWidth', vpWidth);
     }
 
-    setUniform(this.nebulaMaterial, 'uBrightnessScale', activeNebula);
+    const scaleProfile = this.getObservatoryScaleProfile();
+    setUniform(this.starMaterial, 'uPointScale', scaleProfile.starPointScale);
+    setUniform(this.starMaterial, 'uBrightnessScale', scaleProfile.starBrightnessScale);
+    setUniform(this.nebulaMaterial, 'uPointScale', scaleProfile.nebulaPointScale);
+    setUniform(
+      this.nebulaMaterial,
+      'uBrightnessScale',
+      activeNebula * scaleProfile.nebulaBrightnessMult
+    );
     setUniform(this.dustMaterial, 'uBrightnessScale', activeDust);
     if (this.bloomPass) {
       this.bloomPass.strength = this.glowEnabled ? this.config.bloomStrength : 0.0;
@@ -3014,7 +3071,7 @@ export class VortexiaEngine {
       : 0.0;
     const baseFov =
       this.camera.aspect < 0.85
-        ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.38), 48, 68)
+        ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.25), 48, 58)
         : 48;
     const targetFov = baseFov - 10 * zoomReveal + warpPulse + shockFovPulse;
     const targetNear = 0.2 - 0.16 * zoomReveal;
@@ -3029,6 +3086,7 @@ export class VortexiaEngine {
 
     this.renderer.toneMappingExposure = 1.08 - 0.16 * coreReveal;
     if (this.bloomPass) {
+      this.bloomPass.threshold = heavyNow ? 1.04 : 0.86;
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
           ? this.cosmosScenario === 'bh-merger'
