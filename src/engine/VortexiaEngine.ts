@@ -10,8 +10,15 @@ import {
   temperatureToLinearColor,
 } from '../physics/astrophysics';
 import {
+  COSMIC_UNIT_TO_MPC,
+  COSMIC_VOID_RADIUS,
   computeBinaryBhMergerState,
+  createTdeSimulation,
+  generateCosmicVoidField,
+  stepTdeSimulation,
   type BinaryBhState,
+  type CosmicVoidFieldData,
+  type TdeSimulationState,
 } from '../physics/cosmosPhysics';
 import {
   generateGalaxyData,
@@ -49,7 +56,12 @@ import {
 } from '../shaders/blackHoleShaders';
 import {
   BINARY_BH_FRAGMENT_SHADER,
+  COSMIC_VOID_FRAGMENT_SHADER,
+  COSMIC_VOID_VERTEX_SHADER,
   COSMOS_RAYMARCH_VERTEX_SHADER,
+  TDE_BH_FRAGMENT_SHADER,
+  TDE_STAR_FRAGMENT_SHADER,
+  TDE_STAR_VERTEX_SHADER,
   WORMHOLE_RAYMARCH_FRAGMENT_SHADER,
   WORMHOLE_UNIVERSE_B_FRAGMENT_SHADER,
 } from '../shaders/cosmosShaders';
@@ -267,6 +279,19 @@ export class VortexiaEngine {
   private binaryBhSpeed = 1.0;
   private binaryBhDiskIntensity = 1.2;
   private binaryBhState: BinaryBhState = computeBinaryBhMergerState(0, 0.65, 1.0);
+  private cosmicVoidData: CosmicVoidFieldData | null = null;
+  private cosmicVoidPoints: THREE.Points | null = null;
+  private cosmicVoidMat: THREE.ShaderMaterial | null = null;
+  private voidLambda = 0.7;
+  private voidDepth = 0.85;
+  private tdeState: TdeSimulationState | null = null;
+  private tdePoints: THREE.Points | null = null;
+  private tdeMat: THREE.ShaderMaterial | null = null;
+  private tdeBhSphere: THREE.Mesh | null = null;
+  private tdeBhMat: THREE.ShaderMaterial | null = null;
+  private tdeBhMass = 1.0;
+  private tdeImpact = 0.62;
+  private tdeSpeed = 1.0;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
   private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
@@ -1176,14 +1201,118 @@ export class VortexiaEngine {
       this.cosmosScenario === 'wormhole' &&
       this.wormholeSide === -1 &&
       Boolean(this.wormholeSkyCubeRT);
+    const hideObsBg =
+      showUniverseB ||
+      (this.mode === 'cosmos' && this.cosmosScenario === 'cosmic-void');
 
     const targetCube = showUniverseB
       ? this.wormholeSkyCubeRT?.texture ?? null
       : this.skyCubeRT?.texture ?? null;
     setUniform(this.deepSpaceMat, 'uSkyCube', targetCube);
 
-    if (this.bgPoints) this.bgPoints.visible = !showUniverseB;
-    if (this.distantGalaxyPoints) this.distantGalaxyPoints.visible = !showUniverseB;
+    if (this.bgPoints) this.bgPoints.visible = !hideObsBg;
+    if (this.distantGalaxyPoints) this.distantGalaxyPoints.visible = !hideObsBg;
+  }
+
+  private ensureCosmicVoidScene(): void {
+    if (this.cosmicVoidPoints || !this.cosmosGroup) return;
+    const totalCount = this.capabilities.isMobileOrLowEnd ? 16_000 : 26_000;
+    const data = generateCosmicVoidField(totalCount);
+    this.cosmicVoidData = data;
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(data.colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(data.sizes, 1));
+    geo.setAttribute('aBrightness', new THREE.BufferAttribute(data.brightness, 1));
+    geo.setAttribute('aIsVoid', new THREE.BufferAttribute(data.isVoidGalaxy, 1));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 120);
+
+    this.cosmicVoidMat = new THREE.ShaderMaterial({
+      vertexShader: COSMIC_VOID_VERTEX_SHADER,
+      fragmentShader: COSMIC_VOID_FRAGMENT_SHADER,
+      uniforms: {
+        uPixelRatio: { value: this.renderer.getPixelRatio() },
+        uLambda: { value: this.voidLambda },
+        uTime: { value: this.visualTime },
+        uVoidDepth: { value: this.voidDepth },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+    this.cosmicVoidPoints = new THREE.Points(geo, this.cosmicVoidMat);
+    this.cosmicVoidPoints.renderOrder = 3;
+    this.cosmicVoidPoints.frustumCulled = false;
+    this.cosmicVoidPoints.visible = false;
+    this.cosmosGroup.add(this.cosmicVoidPoints);
+  }
+
+  private ensureTdeScene(): void {
+    if (!this.cosmosGroup) return;
+    if (!this.tdeBhSphere) {
+      const sphereGeo = new THREE.SphereGeometry(1, 36, 24);
+      this.tdeBhMat = new THREE.ShaderMaterial({
+        vertexShader: COSMOS_RAYMARCH_VERTEX_SHADER,
+        fragmentShader: TDE_BH_FRAGMENT_SHADER,
+        uniforms: {
+          uSkyCube: { value: this.skyCubeRT?.texture ?? null },
+          uSchwarzschildR: { value: 1.05 * this.tdeBhMass },
+          uBoundRadius: { value: 6.5 },
+          uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 32.0 : 42.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.BackSide,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        blendEquation: THREE.AddEquation,
+      });
+      this.tdeBhSphere = new THREE.Mesh(sphereGeo, this.tdeBhMat);
+      this.tdeBhSphere.scale.setScalar(6.5);
+      this.tdeBhSphere.renderOrder = 9;
+      this.tdeBhSphere.frustumCulled = false;
+      this.tdeBhSphere.visible = false;
+      this.cosmosGroup.add(this.tdeBhSphere);
+    }
+
+    if (!this.tdePoints) {
+      const count = this.capabilities.isMobileOrLowEnd ? 10_000 : 15_000;
+      const tde = createTdeSimulation({
+        particleCount: count,
+        bhMass: this.tdeBhMass,
+        impactFactor: this.tdeImpact,
+      });
+      this.tdeState = tde;
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(tde.positions, 3));
+      geo.setAttribute('aColor', new THREE.BufferAttribute(tde.colors, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(tde.sizes, 1));
+      geo.setAttribute('aHeat', new THREE.BufferAttribute(tde.heatValues, 1));
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 80);
+
+      this.tdeMat = new THREE.ShaderMaterial({
+        vertexShader: TDE_STAR_VERTEX_SHADER,
+        fragmentShader: TDE_STAR_FRAGMENT_SHADER,
+        uniforms: {
+          uPixelRatio: { value: this.renderer.getPixelRatio() },
+          uSchwarzschildR: { value: tde.schwarzschildR },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.tdePoints = new THREE.Points(geo, this.tdeMat);
+      this.tdePoints.renderOrder = 10;
+      this.tdePoints.frustumCulled = false;
+      this.tdePoints.visible = false;
+      this.cosmosGroup.add(this.tdePoints);
+    }
   }
 
   private buildCosmosSceneObjects(): void {
@@ -1260,22 +1389,75 @@ export class VortexiaEngine {
     this.cosmosScenario = scenario;
     this.wormholePortalAnim = null;
 
+    if (this.wormholeSphere) this.wormholeSphere.visible = scenario === 'wormhole';
+    if (this.binaryBhSphere) this.binaryBhSphere.visible = scenario === 'bh-merger';
+    if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = scenario === 'cosmic-void';
+    if (this.tdePoints) this.tdePoints.visible = scenario === 'tde';
+    if (this.tdeBhSphere) this.tdeBhSphere.visible = scenario === 'tde';
+
     if (scenario === 'wormhole') {
       this.ensureWormholeSkyCube();
-      if (this.wormholeSphere) this.wormholeSphere.visible = true;
-      if (this.binaryBhSphere) this.binaryBhSphere.visible = false;
       this.flyTo([0, 3.6, 15.5], [0, 0, 0], 950);
-    } else {
-      if (this.wormholeSphere) this.wormholeSphere.visible = false;
-      if (this.binaryBhSphere) this.binaryBhSphere.visible = true;
+    } else if (scenario === 'bh-merger') {
       this.restartBinaryBhMerger(false);
       this.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
+    } else if (scenario === 'cosmic-void') {
+      this.ensureCosmicVoidScene();
+      if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = true;
+      this.flyTo([0, 12.0, 42.0], [0, 0, 0], 1100);
+    } else if (scenario === 'tde') {
+      this.ensureTdeScene();
+      if (this.tdePoints) this.tdePoints.visible = true;
+      if (this.tdeBhSphere) this.tdeBhSphere.visible = true;
+      this.restartTdeSimulation(false);
+      this.flyTo([4.2, 9.2, 22.0], [0, 0, 0], 950);
     }
 
     if (this.controls) {
-      this.controls.minDistance = scenario === 'wormhole' ? this.wormholeThroatRadius * 1.15 : 4.2;
+      this.controls.minDistance =
+        scenario === 'wormhole'
+          ? this.wormholeThroatRadius * 1.15
+          : scenario === 'cosmic-void'
+            ? 2.2
+            : 4.2;
     }
     this.syncCosmosSkyDome();
+    this.emitTelemetryNow();
+  }
+
+  public toggleCosmicVoidFlight(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'cosmic-void' || !this.camera) return;
+    const inside = this.camera.position.length() < COSMIC_VOID_RADIUS;
+    if (inside) {
+      this.flyTo([0, 12.0, 42.0], [0, 0, 0], 1650);
+    } else {
+      this.flyTo([0.6, 1.2, 4.2], [0, 0, 0], 1850);
+    }
+  }
+
+  public restartTdeSimulation(jumpToTear = false): void {
+    const count = this.capabilities.isMobileOrLowEnd ? 10_000 : 15_000;
+    const tde = createTdeSimulation({
+      particleCount: count,
+      bhMass: this.tdeBhMass,
+      impactFactor: this.tdeImpact,
+    });
+    if (jumpToTear) {
+      for (let i = 0; i < 125; i++) {
+        stepTdeSimulation(tde, 0.02);
+      }
+    }
+    this.tdeState = tde;
+
+    if (this.tdePoints) {
+      const geo = this.tdePoints.geometry;
+      geo.setAttribute('position', new THREE.BufferAttribute(tde.positions, 3));
+      geo.setAttribute('aColor', new THREE.BufferAttribute(tde.colors, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(tde.sizes, 1));
+      geo.setAttribute('aHeat', new THREE.BufferAttribute(tde.heatValues, 1));
+    }
+    setUniform(this.tdeMat, 'uSchwarzschildR', tde.schwarzschildR);
+    setUniform(this.tdeBhMat, 'uSchwarzschildR', tde.schwarzschildR);
     this.emitTelemetryNow();
   }
 
@@ -1331,6 +1513,11 @@ export class VortexiaEngine {
     massRatio?: number;
     bhSpeed?: number;
     bhDiskIntensity?: number;
+    voidLambda?: number;
+    voidDepth?: number;
+    tdeBhMass?: number;
+    tdeImpact?: number;
+    tdeSpeed?: number;
   }): void {
     if (options.throatRadius !== undefined) {
       this.wormholeThroatRadius = clamp(options.throatRadius, 1.8, 5.2);
@@ -1356,6 +1543,29 @@ export class VortexiaEngine {
     if (options.bhDiskIntensity !== undefined) {
       this.binaryBhDiskIntensity = clamp(options.bhDiskIntensity, 0.3, 2.0);
       setUniform(this.binaryBhMat, 'uDiskIntensity', this.binaryBhDiskIntensity);
+    }
+    if (options.voidLambda !== undefined) {
+      this.voidLambda = clamp(options.voidLambda, 0.0, 1.5);
+      setUniform(this.cosmicVoidMat, 'uLambda', this.voidLambda);
+    }
+    if (options.voidDepth !== undefined) {
+      this.voidDepth = clamp(options.voidDepth, 0.0, 1.0);
+      setUniform(this.cosmicVoidMat, 'uVoidDepth', this.voidDepth);
+    }
+    let rebuildTde = false;
+    if (options.tdeBhMass !== undefined) {
+      this.tdeBhMass = clamp(options.tdeBhMass, 0.6, 1.8);
+      rebuildTde = true;
+    }
+    if (options.tdeImpact !== undefined) {
+      this.tdeImpact = clamp(options.tdeImpact, 0.35, 1.1);
+      rebuildTde = true;
+    }
+    if (options.tdeSpeed !== undefined) {
+      this.tdeSpeed = clamp(options.tdeSpeed, 0.3, 2.4);
+    }
+    if (rebuildTde && this.mode === 'cosmos' && this.cosmosScenario === 'tde') {
+      this.restartTdeSimulation(false);
     }
   }
 
@@ -2185,6 +2395,8 @@ export class VortexiaEngine {
       this.distantGalaxyMat,
       this.sandboxMaterial,
       this.galaxyVolumeMat,
+      this.cosmicVoidMat,
+      this.tdeMat,
       ...(this.coreHaloMats ?? []),
     ]) {
       setUniform(mat, 'uPixelRatio', pixelRatio);
@@ -2207,20 +2419,28 @@ export class VortexiaEngine {
     const starParticles = isMerger
       ? this.sandboxPoints?.geometry.getAttribute('position')?.count ?? this.sandboxStarCount
       : isCosmos
-        ? 0
+        ? this.cosmosScenario === 'cosmic-void'
+          ? this.cosmicVoidData?.count ?? 0
+          : this.cosmosScenario === 'tde'
+            ? this.tdeState?.count ?? 0
+            : 0
         : this.generatedData?.stars.count ?? 0;
     const nebulaParticles = isMerger || isCosmos ? 0 : this.generatedData?.nebulae.count ?? 0;
     const dustParticles = isMerger || isCosmos ? 0 : this.generatedData?.dust.count ?? 0;
     const backgroundParticles =
-      (this.generatedData?.background.count ?? 0) +
-      (this.generatedData?.distantGalaxies.count ?? 0);
+      isCosmos && this.cosmosScenario === 'cosmic-void'
+        ? 0
+        : (this.generatedData?.background.count ?? 0) +
+          (this.generatedData?.distantGalaxies.count ?? 0);
     const totalParticles =
       starParticles + nebulaParticles + dustParticles + backgroundParticles;
 
     const currentTimeMyr = isCosmos
       ? this.cosmosScenario === 'bh-merger'
         ? this.binaryBhSimTime
-        : this.visualTime
+        : this.cosmosScenario === 'tde'
+          ? this.tdeState?.simTime ?? 0
+          : this.visualTime
       : (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
     this.callbacks.onTelemetry({
@@ -2244,6 +2464,11 @@ export class VortexiaEngine {
       bhMergerPhase: this.binaryBhState.phase,
       bhSeparationRs: this.binaryBhState.separationRs,
       gwChirpFactor: this.binaryBhState.gwChirpFactor,
+      voidInside: camDist < COSMIC_VOID_RADIUS,
+      voidDistanceMpc: Number((camDist * COSMIC_UNIT_TO_MPC).toFixed(0)),
+      voidGalaxyCount: this.cosmicVoidData?.voidGalaxyCount ?? 140,
+      tdePhase: this.tdeState?.phase ?? 'approach',
+      tdeStretchRatio: this.tdeState?.stretchRatio ?? 1.0,
       rogueCount: this.sandboxRogueCount,
       contextLost: this.contextLost,
     });
@@ -2333,6 +2558,16 @@ export class VortexiaEngine {
           1.0
         );
         this.syncBinaryBhUniforms();
+      } else if (this.mode === 'cosmos' && this.cosmosScenario === 'tde' && this.tdeState) {
+        const subDt = (rawDt * this.tdeSpeed) / 2;
+        stepTdeSimulation(this.tdeState, subDt);
+        stepTdeSimulation(this.tdeState, subDt);
+        if (this.tdePoints) {
+          (this.tdePoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate =
+            true;
+          (this.tdePoints.geometry.getAttribute('aHeat') as THREE.BufferAttribute).needsUpdate =
+            true;
+        }
       }
     }
 
@@ -2514,6 +2749,8 @@ export class VortexiaEngine {
       setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 36.0 : 52.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
       setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
+      setUniform(this.cosmicVoidMat, 'uTime', this.visualTime);
+      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 30.0 : 40.0);
     }
 
     for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
@@ -2589,6 +2826,9 @@ export class VortexiaEngine {
       this.blackHoleSphere,
       this.wormholeSphere,
       this.binaryBhSphere,
+      this.cosmicVoidPoints,
+      this.tdePoints,
+      this.tdeBhSphere,
       this.rogueLaunchLine,
     ];
     for (const obj of disposables) {
