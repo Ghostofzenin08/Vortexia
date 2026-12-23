@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COSMIC_VOID_RADIUS,
   computeBinaryBhMergerState,
   computeMorrisThorneRadius,
+  createTdeSimulation,
+  generateCosmicVoidField,
+  stepTdeSimulation,
 } from '../cosmosPhysics';
 import { GALAXY_PRESETS } from '../presets';
 import {
@@ -57,5 +61,53 @@ describe('Cosmos Phenomena Physics & URL Serialization', () => {
     expect(bhQuery).toBe('?mode=cosmos&ph=bh-merger');
     expect(decodeModeFromQuery(bhQuery)).toBe('cosmos');
     expect(decodeCosmosScenarioFromQuery(bhQuery)).toBe('bh-merger');
+
+    const voidQuery = encodeConfigToQuery(base, {
+      mode: 'cosmos',
+      cosmosScenario: 'cosmic-void',
+    });
+    expect(decodeCosmosScenarioFromQuery(voidQuery)).toBe('cosmic-void');
+
+    const tdeQuery = encodeConfigToQuery(base, {
+      mode: 'cosmos',
+      cosmosScenario: 'tde',
+    });
+    expect(decodeCosmosScenarioFromQuery(tdeQuery)).toBe('tde');
+  });
+
+  it('carves a genuine >90% underdense central Boötes Void enclosed by cosmic-web filaments', () => {
+    const field = generateCosmicVoidField(6_000, 12345);
+    let insideCount = 0;
+    let outsideCount = 0;
+    for (let i = 0; i < field.count; i++) {
+      const o = i * 3;
+      const r = Math.hypot(field.positions[o]!, field.positions[o + 1]!, field.positions[o + 2]!);
+      if (r < COSMIC_VOID_RADIUS * 0.9) {
+        insideCount++;
+      } else {
+        outsideCount++;
+      }
+      expect(Number.isFinite(r)).toBe(true);
+    }
+    expect(insideCount).toBeGreaterThan(20);
+    expect(insideCount / field.count).toBeLessThan(0.02);
+    expect(outsideCount).toBeGreaterThan(field.count * 0.98);
+  });
+
+  it('stretches and heats an infalling star cleanly through Hills tidal disruption and fallback flare', () => {
+    const tde = createTdeSimulation({ particleCount: 400, bhMass: 1.0, impactFactor: 0.62 });
+    expect(tde.phase).toBe('approach');
+    expect(tde.disrupted).toBe(false);
+
+    for (let s = 0; s < 160; s++) {
+      stepTdeSimulation(tde, 0.02);
+    }
+    expect(tde.disrupted).toBe(true);
+    expect(tde.stretchRatio).toBeGreaterThan(3.0);
+    expect(tde.phase === 'spaghettification' || tde.phase === 'accretion-flare').toBe(true);
+
+    for (let i = 0; i < tde.count * 3; i++) {
+      expect(Number.isFinite(tde.positions[i]!)).toBe(true);
+    }
   });
 });
