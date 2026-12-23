@@ -256,10 +256,10 @@ export const STAR_FRAGMENT_SHADER = /* glsl */ `
 
     vec3 starCol = mix(vColor, vIrColor, effectiveIr);
     float starBright = mix(vBrightness, vIrBrightness, effectiveIr);
-    float coreGain = mix(1.75, 2.25, vCloseSharpness);
+    float coreGain = mix(1.90, 2.35, vCloseSharpness);
     float intensity = (core * coreGain + halo + spikes) * edgeFade * starBright;
-    vec3 finalColor = mix(starCol, vec3(1.0), smoothstep(0.80, 1.0, core) * mix(0.05, 0.10, vCloseSharpness));
-    gl_FragColor = vec4(finalColor * min(intensity, 1.58), clamp(intensity, 0.0, 1.0));
+    vec3 finalColor = mix(starCol, vec3(1.0), smoothstep(0.72, 1.0, core) * mix(0.16, 0.24, vCloseSharpness));
+    gl_FragColor = vec4(finalColor * min(intensity, 2.15), clamp(intensity, 0.0, 1.0));
   }
 `;
 
@@ -297,8 +297,8 @@ export const NEBULA_VERTEX_SHADER = /* glsl */ `
     vTwinkle = aTwinkle;
     vCloseSharpness = smoothstep(36.0, 10.0, dist);
 
-    float sizeFactor = aSize * uPixelRatio * uPointScale * (96.0 / dist);
-    gl_PointSize = clamp(sizeFactor, 2.2, 46.0);
+    float sizeFactor = aSize * uPixelRatio * uPointScale * (76.0 / dist);
+    gl_PointSize = clamp(sizeFactor, 1.8, 24.0 * uPixelRatio);
   }
 `;
 
@@ -330,26 +330,25 @@ export const NEBULA_FRAGMENT_SHADER = /* glsl */ `
           )
         : uInfraredBlend;
 
-    // Multi-lobe ionized cloud structure (O-III bright core + wispy H-alpha filaments)
+    // Crisp multi-knot ionized cloud structure without blurry giant red blotches
     float angle = atan(uv.y, uv.x);
-    float lobeA = 0.74 + 0.26 * sin(angle * 3.0 + vTwinkle) * cos(d * 11.0 - vTwinkle);
-    float lobeB = 0.82 + 0.18 * cos(angle * 5.0 - vTwinkle * 1.7 + d * 8.0);
-    float wisp = mix(lobeA, lobeA * lobeB, 0.5 + 0.35 * vCloseSharpness);
+    float lobeA = 0.68 + 0.32 * sin(angle * 3.0 + vTwinkle) * cos(d * 13.0 - vTwinkle);
+    float lobeB = 0.78 + 0.22 * cos(angle * 5.0 - vTwinkle * 1.7 + d * 9.0);
+    float wisp = mix(lobeA, lobeA * lobeB, 0.55 + 0.35 * vCloseSharpness);
 
-    vec2 off = vec2(cos(vTwinkle), sin(vTwinkle)) * 0.085;
-    float subKnot = exp(-dot(uv - off, uv - off) * 38.0) * 0.52;
-    float coreKnot = exp(-d * d * 28.0) * 0.85 + subKnot;
-    float softCloud = exp(-d * d * 10.5) * 0.45;
-    float falloff = (coreKnot + softCloud) * smoothstep(0.5, 0.13, d);
+    vec2 off = vec2(cos(vTwinkle), sin(vTwinkle)) * 0.09;
+    float subKnot = exp(-dot(uv - off, uv - off) * 44.0) * 0.55;
+    float coreKnot = exp(-d * d * 36.0) * 0.85 + subKnot;
+    float softCloud = exp(-d * d * 14.5) * 0.32;
+    float falloff = (coreKnot + softCloud) * smoothstep(0.48, 0.14, d);
 
-    // Subtle O-III teal/white-blue hot center framed by outer H-alpha emission in Optical
-    vec3 optCore = mix(vColor, vec3(0.45, 0.88, 1.0), smoothstep(0.24, 0.02, d) * 0.32);
-    vec3 optRim = mix(optCore, vec3(1.0, 0.14, 0.36), smoothstep(0.14, 0.38, d) * 0.26);
+    vec3 optCore = mix(vColor, vec3(0.52, 0.90, 1.0), smoothstep(0.20, 0.02, d) * 0.28);
+    vec3 optRim = mix(optCore, vec3(1.0, 0.16, 0.38), smoothstep(0.16, 0.40, d) * 0.20);
     vec3 nebCol = mix(optRim, vIrColor, effectiveIr);
     float nebBright = mix(vBrightness, vIrBrightness, effectiveIr);
     float alpha = falloff * wisp * nebBright;
 
-    gl_FragColor = vec4(nebCol * alpha * 1.48, clamp(alpha, 0.0, 1.0));
+    gl_FragColor = vec4(nebCol * alpha * 1.25, clamp(alpha, 0.0, 1.0));
   }
 `;
 
