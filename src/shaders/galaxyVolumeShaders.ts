@@ -28,18 +28,41 @@ export const DISK_DUST_COMMON_GLSL = /* glsl */ `
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
   }
 
-  // High-frequency domain-warped 2D ridged filaments (sharp dark obsidian dust lanes & JWST MIRI webs)
+  // Fast 2D Worley cellular edge-ridge web (produces cobwebby JWST MIRI skeletons & obsidian dust cavities)
+  float worleyWeb2(vec2 p) {
+    vec2 n = floor(p);
+    vec2 f = fract(p);
+    float md1 = 8.0;
+    float md2 = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 cell = n + g;
+        vec2 o = vec2(hash21Dust(cell), hash21Dust(cell + vec2(37.2, 17.9)));
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        if (d < md1) {
+          md2 = md1;
+          md1 = d;
+        } else if (d < md2) {
+          md2 = d;
+        }
+      }
+    }
+    float edgeDist = sqrt(md2) - sqrt(md1);
+    return exp(-edgeDist * 5.8);
+  }
+
+  // High-frequency Worley-cellular + domain-warped 2D ridged spiral filaments
   float ridgedDust2(vec2 p) {
     vec2 warp = vec2(noise2Dust(p * 0.65 + vec2(3.7, -2.1)), noise2Dust(p * 0.65 + vec2(-5.2, 4.9))) - 0.5;
-    vec2 pw = p + warp * 0.85;
+    vec2 pw = p + warp * 0.88;
+    float cellWeb = worleyWeb2(pw * 1.15);
     float n1 = 1.0 - abs(noise2Dust(pw) * 2.0 - 1.0);
     vec2 p2 = vec2(pw.x * 0.80 - pw.y * 0.60, pw.x * 0.60 + pw.y * 0.80) * 2.35 + vec2(7.1, 15.9);
     float n2 = 1.0 - abs(noise2Dust(p2) * 2.0 - 1.0);
-    vec2 p3 = vec2(pw.x * 0.60 + pw.y * 0.80, -pw.x * 0.80 + pw.y * 0.60) * 4.65 + vec2(-11.3, 6.4);
-    float n3 = 1.0 - abs(noise2Dust(p3) * 2.0 - 1.0);
-    float r1 = n1 * n1 * n1;
-    float r2 = n2 * n2;
-    return clamp(r1 * 0.46 + r2 * 0.36 + n3 * n3 * 0.18, 0.0, 1.0);
+    float ridge = n1 * n1 * n1 * 0.55 + n2 * n2 * 0.45;
+    return clamp(cellWeb * 0.54 + ridge * 0.58, 0.0, 1.0);
   }
 
   // Unwind XZ into co-rotating spiral coordinates (C-infinity smooth, zero +-pi seam)
@@ -450,9 +473,9 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
             float rim = exp(-pow((rNorm - 0.74) / 0.14, 2.0));
             diskBase = (diskBase * 0.18 + rim * 0.50 * vertDisk) * outerFade;
           } else if (uMorphologyMode > 1.5 && uMorphologyMode < 2.5) {
-            float ring = exp(-pow((rNorm - 0.66) / 0.10, 2.0));
-            diskBase = ring * 0.65 * vertDisk * outerFade;
-            hiiSignal = ring * 0.34 * knotMask * vertDisk;
+            float ring = exp(-pow((rNorm - 0.66) / 0.095, 2.0));
+            diskBase = ring * 0.48 * vertDisk * outerFade;
+            hiiSignal = ring * 0.36 * knotMask * vertDisk;
           } else {
             float ridge = pow(armWave, 2.8);
             float clump = 0.40 + 0.88 * cloudTex;
@@ -482,10 +505,10 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
               emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.036;
             }
             if (effectiveIr > 0.005) {
-              // High-contrast MIRI spiderweb PAH skeletons (dark cavities between incandescent fiery filaments)
-              float pahFil = pow(clamp(dust2D * 0.74, 0.0, 1.8), 1.72);
-              vec3 pahCol = mix(vec3(0.62, 0.024, 0.004), vec3(1.0, 0.34, 0.022), clamp(pahFil * 0.72, 0.0, 1.0));
-              float pahGain = isSombrero ? 0.145 : 0.118;
+              // High-contrast MIRI spiderweb PAH skeletons (dark cavities between incandescent fiery amber-crimson filaments)
+              float pahFil = pow(clamp(dust2D * 0.76, 0.0, 1.8), 1.85);
+              vec3 pahCol = mix(vec3(0.56, 0.020, 0.004), vec3(1.0, 0.36, 0.025), clamp(pahFil * 0.74, 0.0, 1.0));
+              float pahGain = isSombrero ? 0.145 : 0.125;
               emit += pahCol * pahFil * vertDust * uDustOpacity * effectiveIr * pahGain;
             }
 
