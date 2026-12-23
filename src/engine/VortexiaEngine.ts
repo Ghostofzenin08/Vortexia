@@ -58,8 +58,12 @@ import {
   BINARY_BH_FRAGMENT_SHADER,
   COSMIC_VOID_FRAGMENT_SHADER,
   COSMIC_VOID_VERTEX_SHADER,
+  COSMIC_WEB_FILAMENT_FRAGMENT_SHADER,
+  COSMIC_WEB_FILAMENT_VERTEX_SHADER,
   COSMOS_RAYMARCH_VERTEX_SHADER,
   TDE_BH_FRAGMENT_SHADER,
+  TDE_PLUNGE_STAR_FRAGMENT_SHADER,
+  TDE_PLUNGE_STAR_VERTEX_SHADER,
   TDE_STAR_FRAGMENT_SHADER,
   TDE_STAR_VERTEX_SHADER,
   WORMHOLE_RAYMARCH_FRAGMENT_SHADER,
@@ -133,6 +137,7 @@ interface CameraFlight {
 
 export interface EngineCallbacks {
   onTelemetry: (telemetry: SimTelemetry) => void;
+  onAudioTick?: (telemetry: SimTelemetry) => void;
   onLandmarks?: (landmarks: ProjectedLandmark[]) => void;
   onError: (message: string) => void;
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
@@ -282,6 +287,8 @@ export class VortexiaEngine {
   private cosmicVoidData: CosmicVoidFieldData | null = null;
   private cosmicVoidPoints: THREE.Points | null = null;
   private cosmicVoidMat: THREE.ShaderMaterial | null = null;
+  private cosmicVoidFilaments: THREE.LineSegments | null = null;
+  private cosmicVoidFilamentMat: THREE.ShaderMaterial | null = null;
   private voidLambda = 0.7;
   private voidDepth = 0.85;
   private tdeState: TdeSimulationState | null = null;
@@ -289,6 +296,8 @@ export class VortexiaEngine {
   private tdeMat: THREE.ShaderMaterial | null = null;
   private tdeBhSphere: THREE.Mesh | null = null;
   private tdeBhMat: THREE.ShaderMaterial | null = null;
+  private tdePlungeStarMesh: THREE.Mesh | null = null;
+  private tdePlungeStarMat: THREE.ShaderMaterial | null = null;
   private tdeBhMass = 1.0;
   private tdeImpact = 0.62;
   private tdeSpeed = 1.0;
@@ -326,7 +335,7 @@ export class VortexiaEngine {
   private glowEnabled = true;
   private dustEnabled = true;
   private nebulaEnabled = true;
-  private labelsEnabled = true;
+  private labelsEnabled = false;
   private splitX = -1.0;
   private cameraMode: CameraMode = 'orbit';
   private directorTrack: ActiveDirectorTrack | null = null;
@@ -342,6 +351,7 @@ export class VortexiaEngine {
   private autoQuality = true;
   private adaptiveResolutionScale = 1.0;
   private lastTelemetryTimeMs = 0;
+  private lastAudioTimeMs = 0;
   private lastLandmarksTimeMs = 0;
   private rafId: number | null = null;
   private disposed = false;
@@ -492,7 +502,7 @@ export class VortexiaEngine {
       new THREE.Vector2(width, height),
       this.config.bloomStrength,
       0.52,
-      0.90
+      0.94
     );
     // Replace Three.js's 1-sigma truncated Gaussian (which produces faint square halos around bright point stars)
     // with a smooth 2.4-sigma falloff per mip kernel
@@ -835,8 +845,8 @@ export class VortexiaEngine {
         blending: THREE.AdditiveBlending,
       });
 
-    const m0Mat = makeCoreHaloMat(15.0, 4.0, 0.08, -0.05, 0.145);
-    const m1Mat = makeCoreHaloMat(11.5, 3.1, 0.48, 0.26, 0.135);
+    const m0Mat = makeCoreHaloMat(15.0, 4.0, 0.08, -0.05, 0.105);
+    const m1Mat = makeCoreHaloMat(11.5, 3.1, 0.48, 0.26, 0.095);
     const m0 = new THREE.Mesh(haloGeo, m0Mat);
     const m1 = new THREE.Mesh(haloGeo, m1Mat);
     m0.scale.setScalar(15.0);
@@ -905,6 +915,7 @@ export class VortexiaEngine {
       uPointScale: { value: pointScale },
       uBrightnessScale: { value: brightnessScale },
       uCoreExposure: { value: 1.0 },
+      uCoreReveal: { value: 0.0 },
       uGalaxyRadius: { value: this.config.galaxyRadius },
       uDiskThickness: { value: this.config.diskThickness },
       uMorphologyMode: { value: morphologyToMode(this.config.morphology) },
@@ -1253,6 +1264,31 @@ export class VortexiaEngine {
     this.cosmicVoidPoints.frustumCulled = false;
     this.cosmicVoidPoints.visible = false;
     this.cosmosGroup.add(this.cosmicVoidPoints);
+
+    // Glowing dark-matter cosmic web filaments bridging adjacent supercluster walls
+    const filGeo = new THREE.BufferGeometry();
+    filGeo.setAttribute('position', new THREE.BufferAttribute(data.filamentPositions, 3));
+    filGeo.setAttribute('aColor', new THREE.BufferAttribute(data.filamentColors, 3));
+    filGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 120);
+
+    this.cosmicVoidFilamentMat = new THREE.ShaderMaterial({
+      vertexShader: COSMIC_WEB_FILAMENT_VERTEX_SHADER,
+      fragmentShader: COSMIC_WEB_FILAMENT_FRAGMENT_SHADER,
+      uniforms: {
+        uLambda: { value: this.voidLambda },
+        uTime: { value: this.visualTime },
+        uVoidDepth: { value: this.voidDepth },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+    this.cosmicVoidFilaments = new THREE.LineSegments(filGeo, this.cosmicVoidFilamentMat);
+    this.cosmicVoidFilaments.renderOrder = 2;
+    this.cosmicVoidFilaments.frustumCulled = false;
+    this.cosmicVoidFilaments.visible = false;
+    this.cosmosGroup.add(this.cosmicVoidFilaments);
   }
 
   private ensureTdeScene(): void {
@@ -1265,8 +1301,10 @@ export class VortexiaEngine {
         uniforms: {
           uSkyCube: { value: this.skyCubeRT?.texture ?? null },
           uSchwarzschildR: { value: 1.05 * this.tdeBhMass },
-          uBoundRadius: { value: 6.5 },
+          uBoundRadius: { value: 9.0 },
           uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 32.0 : 42.0 },
+          uTime: { value: this.visualTime },
+          uFlareProgress: { value: 0.0 },
         },
         transparent: true,
         depthWrite: false,
@@ -1278,15 +1316,36 @@ export class VortexiaEngine {
         blendEquation: THREE.AddEquation,
       });
       this.tdeBhSphere = new THREE.Mesh(sphereGeo, this.tdeBhMat);
-      this.tdeBhSphere.scale.setScalar(6.5);
+      this.tdeBhSphere.scale.setScalar(9.0);
       this.tdeBhSphere.renderOrder = 9;
       this.tdeBhSphere.frustumCulled = false;
       this.tdeBhSphere.visible = false;
       this.cosmosGroup.add(this.tdeBhSphere);
     }
 
+    if (!this.tdePlungeStarMesh) {
+      const starGeo = new THREE.SphereGeometry(1.42, 28, 20);
+      this.tdePlungeStarMat = new THREE.ShaderMaterial({
+        vertexShader: TDE_PLUNGE_STAR_VERTEX_SHADER,
+        fragmentShader: TDE_PLUNGE_STAR_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: this.visualTime },
+          uOpacity: { value: 1.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.NormalBlending,
+      });
+      this.tdePlungeStarMesh = new THREE.Mesh(starGeo, this.tdePlungeStarMat);
+      this.tdePlungeStarMesh.renderOrder = 11;
+      this.tdePlungeStarMesh.frustumCulled = false;
+      this.tdePlungeStarMesh.visible = false;
+      this.cosmosGroup.add(this.tdePlungeStarMesh);
+    }
+
     if (!this.tdePoints) {
-      const count = this.capabilities.isMobileOrLowEnd ? 10_000 : 15_000;
+      const count = this.capabilities.isMobileOrLowEnd ? 7_500 : 11_000;
       const tde = createTdeSimulation({
         particleCount: count,
         bhMass: this.tdeBhMass,
@@ -1299,6 +1358,7 @@ export class VortexiaEngine {
       geo.setAttribute('aColor', new THREE.BufferAttribute(tde.colors, 3));
       geo.setAttribute('aSize', new THREE.BufferAttribute(tde.sizes, 1));
       geo.setAttribute('aHeat', new THREE.BufferAttribute(tde.heatValues, 1));
+      geo.setAttribute('aVel', new THREE.BufferAttribute(tde.velocities, 3));
       geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 80);
 
       this.tdeMat = new THREE.ShaderMaterial({
@@ -1398,8 +1458,10 @@ export class VortexiaEngine {
     if (this.wormholeSphere) this.wormholeSphere.visible = scenario === 'wormhole';
     if (this.binaryBhSphere) this.binaryBhSphere.visible = scenario === 'bh-merger';
     if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = scenario === 'cosmic-void';
+    if (this.cosmicVoidFilaments) this.cosmicVoidFilaments.visible = scenario === 'cosmic-void';
     if (this.tdePoints) this.tdePoints.visible = scenario === 'tde';
     if (this.tdeBhSphere) this.tdeBhSphere.visible = scenario === 'tde';
+    if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = scenario === 'tde';
 
     if (scenario === 'wormhole') {
       this.ensureWormholeSkyCube();
@@ -1410,11 +1472,13 @@ export class VortexiaEngine {
     } else if (scenario === 'cosmic-void') {
       this.ensureCosmicVoidScene();
       if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = true;
+      if (this.cosmicVoidFilaments) this.cosmicVoidFilaments.visible = true;
       this.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
     } else if (scenario === 'tde') {
       this.ensureTdeScene();
       if (this.tdePoints) this.tdePoints.visible = true;
       if (this.tdeBhSphere) this.tdeBhSphere.visible = true;
+      if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = true;
       this.restartTdeSimulation(false);
       this.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
     }
@@ -1463,9 +1527,16 @@ export class VortexiaEngine {
       geo.setAttribute('aColor', new THREE.BufferAttribute(tde.colors, 3));
       geo.setAttribute('aSize', new THREE.BufferAttribute(tde.sizes, 1));
       geo.setAttribute('aHeat', new THREE.BufferAttribute(tde.heatValues, 1));
+      geo.setAttribute('aVel', new THREE.BufferAttribute(tde.velocities, 3));
+    }
+    if (this.tdePlungeStarMesh) {
+      this.tdePlungeStarMesh.position.set(...tde.starCom);
+      this.tdePlungeStarMesh.visible = !tde.disrupted;
+      setUniform(this.tdePlungeStarMat, 'uOpacity', tde.disrupted ? 0.0 : 1.0);
     }
     setUniform(this.tdeMat, 'uSchwarzschildR', tde.schwarzschildR);
     setUniform(this.tdeBhMat, 'uSchwarzschildR', tde.schwarzschildR);
+    setUniform(this.tdeBhMat, 'uFlareProgress', tde.phase === 'accretion-flare' ? 1.0 : 0.0);
     this.emitTelemetryNow();
   }
 
@@ -1555,10 +1626,12 @@ export class VortexiaEngine {
     if (options.voidLambda !== undefined) {
       this.voidLambda = clamp(options.voidLambda, 0.0, 1.5);
       setUniform(this.cosmicVoidMat, 'uLambda', this.voidLambda);
+      setUniform(this.cosmicVoidFilamentMat, 'uLambda', this.voidLambda);
     }
     if (options.voidDepth !== undefined) {
       this.voidDepth = clamp(options.voidDepth, 0.0, 1.0);
       setUniform(this.cosmicVoidMat, 'uVoidDepth', this.voidDepth);
+      setUniform(this.cosmicVoidFilamentMat, 'uVoidDepth', this.voidDepth);
     }
     let rebuildTde = false;
     if (options.tdeBhMass !== undefined) {
@@ -2406,7 +2479,7 @@ export class VortexiaEngine {
     this.composer.render();
   }
 
-  private emitTelemetryNow(): void {
+  private buildTelemetrySnapshot(): SimTelemetry {
     const camDist = this.camera ? this.camera.position.length() : 80;
     const params = buildPotentialParams(
       this.config.darkMatterHalo,
@@ -2444,7 +2517,7 @@ export class VortexiaEngine {
           : this.visualTime
       : (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
-    this.callbacks.onTelemetry({
+    return {
       fps: this.currentFps,
       simTimeMyr: Number(currentTimeMyr.toFixed(1)),
       totalParticles,
@@ -2472,7 +2545,13 @@ export class VortexiaEngine {
       tdeStretchRatio: this.tdeState?.stretchRatio ?? 1.0,
       rogueCount: this.sandboxRogueCount,
       contextLost: this.contextLost,
-    });
+    };
+  }
+
+  private emitTelemetryNow(): void {
+    const snap = this.buildTelemetrySnapshot();
+    this.callbacks.onTelemetry(snap);
+    this.callbacks.onAudioTick?.(snap);
   }
 
   private animate = (nowMs: number): void => {
@@ -2573,6 +2652,17 @@ export class VortexiaEngine {
             true;
           (this.tdePoints.geometry.getAttribute('aHeat') as THREE.BufferAttribute).needsUpdate =
             true;
+          (this.tdePoints.geometry.getAttribute('aVel') as THREE.BufferAttribute).needsUpdate =
+            true;
+        }
+        if (this.tdePlungeStarMesh && this.tdeState) {
+          this.tdePlungeStarMesh.position.set(...this.tdeState.starCom);
+          const comR = Math.hypot(...this.tdeState.starCom);
+          const fadeR = this.tdeState.disrupted
+            ? smoothstep(this.tdeState.tidalRadius * 0.58, this.tdeState.tidalRadius * 0.98, comR) * 0.5
+            : 1.0;
+          this.tdePlungeStarMesh.visible = fadeR > 0.02;
+          setUniform(this.tdePlungeStarMat, 'uOpacity', fadeR);
         }
       }
     }
@@ -2650,7 +2740,7 @@ export class VortexiaEngine {
       }
     } else if (this.wormholePortalAnim) {
       const anim = this.wormholePortalAnim;
-      const t = clamp((nowMs - anim.startMs) / 1600, 0, 1);
+      const t = clamp((nowMs - anim.startMs) / 3500, 0, 1);
       const throatDiveDist = this.wormholeThroatRadius * 1.05;
       const pLen = Math.max(anim.startPos.length(), throatDiveDist);
       const entryDirX = anim.startPos.x / pLen;
@@ -2719,11 +2809,14 @@ export class VortexiaEngine {
           : zoomReveal
         : 0.0;
 
+    const warpPulse = this.wormholePortalAnim
+      ? Math.pow(Math.sin(clamp((nowMs - this.wormholePortalAnim.startMs) / 3500, 0, 1) * Math.PI), 1.6) * 26.0
+      : 0.0;
     const baseFov =
       this.camera.aspect < 0.85
         ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.38), 48, 68)
         : 48;
-    const targetFov = baseFov - 10 * zoomReveal;
+    const targetFov = baseFov - 10 * zoomReveal + warpPulse;
     const targetNear = 0.2 - 0.16 * zoomReveal;
     if (
       Math.abs(this.camera.fov - targetFov) > 0.05 ||
@@ -2758,12 +2851,25 @@ export class VortexiaEngine {
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
       setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
       setUniform(this.cosmicVoidMat, 'uTime', this.visualTime);
-      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 26.0 : 36.0);
+      setUniform(this.cosmicVoidFilamentMat, 'uTime', this.visualTime);
+      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 28.0 : 38.0);
+      setUniform(this.tdeBhMat, 'uTime', this.visualTime);
+      setUniform(this.tdePlungeStarMat, 'uTime', this.visualTime);
+      if (this.tdeState) {
+        const flareTarget =
+          this.tdeState.phase === 'accretion-flare'
+            ? 1.0
+            : this.tdeState.phase === 'spaghettification'
+              ? clamp((this.tdeState.simTime - 1.2) / 1.8, 0, 0.85)
+              : 0.0;
+        setUniform(this.tdeBhMat, 'uFlareProgress', flareTarget);
+      }
     }
 
     for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
       setUniform(mat, 'uTime', this.simTime);
       setUniform(mat, 'uCoreExposure', coreExposure);
+      setUniform(mat, 'uCoreReveal', coreReveal);
     }
     setUniform(this.galaxyVolumeMat, 'uTime', this.simTime);
     setUniform(this.galaxyVolumeMat, 'uCoreReveal', coreReveal);
@@ -2789,9 +2895,15 @@ export class VortexiaEngine {
       this.emitLandmarksNow();
     }
 
-    if (nowMs - this.lastTelemetryTimeMs >= 200) {
+    if (nowMs - this.lastTelemetryTimeMs >= 110) {
       this.lastTelemetryTimeMs = nowMs;
-      this.emitTelemetryNow();
+      const snap = this.buildTelemetrySnapshot();
+      this.callbacks.onTelemetry(snap);
+      this.callbacks.onAudioTick?.(snap);
+      this.lastAudioTimeMs = nowMs;
+    } else if (nowMs - this.lastAudioTimeMs >= 45) {
+      this.lastAudioTimeMs = nowMs;
+      this.callbacks.onAudioTick?.(this.buildTelemetrySnapshot());
     }
   };
 
@@ -2835,8 +2947,10 @@ export class VortexiaEngine {
       this.wormholeSphere,
       this.binaryBhSphere,
       this.cosmicVoidPoints,
+      this.cosmicVoidFilaments,
       this.tdePoints,
       this.tdeBhSphere,
+      this.tdePlungeStarMesh,
       this.rogueLaunchLine,
     ];
     for (const obj of disposables) {
