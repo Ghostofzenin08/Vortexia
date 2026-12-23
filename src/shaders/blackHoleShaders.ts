@@ -118,25 +118,25 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float T_emit = 11200.0 * ssFactor;
 
     // Relativistic circular velocity beta = sqrt(M / (r - 2M)) = sqrt(0.5 / (r - 1.0))
-    float beta = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.64);
+    float beta = clamp(sqrt(0.5 / max(r - 1.0, 0.5)), 0.0, 0.65);
     vec3 velTangent = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
     vec3 photonToObs = -normalize(rayDirAtHit);
     float betaDotN = dot(velTangent * beta, photonToObs);
 
     float gamma = inversesqrt(max(1.0 - beta * beta, 0.05));
     float gravRedshift = sqrt(max(1.0 - 1.0 / r, 0.05));
-    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.22)), 0.28, 2.32);
+    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.20)), 0.24, 2.55);
 
     float T_obs = clamp(T_emit * gFactor, 1500.0, 26000.0);
     vec3 emissionColor = blackbodyLinearRGB(T_obs);
 
-    // Asymmetric Doppler beaming boosted to cinematic dynamic range
-    float rawBeaming = pow(gFactor, 3.6);
-    float beaming = rawBeaming / (1.0 + 0.042 * rawBeaming);
+    // Unmistakable asymmetric Doppler beaming: blazing blue-white approaching vs deep volcanic crimson receding
+    float rawBeaming = pow(gFactor, 3.85);
+    float beaming = rawBeaming / (1.0 + 0.044 * rawBeaming);
 
     float profile = innerRamp * outerFade;
-    float alpha = clamp(profile * (0.34 + 0.66 * density) * clamp(rawBeaming * 0.65, 0.28, 0.96), 0.0, 0.96);
-    vec3 radiance = emissionColor * profile * (0.36 + 1.48 * density) * beaming * uDiskIntensity * 1.65;
+    float alpha = clamp(profile * (0.34 + 0.66 * density) * clamp(rawBeaming * 0.65, 0.24, 0.96), 0.0, 0.96);
+    vec3 radiance = emissionColor * profile * (0.34 + 1.48 * density) * beaming * uDiskIntensity * 1.62;
 
     return vec4(radiance, alpha);
   }
@@ -282,17 +282,17 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     }
 
     if (captured) {
-      vec3 finalCap = accumDisk * uCoreReveal;
+      vec3 finalCap = (1.0 - transmittance) < 0.01 ? vec3(0.0) : accumDisk * uCoreReveal;
       gl_FragColor = vec4(finalCap, uCoreReveal);
       return;
     }
 
-    // Razor-sharp incandescent Einstein photon ring strictly on escaping rays grazing r_photon = 1.5 R_s (u = 0.667)
+    // Hair-fine razor-sharp incandescent Einstein photon ring strictly along r_photon = 1.5 R_s (u = 0.667)
     float photonRim =
-      exp(-pow((uMax - 0.667) * 85.0, 2.0)) *
+      exp(-pow((uMax - 0.667) * 165.0, 2.0)) *
       smoothstep(3.2, 4.8, phi) *
       transmittance;
-    vec3 photonRingGlow = vec3(1.0, 0.44, 0.10) * photonRim * uDiskIntensity * 4.2;
+    vec3 photonRingGlow = vec3(1.0, 0.72, 0.36) * photonRim * uDiskIntensity * 4.8;
 
     // Compute exact deflected escape direction for background starfield lensing
     vec3 rHatEnd = cos(phi) * e1 + sin(phi) * e2;
