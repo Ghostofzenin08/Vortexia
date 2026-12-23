@@ -508,7 +508,7 @@ export class VortexiaEngine {
       new THREE.Vector2(width, height),
       this.config.bloomStrength,
       0.52,
-      0.96
+      0.90
     );
     // Replace Three.js's 1-sigma truncated Gaussian (which produces faint square halos around bright point stars)
     // with a smooth 2.4-sigma falloff per mip kernel
@@ -1495,10 +1495,9 @@ export class VortexiaEngine {
         uGwWaveAmp: { value: 0.14 },
         uGwWavePhase: { value: 0.0 },
         uGwWaveRadius: { value: 6.0 },
-        uContactFlash: { value: 0.0 },
         uDiskIntensity: { value: this.binaryBhDiskIntensity },
         uBoundRadius: { value: 26.0 },
-        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 68.0 },
+        uMaxSteps: { value: this.capabilities.isMobileOrLowEnd ? 52.0 : 64.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -1735,7 +1734,6 @@ export class VortexiaEngine {
     setUniform(this.binaryBhMat, 'uGwWaveAmp', s.gwWaveAmp);
     setUniform(this.binaryBhMat, 'uGwWavePhase', s.gwWavePhase);
     setUniform(this.binaryBhMat, 'uGwWaveRadius', s.gwWaveRadius);
-    setUniform(this.binaryBhMat, 'uContactFlash', s.contactFlash);
   }
 
   // --- Milestone 1: Merger Sandbox Mode Management ---
@@ -2180,9 +2178,9 @@ export class VortexiaEngine {
 
   private getBlackHoleMaxSteps(): number {
     const tier = tierFromStarCount(this.config.starCount);
-    if (tier === 'eco') return 76.0;
-    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 84.0;
-    return 96.0;
+    if (tier === 'eco') return 60.0;
+    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 74.0;
+    return 92.0;
   }
 
   public setAutoQualityEnabled(enabled: boolean): void {
@@ -2930,30 +2928,26 @@ export class VortexiaEngine {
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
           ? this.cosmosScenario === 'bh-merger'
-            ? Math.min(this.config.bloomStrength, 0.24)
+            ? Math.min(this.config.bloomStrength, 0.64)
             : this.cosmosScenario === 'tde'
               ? Math.min(this.config.bloomStrength, 0.44)
               : Math.min(this.config.bloomStrength, 0.58)
           : this.config.bloomStrength
         : 0.0;
-      this.bloomPass.strength = baseBloom * (1.0 - 0.58 * coreReveal);
+      this.bloomPass.strength = baseBloom * (1.0 - 0.46 * coreReveal);
     }
     const coreExposure = 1.0 - 0.92 * coreReveal;
 
-    // Drive filmic chromatic shock pulse during Binary BH Horizon Contact & Wormhole Traversal
-    const contactChromatic =
-      this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger'
-        ? this.binaryBhState.contactFlash
-        : 0.0;
+    // Drive filmic chromatic shock pulse during Wormhole Traversal
     const wormholeChromatic = this.wormholePortalAnim ? (warpPulse / 26.0) * 0.85 : 0.0;
-    this.chromaticPulseUniform.value = Math.max(contactChromatic, wormholeChromatic);
+    this.chromaticPulseUniform.value = wormholeChromatic;
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
     }
 
     if (this.mode === 'cosmos') {
-      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 52.0 : 68.0;
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 48.0 : 64.0;
       setUniform(this.wormholeMat, 'uTime', this.visualTime);
       setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 34.0 : 48.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
