@@ -256,7 +256,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
     vec3 outerGold = uCoreColor * vec3(1.0, 0.74, 0.46);
     vec3 col = mix(hotCore, outerGold, clamp(u * 0.65, 0.0, 1.0));
 
-    return col * density * 0.42;
+    return col * density * 0.48;
   }
 
   // Attenuate volumetric haze near and behind the black hole shadow during Core Dive
@@ -466,7 +466,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           vec3 diskCol = mix(uCoreColor * vec3(1.0, 0.85, 0.65), armTint, smoothstep(0.14, 0.56, rNorm));
           vec3 irDiskCol = mix(vec3(0.88, 0.36, 0.10), vec3(0.62, 0.78, 1.0), smoothstep(0.20, 0.72, rNorm) * 0.55);
           diskCol = mix(diskCol, irDiskCol, effectiveIr * 0.65);
-          emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.020 + 0.030 * uNebulaIntensity);
+          emit += diskCol * diskBase * armMod * opticalDustSuppress * (0.025 + 0.036 * uNebulaIntensity);
 
           // Optical: localized H-alpha crimson-magenta knots; JWST Mid-IR: ionized star-forming hot spots
           vec3 hiiCol = mix(vec3(1.0, 0.05, 0.26), vec3(1.0, 0.44, 0.12), effectiveIr);
@@ -476,10 +476,10 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
           if (dust2D > 1e-4) {
             if (effectiveIr < 0.995) {
               // Crisp starlight rimming along edges of velvety obsidian dust veins
-              float rimEdge = smoothstep(0.16, 1.05, dust2D) * exp(-dust2D * 0.72);
-              float coreLit = exp(-rNorm * 2.45) * 0.68 + 0.24 * armWave;
-              vec3 rimTint = mix(vec3(0.42, 0.60, 0.95), vec3(1.0, 0.58, 0.24), exp(-rNorm * 2.1));
-              emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.036;
+              float rimEdge = smoothstep(0.15, 1.02, dust2D) * exp(-dust2D * 0.68);
+              float coreLit = exp(-rNorm * 2.40) * 0.72 + 0.25 * armWave;
+              vec3 rimTint = mix(vec3(0.45, 0.64, 0.98), vec3(1.0, 0.60, 0.26), exp(-rNorm * 2.1));
+              emit += rimTint * rimEdge * coreLit * vertDust * uDustOpacity * (1.0 - effectiveIr) * 0.044;
             }
             if (effectiveIr > 0.005) {
               // High-contrast MIRI spiderweb PAH skeletons (dark cavities between incandescent fiery amber-crimson filaments)
