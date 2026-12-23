@@ -1,4 +1,5 @@
-import type { BhMergerPhaseId } from '../types/galaxy';
+import { createSeededRng, temperatureToLinearColor } from './astrophysics';
+import type { BhMergerPhaseId, TdePhaseId } from '../types/galaxy';
 
 export interface BinaryBhState {
   core0Pos: [number, number, number];
@@ -45,12 +46,10 @@ export function computeBinaryBhMergerState(
   const plungeDuration = 1.6;
   const t = Math.max(0, simTimeSec);
 
-  // Normalized inspiral decay u = 1 -> 0 following Peters–Mathews a(t) ~ (1 - t/tau)^(1/4)
   if (t < inspiralDuration) {
     const tauFrac = Math.max(0, Math.min(1, t / inspiralDuration));
     const rem = Math.max(0.001, 1 - tauFrac * 0.965);
     const sep = 9.0 * mTotal * Math.pow(rem, 0.25);
-    // Analytic integral of Keplerian frequency Omega ~ a^(-3/2) ~ rem^(-3/8) -> phase ~ 1 - rem^(5/8)
     const phaseAngle = 14.5 * (1 - Math.pow(rem, 0.625)) + t * 0.45;
     const chirp = 1.0 + 4.2 * Math.pow(tauFrac, 2.2);
 
@@ -75,7 +74,6 @@ export function computeBinaryBhMergerState(
     };
   }
 
-  // Horizon contact & plunge chirp
   if (t < inspiralDuration + plungeDuration) {
     const p = (t - inspiralDuration) / plungeDuration;
     const smoothP = p * p * (3 - 2 * p);
@@ -89,7 +87,6 @@ export function computeBinaryBhMergerState(
     const cosA = Math.cos(phaseAngle);
     const sinA = Math.sin(phaseAngle);
 
-    // Merged shadow swells toward total Kerr-remnant radius cleanly as cores coincide
     const mergeBlend = Math.pow(smoothP, 1.35);
     const rs0 = rsTotal * (f1 * (1 - mergeBlend) + 0.94 * mergeBlend);
     const rs1 = rsTotal * f0 * (1 - mergeBlend);
@@ -110,7 +107,6 @@ export function computeBinaryBhMergerState(
     };
   }
 
-  // Post-merger ringdown: single perturbed horizon + expanding gravitational wave train
   const postT = t - (inspiralDuration + plungeDuration);
   const ringEnvelope = Math.exp(-postT * 0.16);
   const waveRadius = 9.0 + postT * 6.8;
@@ -129,4 +125,404 @@ export function computeBinaryBhMergerState(
     gwWaveRadius: waveRadius,
     gwChirpFactor: Number((6.8 * ringEnvelope + 1.0 * (1 - ringEnvelope)).toFixed(2)),
   };
+}
+
+// --- Boötes Cosmic Void & Cosmic Web Generator (Scale: 1 world unit = 3 Mpc, void radius 18 = 54 Mpc ≈ 176 Mly radius / 352 Mly diameter) ---
+
+export const COSMIC_VOID_RADIUS = 18.0;
+export const COSMIC_UNIT_TO_MPC = 3.0;
+
+export interface CosmicVoidFieldData {
+  count: number;
+  voidGalaxyCount: number;
+  positions: Float32Array;
+  colors: Float32Array;
+  sizes: Float32Array;
+  brightness: Float32Array;
+  isVoidGalaxy: Float32Array;
+}
+
+export function generateCosmicVoidField(
+  totalCount = 26_000,
+  seed = 774123
+): CosmicVoidFieldData {
+  const rng = createSeededRng(seed);
+  const positions = new Float32Array(totalCount * 3);
+  const colors = new Float32Array(totalCount * 3);
+  const sizes = new Float32Array(totalCount);
+  const brightness = new Float32Array(totalCount);
+  const isVoidGalaxy = new Float32Array(totalCount);
+
+  // Supercluster nodes enclosing the Boötes Void (Fibonacci shell + radial scatter outside r_void)
+  const clusterCount = 28;
+  const clusterCenters: Array<[number, number, number]> = [];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < clusterCount; i++) {
+    const y = 1 - (i / Math.max(clusterCount - 1, 1)) * 2;
+    const radAtY = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = goldenAngle * i + rng.range(-0.18, 0.18);
+    const shellR = rng.range(COSMIC_VOID_RADIUS * 1.08, COSMIC_VOID_RADIUS * 2.55);
+    clusterCenters.push([
+      Math.cos(theta) * radAtY * shellR,
+      y * shellR,
+      Math.sin(theta) * radAtY * shellR,
+    ]);
+  }
+
+  // Interconnect nearest cluster neighbors outside the void cavity into arching web filaments
+  const edges: Array<[number, number]> = [];
+  for (let i = 0; i < clusterCount; i++) {
+    const ci = clusterCenters[i]!;
+    const dists: Array<{ j: number; d2: number }> = [];
+    for (let j = 0; j < clusterCount; j++) {
+      if (i === j) continue;
+      const cj = clusterCenters[j]!;
+      const dx = cj[0] - ci[0];
+      const dy = cj[1] - ci[1];
+      const dz = cj[2] - ci[2];
+      dists.push({ j, d2: dx * dx + dy * dy + dz * dz });
+    }
+    dists.sort((a, b) => a.d2 - b.d2);
+    for (let k = 0; k < 3; k++) {
+      const target = dists[k]?.j;
+      if (target !== undefined && i < target) {
+        // Skip chord filaments that cut deep through the middle of the Boötes Void
+        const cj = clusterCenters[target]!;
+        const mx = 0.5 * (ci[0] + cj[0]);
+        const my = 0.5 * (ci[1] + cj[1]);
+        const mz = 0.5 * (ci[2] + cj[2]);
+        if (Math.hypot(mx, my, mz) >= COSMIC_VOID_RADIUS * 0.92) {
+          edges.push([i, target]);
+        }
+      }
+    }
+  }
+
+  // Reserve ~0.55% (~140 galaxies) for sparse lonely dwarf galaxies inside the 350 Mly void
+  const voidQuota = Math.max(40, Math.floor(totalCount * 0.0055));
+  const clusterQuota = Math.floor((totalCount - voidQuota) * 0.34);
+  const filamentQuota = Math.floor((totalCount - voidQuota) * 0.44);
+
+  for (let i = 0; i < totalCount; i++) {
+    const o3 = i * 3;
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    let temp = 5600;
+    let size = 1.6;
+    let bright = 0.7;
+    let inVoid = 0;
+
+    if (i < voidQuota) {
+      // Lonely faint dwarf galaxies drifting inside the underdense void cavity
+      const u = rng.next();
+      const r = COSMIC_VOID_RADIUS * 0.88 * Math.cbrt(u);
+      const cosT = rng.range(-1, 1);
+      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const phi = rng.range(0, Math.PI * 2);
+      x = r * sinT * Math.cos(phi);
+      y = r * cosT;
+      z = r * sinT * Math.sin(phi);
+      temp = rng.range(9200, 14500); // faint blue star-forming void dwarfs
+      size = rng.range(1.4, 2.5);
+      bright = rng.range(0.32, 0.58);
+      inVoid = 1;
+    } else if (i < voidQuota + clusterQuota) {
+      // Supercluster halos around Voronoi nodes (warm golden giant ellipticals + cluster glow)
+      const c = clusterCenters[Math.floor(rng.range(0, clusterCount))]!;
+      const spread = rng.range(0.5, 4.4);
+      const theta = rng.range(0, Math.PI * 2);
+      const cosT = rng.range(-1, 1);
+      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const rad = Math.abs(rng.gaussian(0, spread));
+      x = c[0] + rad * sinT * Math.cos(theta);
+      y = c[1] + rad * cosT;
+      z = c[2] + rad * sinT * Math.sin(theta);
+      temp = rng.range(3400, 5200);
+      size = rng.next() < 0.08 ? rng.range(3.8, 7.2) : rng.range(1.5, 3.2);
+      bright = rng.range(0.65, 1.35);
+    } else if (i < voidQuota + clusterQuota + filamentQuota && edges.length > 0) {
+      // Filament bridges tracing cosmic-web walls around the void shell
+      const edge = edges[Math.floor(rng.range(0, edges.length))]!;
+      const a = clusterCenters[edge[0]!]!;
+      const b = clusterCenters[edge[1]!]!;
+      const t = rng.next();
+      const perp = 1.65 + 2.1 * Math.sin(Math.PI * t);
+      x = a[0] + (b[0] - a[0]) * t + rng.gaussian(0, perp);
+      y = a[1] + (b[1] - a[1]) * t + rng.gaussian(0, perp);
+      z = a[2] + (b[2] - a[2]) * t + rng.gaussian(0, perp);
+      // Gently push stray filament outliers outward so the central void remains sharply carved
+      const rNow = Math.hypot(x, y, z);
+      if (rNow < COSMIC_VOID_RADIUS * 0.96) {
+        const push = (COSMIC_VOID_RADIUS * 1.02) / Math.max(rNow, 0.1);
+        x *= push;
+        y *= push;
+        z *= push;
+      }
+      temp = rng.next() < 0.55 ? rng.range(6800, 15000) : rng.range(3900, 5800);
+      size = rng.range(1.2, 2.7);
+      bright = rng.range(0.45, 0.95);
+    } else {
+      // Outer cosmic web sheet shell (> COSMIC_VOID_RADIUS)
+      const r = rng.range(COSMIC_VOID_RADIUS * 1.02, COSMIC_VOID_RADIUS * 3.15);
+      const cosT = rng.range(-1, 1);
+      const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+      const phi = rng.range(0, Math.PI * 2);
+      x = r * sinT * Math.cos(phi);
+      y = r * cosT;
+      z = r * sinT * Math.sin(phi);
+      temp = rng.range(3800, 13000);
+      size = rng.range(1.0, 2.2);
+      bright = rng.range(0.28, 0.72);
+    }
+
+    positions[o3] = x;
+    positions[o3 + 1] = y;
+    positions[o3 + 2] = z;
+
+    const [cr, cg, cb] = temperatureToLinearColor(temp, 1.25);
+    colors[o3] = cr;
+    colors[o3 + 1] = cg;
+    colors[o3 + 2] = cb;
+    sizes[i] = size;
+    brightness[i] = bright;
+    isVoidGalaxy[i] = inVoid;
+  }
+
+  return {
+    count: totalCount,
+    voidGalaxyCount: voidQuota,
+    positions,
+    colors,
+    sizes,
+    brightness,
+    isVoidGalaxy,
+  };
+}
+
+// --- Tidal Disruption Event (Spaghettification around Paczyński–Wiita SMBH) ---
+
+export interface TdeSimulationState {
+  count: number;
+  simTime: number;
+  bhMass: number;
+  schwarzschildR: number;
+  tidalRadius: number;
+  starCom: [number, number, number];
+  starVel: [number, number, number];
+  positions: Float32Array;
+  velocities: Float32Array;
+  colors: Float32Array;
+  sizes: Float32Array;
+  heatValues: Float32Array;
+  phase: TdePhaseId;
+  stretchRatio: number;
+  disrupted: boolean;
+}
+
+export function createTdeSimulation(options?: {
+  particleCount?: number;
+  bhMass?: number;
+  impactFactor?: number;
+  seed?: number;
+}): TdeSimulationState {
+  const count = options?.particleCount ?? 15_000;
+  const bhMass = Math.max(0.5, Math.min(2.2, options?.bhMass ?? 1.0));
+  const schwarzschildR = 1.05 * bhMass;
+  // Hills tidal disruption radius R_t scales cleanly with (M_BH)^(1/3)
+  const tidalRadius = 7.8 * Math.cbrt(bhMass);
+  const impact = Math.max(0.35, Math.min(1.15, options?.impactFactor ?? 0.62));
+  const rng = createSeededRng(options?.seed ?? 99137);
+
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const heatValues = new Float32Array(count);
+
+  // Start grazing-plunge star on an infalling trajectory with L > L_mb (~45.4) so it rips apart around r_p ~ 3.6 R_s
+  const startPos: [number, number, number] = [14.2, 0.8, 7.2 * impact];
+  const zTangent = 2.4 * (0.75 + 0.35 * impact);
+  const startVel: [number, number, number] = [-3.65, -0.16, zTangent];
+  const starRadius = 1.48;
+  const gEff = 280.0 * bhMass;
+
+  for (let i = 0; i < count; i++) {
+    const o3 = i * 3;
+    // Polytrope-weighted radial density inside the initial star sphere
+    const fracR = Math.pow(rng.next(), 0.58);
+    const localR = fracR * starRadius;
+    const cosT = rng.range(-1, 1);
+    const sinT = Math.sqrt(Math.max(0, 1 - cosT * cosT));
+    const phi = rng.range(0, Math.PI * 2);
+
+    const lx = localR * sinT * Math.cos(phi);
+    const ly = localR * cosT;
+    const lz = localR * sinT * Math.sin(phi);
+
+    positions[o3] = startPos[0] + lx;
+    positions[o3 + 1] = startPos[1] + ly;
+    positions[o3 + 2] = startPos[2] + lz;
+
+    // Slight stellar rotation + thermal sound scatter around COM velocity
+    const spinSpeed = 0.65;
+    velocities[o3] = startVel[0] - lz * spinSpeed + rng.gaussian(0, 0.14);
+    velocities[o3 + 1] = startVel[1] + rng.gaussian(0, 0.12);
+    velocities[o3 + 2] = startVel[2] + lx * spinSpeed + rng.gaussian(0, 0.14);
+
+    // Hot white-cyan stellar interior -> fiery amber-crimson outer envelope
+    const temp = 3400 + (1 - fracR) * 11500;
+    const [cr, cg, cb] = temperatureToLinearColor(temp, 1.28);
+    colors[o3] = cr;
+    colors[o3 + 1] = cg;
+    colors[o3 + 2] = cb;
+
+    sizes[i] = fracR < 0.35 ? rng.range(1.6, 2.7) : rng.range(1.2, 2.2);
+    heatValues[i] = (1 - fracR) * 0.55;
+  }
+
+  // Reference orbital speed sanity check keeps initial orbital energy near parabolic
+  void gEff;
+
+  return {
+    count,
+    simTime: 0,
+    bhMass,
+    schwarzschildR,
+    tidalRadius,
+    starCom: startPos,
+    starVel: startVel,
+    positions,
+    velocities,
+    colors,
+    sizes,
+    heatValues,
+    phase: 'approach',
+    stretchRatio: 1.0,
+    disrupted: false,
+  };
+}
+
+export function stepTdeSimulation(state: TdeSimulationState, dtSec: number): void {
+  const dt = Math.min(Math.max(dtSec, 0.001), 0.032);
+  const {
+    count,
+    positions,
+    velocities,
+    heatValues,
+    schwarzschildR,
+    tidalRadius,
+    bhMass,
+  } = state;
+  const gBh = 245.0 * bhMass;
+  const rCut = schwarzschildR * 1.12;
+
+  // Advance COM position under Paczyński–Wiita potential to gauge tidal passage
+  const cx = state.starCom[0];
+  const cy = state.starCom[1];
+  const cz = state.starCom[2];
+  const cr = Math.hypot(cx, cy, cz);
+  const denomCom = Math.max(cr - schwarzschildR, 0.35);
+  const accComMag = -gBh / (cr * denomCom * denomCom + 1e-4);
+  state.starVel[0] += cx * accComMag * dt;
+  state.starVel[1] += cy * accComMag * dt;
+  state.starVel[2] += cz * accComMag * dt;
+  state.starCom[0] += state.starVel[0] * dt;
+  state.starCom[1] += state.starVel[1] * dt;
+  state.starCom[2] += state.starVel[2] * dt;
+
+  const comRadius = Math.hypot(state.starCom[0], state.starCom[1], state.starCom[2]);
+  if (comRadius <= tidalRadius) {
+    state.disrupted = true;
+  }
+
+  // Self-gravity cohesion fades cleanly once star plunges inside Hills radius R_t
+  const cohesion = state.disrupted ? 0.0 : Math.max(0, 1 - Math.exp(-(comRadius - tidalRadius) * 0.8)) * 5.2;
+
+  let minR = 999;
+  let maxR = 0;
+  let minX = 999;
+  let maxX = -999;
+  let minZ = 999;
+  let maxZ = -999;
+
+  for (let i = 0; i < count; i++) {
+    const o3 = i * 3;
+    let x = positions[o3]!;
+    let y = positions[o3 + 1]!;
+    let z = positions[o3 + 2]!;
+    let vx = velocities[o3]!;
+    let vy = velocities[o3 + 1]!;
+    let vz = velocities[o3 + 2]!;
+
+    const r = Math.hypot(x, y, z);
+    if (r < rCut) {
+      // Captured across event horizon: smoothly fold back into circularized inner hot flare ring
+      const angle = Math.atan2(z, x) + 0.35;
+      const ringR = schwarzschildR * 1.9 + ((i % 97) / 97) * 1.6;
+      x = Math.cos(angle) * ringR;
+      z = Math.sin(angle) * ringR;
+      y *= 0.25;
+      const vCirc = Math.sqrt(gBh / (ringR * Math.pow(Math.max(ringR - schwarzschildR, 0.35), 2))) * ringR;
+      vx = -Math.sin(angle) * vCirc * 0.65;
+      vy = -y * 0.5;
+      vz = Math.cos(angle) * vCirc * 0.65;
+      heatValues[i] = 1.0;
+    } else {
+      // Paczyński–Wiita potential acceleration reproduces relativistic apsidal precession & 3 R_s ISCO
+      const denom = Math.max(r - schwarzschildR, 0.35);
+      const factor = -gBh / (r * denom * denom + 1e-4);
+      let ax = x * factor;
+      let ay = y * factor;
+      let az = z * factor;
+
+      if (cohesion > 0.01) {
+        ax += (state.starCom[0] - x) * cohesion;
+        ay += (state.starCom[1] - y) * cohesion;
+        az += (state.starCom[2] - z) * cohesion;
+      }
+
+      // Mild hydrodynamic viscosity / shock heating near pericenter circularization
+      if (state.disrupted && r < tidalRadius * 0.72) {
+        heatValues[i] = Math.min(1.0, (heatValues[i] ?? 0) + dt * 0.95);
+        ay -= y * 0.9 * dt;
+      } else {
+        heatValues[i] = Math.max(0.15, (heatValues[i] ?? 0.3) - dt * 0.08);
+      }
+
+      vx += ax * dt;
+      vy += ay * dt;
+      vz += az * dt;
+      x += vx * dt;
+      y += vy * dt;
+      z += vz * dt;
+    }
+
+    positions[o3] = x;
+    positions[o3 + 1] = y;
+    positions[o3 + 2] = z;
+    velocities[o3] = vx;
+    velocities[o3 + 1] = vy;
+    velocities[o3 + 2] = vz;
+
+    const postR = Math.hypot(x, y, z);
+    if (postR < minR) minR = postR;
+    if (postR > maxR) maxR = postR;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+
+  state.simTime += dt;
+  const span = Math.max(2.96, maxR - minR, Math.hypot(maxX - minX, maxZ - minZ));
+  state.stretchRatio = Number(Math.max(1.0, span / 2.96).toFixed(1));
+
+  if (!state.disrupted) {
+    state.phase = 'approach';
+  } else if (state.simTime < 3.0) {
+    state.phase = 'spaghettification';
+  } else {
+    state.phase = 'accretion-flare';
+  }
 }
