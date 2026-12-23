@@ -528,7 +528,7 @@ export class VortexiaEngine {
 
   private bakeDeepSpaceSkyCube(): void {
     if (!this.renderer) return;
-    const skyRes = this.capabilities.isMobileOrLowEnd ? 512 : 768;
+    const skyRes = this.capabilities.isMobileDevice ? 512 : 768;
     const rtType = this.capabilities.supportsHalfFloatRenderTarget
       ? THREE.HalfFloatType
       : THREE.UnsignedByteType;
@@ -786,6 +786,7 @@ export class VortexiaEngine {
       uniforms: {
         uTime: { value: 0 },
         uJetIntensity: { value: 1.0 },
+        uSchwarzschildR: { value: 0.65 },
       },
       transparent: true,
       depthWrite: false,
@@ -879,6 +880,11 @@ export class VortexiaEngine {
     setUniform(this.blackHoleMat, 'uBoundRadius', boundR);
     setUniform(this.galaxyVolumeMat, 'uSchwarzschildR', rs);
     setUniform(this.galaxyVolumeMat, 'uBlackHoleBoundR', boundR);
+    setUniform(this.jetMat, 'uSchwarzschildR', rs);
+
+    if (this.controls && this.mode === 'observatory') {
+      this.controls.minDistance = Math.max(2.6, 5.2 * mass);
+    }
 
     this.jetGroup.visible = this.config.agnJets && this.config.jetIntensity > 0.02;
     this.jetGroup.scale.set(0.6 + mass * 0.35, 0.8 + mass * 0.3, 0.6 + mass * 0.35);
@@ -1155,7 +1161,7 @@ export class VortexiaEngine {
     if (!this.renderer || this.contextLost) return;
     if (this.wormholeSkyCubeRT && !force) return;
 
-    const skyRes = this.capabilities.isMobileOrLowEnd ? 512 : 768;
+    const skyRes = this.capabilities.isMobileDevice ? 512 : 768;
     const rtType = this.capabilities.supportsHalfFloatRenderTarget
       ? THREE.HalfFloatType
       : THREE.UnsignedByteType;
@@ -1404,22 +1410,24 @@ export class VortexiaEngine {
     } else if (scenario === 'cosmic-void') {
       this.ensureCosmicVoidScene();
       if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = true;
-      this.flyTo([0, 12.0, 42.0], [0, 0, 0], 1100);
+      this.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
     } else if (scenario === 'tde') {
       this.ensureTdeScene();
       if (this.tdePoints) this.tdePoints.visible = true;
       if (this.tdeBhSphere) this.tdeBhSphere.visible = true;
       this.restartTdeSimulation(false);
-      this.flyTo([4.2, 9.2, 22.0], [0, 0, 0], 950);
+      this.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
     }
 
     if (this.controls) {
       this.controls.minDistance =
         scenario === 'wormhole'
-          ? this.wormholeThroatRadius * 1.15
+          ? this.wormholeThroatRadius * 1.72
           : scenario === 'cosmic-void'
             ? 2.2
-            : 4.2;
+            : scenario === 'tde'
+              ? 8.5
+              : 5.6;
     }
     this.syncCosmosSkyDome();
     this.emitTelemetryNow();
@@ -1429,14 +1437,14 @@ export class VortexiaEngine {
     if (this.mode !== 'cosmos' || this.cosmosScenario !== 'cosmic-void' || !this.camera) return;
     const inside = this.camera.position.length() < COSMIC_VOID_RADIUS;
     if (inside) {
-      this.flyTo([0, 12.0, 42.0], [0, 0, 0], 1650);
+      this.flyTo([0, 14.0, 54.0], [0, 0, 0], 1650);
     } else {
       this.flyTo([0.6, 1.2, 4.2], [0, 0, 0], 1850);
     }
   }
 
   public restartTdeSimulation(jumpToTear = false): void {
-    const count = this.capabilities.isMobileOrLowEnd ? 10_000 : 15_000;
+    const count = this.capabilities.isMobileOrLowEnd ? 7_500 : 11_000;
     const tde = createTdeSimulation({
       particleCount: count,
       bhMass: this.tdeBhMass,
@@ -1523,7 +1531,7 @@ export class VortexiaEngine {
       this.wormholeThroatRadius = clamp(options.throatRadius, 1.8, 5.2);
       setUniform(this.wormholeMat, 'uThroatRadius', this.wormholeThroatRadius);
       if (this.controls && this.mode === 'cosmos' && this.cosmosScenario === 'wormhole') {
-        this.controls.minDistance = this.wormholeThroatRadius * 1.15;
+        this.controls.minDistance = this.wormholeThroatRadius * 1.72;
       }
     }
     if (options.wormholeLensing !== undefined) {
@@ -1613,7 +1621,9 @@ export class VortexiaEngine {
     } else if (mode === 'cosmos') {
       this.setCosmosScenario(this.cosmosScenario);
     } else {
-      if (this.controls) this.controls.minDistance = 1.8;
+      if (this.controls) {
+        this.controls.minDistance = Math.max(2.6, 5.2 * clamp(this.config.blackHoleMass, 0.3, 3.0));
+      }
       this.syncCosmosSkyDome();
       this.envCubeDirty = true;
     }
@@ -2023,9 +2033,9 @@ export class VortexiaEngine {
 
   private getBlackHoleMaxSteps(): number {
     const tier = tierFromStarCount(this.config.starCount);
-    if (tier === 'eco') return 76.0;
-    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 92.0;
-    return 132.0;
+    if (tier === 'eco') return 60.0;
+    if (this.capabilities.isMobileOrLowEnd || tier === 'balanced') return 74.0;
+    return 92.0;
   }
 
   public setAutoQualityEnabled(enabled: boolean): void {
@@ -2366,16 +2376,7 @@ export class VortexiaEngine {
     const parent = this.canvas.parentElement;
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
-    const rawDpr = window.devicePixelRatio || 1;
-    const baseCap = Math.min(
-      rawDpr,
-      this.capabilities.isMobileDevice
-        ? 1.2
-        : this.capabilities.isMobileOrLowEnd
-          ? 1.35
-          : 1.55
-    );
-    const pixelRatio = Math.max(0.6, baseCap * this.adaptiveResolutionScale);
+    const pixelRatio = Math.max(0.55, this.capabilities.cappedPixelRatio * this.adaptiveResolutionScale);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -2493,18 +2494,22 @@ export class VortexiaEngine {
       this.fpsAccumulator = 0;
 
       if (
-        this.autoQuality &&
         this.warmupSeconds >= 1.4 &&
         !this.paused &&
         !document.hidden &&
         this.currentFps > 0 &&
-        this.currentFps < 28
+        this.currentFps < 32
       ) {
         this.lowFpsSeconds++;
         const currentTier = tierFromStarCount(this.config.starCount);
-        const severeLag = this.currentFps < 18;
+        const severeLag = this.currentFps < 20;
 
-        if (this.mode === 'observatory' && this.lowFpsSeconds >= 2 && currentTier !== 'eco') {
+        if (
+          this.autoQuality &&
+          this.mode === 'observatory' &&
+          this.lowFpsSeconds >= 2 &&
+          currentTier !== 'eco'
+        ) {
           this.lowFpsSeconds = 0;
           let nextTier: QualityTier = currentTier;
           if (currentTier === 'extreme') {
@@ -2520,8 +2525,8 @@ export class VortexiaEngine {
           if (nextTier !== currentTier) {
             this.config.starCount = QUALITY_PARTICLE_COUNTS[nextTier];
             this.syncSandboxStarBudgetForTier(nextTier);
-            if (severeLag && this.adaptiveResolutionScale > 0.78) {
-              this.adaptiveResolutionScale = 0.78;
+            if (severeLag && this.adaptiveResolutionScale > 0.72) {
+              this.adaptiveResolutionScale = 0.72;
               this.handleResize();
             }
             this.rebuildGalaxyGeometry();
@@ -2532,11 +2537,12 @@ export class VortexiaEngine {
               `Auto quality stepped down to ${kLabel} stars`
             );
           }
-        } else if (this.lowFpsSeconds >= 2 && this.adaptiveResolutionScale > 0.62) {
+        } else if (this.lowFpsSeconds >= 2 && this.adaptiveResolutionScale > 0.55) {
           this.lowFpsSeconds = 0;
+          const stepDown = severeLag ? 0.20 : 0.14;
           this.adaptiveResolutionScale = Math.max(
-            0.62,
-            Number((this.adaptiveResolutionScale - 0.16).toFixed(2))
+            0.55,
+            Number((this.adaptiveResolutionScale - stepDown).toFixed(2))
           );
           this.handleResize();
         }
@@ -2644,7 +2650,7 @@ export class VortexiaEngine {
       }
     } else if (this.wormholePortalAnim) {
       const anim = this.wormholePortalAnim;
-      const t = clamp((nowMs - anim.startMs) / 2100, 0, 1);
+      const t = clamp((nowMs - anim.startMs) / 1600, 0, 1);
       const throatDiveDist = this.wormholeThroatRadius * 1.05;
       const pLen = Math.max(anim.startPos.length(), throatDiveDist);
       const entryDirX = anim.startPos.x / pLen;
@@ -2701,11 +2707,11 @@ export class VortexiaEngine {
 
     this.controls.update();
 
-    // Tight optical crossfade from natural golden nucleus (> 18 kpc) to raymarched black hole (<= 9.5 kpc)
+    // Tight optical crossfade from natural golden nucleus (> 16.5 kpc) to opaque raymarched black hole (<= 10.8 kpc)
     const camDist = this.camera.position.length();
     const camDistKpc = camDist * WORLD_TO_KPC;
     const zoomReveal =
-      this.mode === 'observatory' ? 1.0 - smoothstep(9.5, 18.0, camDistKpc) : 0.0;
+      this.mode === 'observatory' ? 1.0 - smoothstep(10.8, 16.5, camDistKpc) : 0.0;
     const coreReveal =
       this.mode === 'observatory'
         ? this.config.alwaysShowCore
@@ -2728,29 +2734,31 @@ export class VortexiaEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    this.renderer.toneMappingExposure = 1.08 - 0.14 * coreReveal;
+    this.renderer.toneMappingExposure = 1.08 - 0.16 * coreReveal;
     if (this.bloomPass) {
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
-          ? Math.min(this.config.bloomStrength, 0.72)
+          ? this.cosmosScenario === 'tde'
+            ? Math.min(this.config.bloomStrength, 0.54)
+            : Math.min(this.config.bloomStrength, 0.64)
           : this.config.bloomStrength
         : 0.0;
-      this.bloomPass.strength = baseBloom * (1.0 - 0.36 * coreReveal);
+      this.bloomPass.strength = baseBloom * (1.0 - 0.46 * coreReveal);
     }
-    const coreExposure = 1.0 - 0.88 * coreReveal;
+    const coreExposure = 1.0 - 0.92 * coreReveal;
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
     }
 
     if (this.mode === 'cosmos') {
-      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 50.0 : 64.0;
+      const cosmosSteps = this.isDragging || this.capabilities.isMobileOrLowEnd ? 40.0 : 50.0;
       setUniform(this.wormholeMat, 'uTime', this.visualTime);
-      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 36.0 : 52.0);
+      setUniform(this.wormholeMat, 'uMaxSteps', this.isDragging ? 32.0 : 46.0);
       setUniform(this.binaryBhMat, 'uTime', this.visualTime);
       setUniform(this.binaryBhMat, 'uMaxSteps', cosmosSteps);
       setUniform(this.cosmicVoidMat, 'uTime', this.visualTime);
-      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 30.0 : 40.0);
+      setUniform(this.tdeBhMat, 'uMaxSteps', this.isDragging ? 26.0 : 36.0);
     }
 
     for (const mat of [this.starMaterial, this.nebulaMaterial, this.dustMaterial]) {
@@ -2766,10 +2774,10 @@ export class VortexiaEngine {
     setUniform(this.blackHoleMat, 'uLensingOpacity', 0.65 + 0.35 * coreReveal);
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
-    // Lazily capture live galaxy cubemap only once near or entering Core Dive (< 24 kpc)
+    // Lazily capture live galaxy cubemap on dirty transitions (avoid periodic frame spikes)
     if (this.mode === 'observatory' && (coreReveal > 0.005 || camDistKpc < 24.0)) {
       this.envCubeFrameCounter++;
-      if (this.envCubeDirty || (coreReveal > 0.08 && this.envCubeFrameCounter % 24 === 0)) {
+      if (this.envCubeDirty || (coreReveal > 0.08 && this.envCubeFrameCounter % 180 === 0)) {
         this.updateEnvCubemap();
       }
     }
