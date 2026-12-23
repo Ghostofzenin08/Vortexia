@@ -14,6 +14,7 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Film,
   HelpCircle,
   MoreHorizontal,
   Orbit,
@@ -662,9 +663,12 @@ export function App(): React.ReactElement {
   const [splitPosition, setSplitPosition] = useState(0.5);
   const [labOpen, setLabOpen] = useState(false);
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
+  const [cinemaMode, setCinemaMode] = useState(false);
+  const [hudIdle, setHudIdle] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const idleTimerRef = useRef<number | null>(null);
   const [showFirstVisitHint, setShowFirstVisitHint] = useState<boolean>(readInitialHintState);
   const [rogueArmed, setRogueArmed] = useState(false);
   const [activeRail, setActiveRail] = useState<DirectorRailId | null>(null);
@@ -1228,6 +1232,46 @@ export function App(): React.ReactElement {
     showToast(copied ? 'URL copied' : 'URL updated');
   }, [autoQuality, config, cosmosScenario, mode, showToast]);
 
+  // Smart 4-second auto-hide for peripheral controls when Astrophysics Lab is closed
+  useEffect(() => {
+    const resetIdleTimer = () => {
+      setHudIdle(false);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      if (!labOpen && !shortcutsOpen && !moreMenuOpen && !qualityMenuOpen && !rogueArmed) {
+        idleTimerRef.current = window.setTimeout(() => {
+          setHudIdle(true);
+        }, 4000);
+      }
+    };
+
+    resetIdleTimer();
+    window.addEventListener('pointermove', resetIdleTimer, { passive: true });
+    window.addEventListener('pointerdown', resetIdleTimer, { passive: true });
+    window.addEventListener('touchstart', resetIdleTimer, { passive: true });
+    window.addEventListener('wheel', resetIdleTimer, { passive: true });
+    window.addEventListener('keydown', resetIdleTimer);
+
+    return () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      window.removeEventListener('pointermove', resetIdleTimer);
+      window.removeEventListener('pointerdown', resetIdleTimer);
+      window.removeEventListener('touchstart', resetIdleTimer);
+      window.removeEventListener('wheel', resetIdleTimer);
+      window.removeEventListener('keydown', resetIdleTimer);
+    };
+  }, [labOpen, moreMenuOpen, qualityMenuOpen, rogueArmed, shortcutsOpen]);
+
+  const handleToggleCinema = useCallback(() => {
+    setMoreMenuOpen(false);
+    setQualityMenuOpen(false);
+    setLabOpen(false);
+    setCinemaMode((prev) => !prev);
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -1259,11 +1303,17 @@ export function App(): React.ReactElement {
       } else if (e.key === 'h' || e.key === 'H') {
         setMoreMenuOpen(false);
         setHudHidden((prev) => !prev);
+      } else if (e.key === 'f' || e.key === 'F') {
+        setMoreMenuOpen(false);
+        setQualityMenuOpen(false);
+        setLabOpen(false);
+        setCinemaMode((prev) => !prev);
       } else if (e.key === 'v' || e.key === 'V') {
         handleToggleRecording();
       } else if (e.key === 'p' || e.key === 'P') {
         void handleSnapshot();
       } else if (e.key === 'l' || e.key === 'L') {
+        setCinemaMode(false);
         setLabOpen((prev) => !prev);
       } else if (e.key === '?') {
         setShortcutsOpen((prev) => !prev);
@@ -1274,6 +1324,7 @@ export function App(): React.ReactElement {
         setLabOpen(false);
         setSelectedLandmarkId(null);
         setHudHidden(false);
+        setCinemaMode(false);
         if (rogueArmed) handleToggleRogueArm();
       }
     };
@@ -1383,6 +1434,16 @@ export function App(): React.ReactElement {
         onClick: () => void handleShare(),
       },
       {
+        id: 'cinema',
+        label: cinemaMode ? 'Exit Cinema 2.39:1' : 'Cinema 2.39:1',
+        shortLabel: 'Cinema',
+        title: 'Toggle 2.39:1 Cinema Letterbox Mode (F)',
+        shortcut: 'F',
+        icon: <Film size={13} />,
+        active: cinemaMode,
+        onClick: handleToggleCinema,
+      },
+      {
         id: 'hide-hud',
         label: 'Hide HUD',
         title: 'Hide HUD (H)',
@@ -1406,8 +1467,10 @@ export function App(): React.ReactElement {
       handleResetCamera,
       handleShare,
       handleSnapshot,
+      handleToggleCinema,
       handleToggleLabels,
       handleToggleRecording,
+      cinemaMode,
       isRecording,
       labelsEnabled,
     ]
@@ -1496,20 +1559,31 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {toast && !hudHidden && !isRecording && <div className="toast-banner">{toast}</div>}
+      {toast && !hudHidden && !isRecording && !cinemaMode && <div className="toast-banner">{toast}</div>}
 
-      <div className={`hud-layer ${hudHidden || isRecording ? 'hud-hidden' : ''}`}>
-        {labelsEnabled && mode === 'observatory' && !hudHidden && !isRecording && !labOpen && (
-          <LandmarkOverlay
-            subscribe={subscribeLandmarks}
-            getSnapshot={getLandmarksSnapshot}
-            selectedId={selectedLandmarkId}
-            onSelectLandmark={handleSelectLandmark}
-            onClearSelected={() => setSelectedLandmarkId(null)}
-          />
+      <div className={`cinema-letterbox-bar top ${cinemaMode ? 'active' : ''}`} aria-hidden="true" />
+      <div className={`cinema-letterbox-bar bottom ${cinemaMode ? 'active' : ''}`} aria-hidden="true" />
+
+      <div
+        className={`hud-layer ${hudHidden || isRecording ? 'hud-hidden' : ''} ${
+          hudIdle && !labOpen && !shortcutsOpen && !moreMenuOpen && !qualityMenuOpen && !rogueArmed
+            ? 'hud-auto-idle'
+            : ''
+        }`}
+      >
+        {labelsEnabled && mode === 'observatory' && !hudHidden && !isRecording && !cinemaMode && !labOpen && (
+          <div className="hud-idle-fade">
+            <LandmarkOverlay
+              subscribe={subscribeLandmarks}
+              getSnapshot={getLandmarksSnapshot}
+              selectedId={selectedLandmarkId}
+              onSelectLandmark={handleSelectLandmark}
+              onClearSelected={() => setSelectedLandmarkId(null)}
+            />
+          </div>
         )}
 
-        {mode === 'cosmos' && cosmosScenario === 'bh-merger' && !hudHidden && !isRecording && (
+        {mode === 'cosmos' && cosmosScenario === 'bh-merger' && !hudHidden && !isRecording && !cinemaMode && (
           <LigoStrainHud
             subscribe={subscribeTelemetry}
             getSnapshot={getTelemetrySnapshot}
@@ -1518,7 +1592,8 @@ export function App(): React.ReactElement {
         )}
 
         {/* Minimal Corner Top Bar */}
-        <div className="hud-topbar">
+        {!cinemaMode && (
+        <div className="hud-topbar hud-idle-fade">
           <div className="minimal-bar hud-interactive">
             <span className="brand-wordmark">Vortexia</span>
             <span className="bar-divider" />
@@ -1653,9 +1728,10 @@ export function App(): React.ReactElement {
             </div>
           </div>
         </div>
+        )}
 
         {/* Collapsible Lab Drawer (Closed by Default) */}
-        {labOpen && (
+        {labOpen && !cinemaMode && (
           <AstrophysicsLab
             mode={mode}
             mergerScenario={mergerScenario}
@@ -1702,8 +1778,8 @@ export function App(): React.ReactElement {
         )}
 
         {/* Bottom HUD Stack: Context / Hint / Back-to-Galaxy + Preset Dock + Utility Pills */}
-        {!hudHidden && !isRecording && (
-        <div className="bottom-hud-stack">
+        {!hudHidden && !isRecording && !cinemaMode && (
+        <div className="bottom-hud-stack hud-idle-fade">
           <ContextualBottomBar
             subscribe={subscribeTelemetry}
             getSnapshot={getTelemetrySnapshot}
@@ -1970,6 +2046,18 @@ export function App(): React.ReactElement {
         </div>
         )}
       </div>
+
+      {cinemaMode && !hudHidden && !isRecording && (
+        <button
+          type="button"
+          className={`hud-btn cinema-exit-btn hud-interactive ${hudIdle ? 'idle-dim' : ''}`}
+          onClick={handleToggleCinema}
+          title="Exit 2.39:1 Cinema Mode (F)"
+        >
+          <Film size={13} />
+          <span>2.39:1 Cinema (F)</span>
+        </button>
+      )}
 
       {hudHidden && !isRecording && (
         <button
