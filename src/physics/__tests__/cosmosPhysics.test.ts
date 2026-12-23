@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeLigoSignalState } from '../../audio/SpaceAudioEngine';
 import {
   COSMIC_VOID_RADIUS,
   computeBinaryBhMergerState,
@@ -92,6 +93,69 @@ describe('Cosmos Phenomena Physics & URL Serialization', () => {
     expect(insideCount).toBeGreaterThan(20);
     expect(insideCount / field.count).toBeLessThan(0.02);
     expect(outsideCount).toBeGreaterThan(field.count * 0.98);
+    expect(field.filamentVertexCount).toBeGreaterThan(100);
+    expect(field.filamentPositions.length).toBe(field.filamentVertexCount * 3);
+    expect(field.filamentColors.length).toBe(field.filamentVertexCount * 3);
+    for (let i = 0; i < field.filamentPositions.length; i++) {
+      expect(Number.isFinite(field.filamentPositions[i]!)).toBe(true);
+    }
+  });
+
+  it('computes monotonically rising LIGO chirp frequency from inspiral to merger peak and ringdown', () => {
+    const baseTelemetry = {
+      fps: 60,
+      simTimeMyr: 1.0,
+      totalParticles: 0,
+      starParticles: 0,
+      nebulaParticles: 0,
+      dustParticles: 0,
+      backgroundParticles: 0,
+      cameraDistanceKpc: 11,
+      coreRadiusKpc: 0.4,
+      solarCircleVelocityKms: 215,
+      mode: 'cosmos' as const,
+      activeTier: 'balanced' as const,
+      autoQuality: true,
+      coreSeparationKpc: 10,
+      mergerPhase: 'approach' as const,
+      cosmosScenario: 'bh-merger' as const,
+      wormholeSide: 1 as const,
+      bhMergerPhase: 'inspiral' as const,
+      bhSeparationRs: 4.4,
+      gwChirpFactor: 1.1,
+      voidInside: false,
+      voidDistanceMpc: 120,
+      voidGalaxyCount: 140,
+      tdePhase: 'approach' as const,
+      tdeStretchRatio: 1.0,
+      rogueCount: 0,
+      contextLost: false,
+    };
+
+    const early = computeLigoSignalState(baseTelemetry);
+    const lateInspiral = computeLigoSignalState({
+      ...baseTelemetry,
+      bhSeparationRs: 1.6,
+      gwChirpFactor: 4.8,
+    });
+    const peak = computeLigoSignalState({
+      ...baseTelemetry,
+      bhMergerPhase: 'coalescence',
+      bhSeparationRs: 0.4,
+      gwChirpFactor: 6.5,
+    });
+    const ringdown = computeLigoSignalState({
+      ...baseTelemetry,
+      bhMergerPhase: 'ringdown',
+      bhSeparationRs: 0.0,
+      gwChirpFactor: 1.4,
+    });
+
+    expect(early.frequencyHz).toBeGreaterThanOrEqual(45);
+    expect(lateInspiral.frequencyHz).toBeGreaterThan(early.frequencyHz);
+    expect(peak.frequencyHz).toBeGreaterThanOrEqual(260);
+    expect(peak.strainNormalized).toBeGreaterThan(early.strainNormalized);
+    expect(ringdown.frequencyHz).toBeLessThan(peak.frequencyHz);
   });
 
   it('stretches and heats an infalling star cleanly through Hills tidal disruption and fallback flare', () => {
