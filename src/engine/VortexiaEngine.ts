@@ -322,6 +322,8 @@ export class VortexiaEngine {
   private aboutTargetParallaxX = 0;
   private aboutTargetParallaxY = 0;
   private aboutOrbitAngle = 0;
+  private readonly aboutRollQuat = new THREE.Quaternion();
+  private readonly aboutZAxis = new THREE.Vector3(0, 0, 1);
   private aboutSavedState: {
     mode: SimulationMode;
     cosmosScenario: CosmosScenarioId;
@@ -329,6 +331,10 @@ export class VortexiaEngine {
     target: THREE.Vector3;
     paused: boolean;
     controlsEnabled: boolean;
+    starsVisible: boolean;
+    nebulaVisible: boolean;
+    dustVisible: boolean;
+    volumeVisible: boolean;
   } | null = null;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
@@ -984,7 +990,7 @@ export class VortexiaEngine {
     const mass = clamp(this.config.blackHoleMass, 0.3, 3.0);
     // Intentionally enlarged ~10^8-10^9x physical SMBH scale (0.31-0.93 kpc) for visibility inside the disk
     const rs = 0.62 * mass;
-    const boundR = rs * 14.2;
+    const boundR = rs * 15.8;
 
     this.blackHoleSphere.scale.setScalar(boundR);
     setUniform(this.blackHoleMat, 'uSchwarzschildR', rs);
@@ -2765,9 +2771,21 @@ export class VortexiaEngine {
       this.cosmosGroup.visible = false;
       this.envCubeDirty = true;
       const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
+      if (this.starPoints) this.starPoints.visible = preset !== 'core';
+      if (this.nebulaPoints) this.nebulaPoints.visible = preset !== 'core' && this.nebulaEnabled;
+      if (this.dustPoints) this.dustPoints.visible = preset !== 'core' && this.dustEnabled;
+      if (this.galaxyVolumeMesh) this.galaxyVolumeMesh.visible = preset !== 'core';
       this.controls.target.set(0, 0, 0);
       if (preset === 'core') {
-        this.camera.position.set(5.4 * m, 2.0 * m, 8.4 * m);
+        // Pulled back ~1.55x at ~10 deg grazing elevation so the full sweeping disk fits cleanly on the right
+        const coreR = 15.6 * m;
+        const elevRad = (10.0 * Math.PI) / 180;
+        const az = 0.42;
+        this.camera.position.set(
+          Math.sin(az) * Math.cos(elevRad) * coreR,
+          Math.sin(elevRad) * coreR,
+          Math.cos(az) * Math.cos(elevRad) * coreR
+        );
       } else {
         this.camera.position.set(22.0, 21.5, 56.0);
       }
@@ -2793,6 +2811,10 @@ export class VortexiaEngine {
           target: this.controls.target.clone(),
           paused: this.paused,
           controlsEnabled: this.controls.enabled,
+          starsVisible: this.starPoints?.visible ?? true,
+          nebulaVisible: this.nebulaPoints?.visible ?? this.nebulaEnabled,
+          dustVisible: this.dustPoints?.visible ?? this.dustEnabled,
+          volumeVisible: this.galaxyVolumeMesh?.visible ?? true,
         };
       }
       this.aboutActive = true;
@@ -2835,6 +2857,10 @@ export class VortexiaEngine {
       if (this.multiverseScene) {
         this.multiverseScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'multiverse';
       }
+      if (this.starPoints) this.starPoints.visible = saved.starsVisible;
+      if (this.nebulaPoints) this.nebulaPoints.visible = saved.nebulaVisible;
+      if (this.dustPoints) this.dustPoints.visible = saved.dustVisible;
+      if (this.galaxyVolumeMesh) this.galaxyVolumeMesh.visible = saved.volumeVisible;
       this.camera.position.copy(saved.camPos);
       this.controls.target.copy(saved.target);
     } else {
@@ -3228,31 +3254,41 @@ export class VortexiaEngine {
       const damp = Math.min(1, rawDt * 3.5);
       this.aboutParallaxX += (this.aboutTargetParallaxX - this.aboutParallaxX) * damp;
       this.aboutParallaxY += (this.aboutTargetParallaxY - this.aboutParallaxY) * damp;
-      this.aboutOrbitAngle += rawDt * (this.aboutBackdrop === 'core' ? 0.085 : 0.055);
+      this.aboutOrbitAngle += rawDt * (this.aboutBackdrop === 'core' ? 0.055 : 0.048);
 
       const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
-      const baseRadius =
-        this.aboutBackdrop === 'core'
-          ? 9.8 * m
-          : this.aboutBackdrop === 'galaxy'
-            ? 58.0
-            : 53.5;
-      const baseElev =
-        this.aboutBackdrop === 'core'
-          ? 2.1 * m
-          : this.aboutBackdrop === 'galaxy'
-            ? 22.0
-            : 13.8;
-      const baseAz = this.aboutBackdrop === 'core' ? 0.58 : 0.14;
-      const az = baseAz + this.aboutOrbitAngle + this.aboutParallaxX * 0.24;
-      const elev = baseElev - this.aboutParallaxY * (this.aboutBackdrop === 'core' ? 1.15 * m : 6.5);
-
-      this.controls.target.set(0, 0, 0);
-      this.camera.position.set(
-        Math.sin(az) * baseRadius,
-        elev,
-        Math.cos(az) * baseRadius
-      );
+      if (this.aboutBackdrop === 'core') {
+        // Iconic diagonal Interstellar framing: ~1.56x pulled back, ~10 deg grazing elevation, ~14 deg camera roll
+        const coreR = 15.6 * m;
+        const elevRad = clamp(
+          (10.0 * Math.PI) / 180 - this.aboutParallaxY * 0.095,
+          (4.0 * Math.PI) / 180,
+          (24.0 * Math.PI) / 180
+        );
+        const az = 0.42 + this.aboutOrbitAngle + this.aboutParallaxX * 0.22;
+        this.controls.target.set(0, 0, 0);
+        this.camera.position.set(
+          Math.sin(az) * Math.cos(elevRad) * coreR,
+          Math.sin(elevRad) * coreR,
+          Math.cos(az) * Math.cos(elevRad) * coreR
+        );
+        this.camera.lookAt(0, 0, 0);
+        const rollRad = (14.0 * Math.PI) / 180 + this.aboutParallaxX * 0.025;
+        this.aboutRollQuat.setFromAxisAngle(this.aboutZAxis, rollRad);
+        this.camera.quaternion.multiply(this.aboutRollQuat);
+      } else {
+        const baseRadius = this.aboutBackdrop === 'galaxy' ? 60.0 : 54.5;
+        const baseElev = this.aboutBackdrop === 'galaxy' ? 22.0 : 13.8;
+        const az = 0.14 + this.aboutOrbitAngle + this.aboutParallaxX * 0.24;
+        const elev = baseElev - this.aboutParallaxY * 6.5;
+        this.controls.target.set(0, 0, 0);
+        this.camera.position.set(
+          Math.sin(az) * baseRadius,
+          elev,
+          Math.cos(az) * baseRadius
+        );
+        this.camera.lookAt(0, 0, 0);
+      }
     } else if (multiverseOverridingCam) {
       // Camera driven by Multiverse membrane breach transition
     } else if (this.directorTrack) {
@@ -3334,7 +3370,9 @@ export class VortexiaEngine {
       this.camera.position.copy(this.controls.target).add(this.tmpOffset);
     }
 
-    this.controls.update();
+    if (!this.aboutActive) {
+      this.controls.update();
+    }
 
     // Tight optical crossfade from natural golden nucleus (> 16.5 kpc) to opaque raymarched black hole (<= 10.8 kpc)
     const camDist = this.camera.position.length();
@@ -3343,9 +3381,11 @@ export class VortexiaEngine {
       this.mode === 'observatory' ? 1.0 - smoothstep(10.8, 16.5, camDistKpc) : 0.0;
     const coreReveal =
       this.mode === 'observatory'
-        ? this.config.alwaysShowCore
+        ? this.aboutActive && this.aboutBackdrop === 'core'
           ? 1.0
-          : zoomReveal
+          : this.config.alwaysShowCore
+            ? 1.0
+            : zoomReveal
         : 0.0;
     this.lastCoreReveal = coreReveal;
 
