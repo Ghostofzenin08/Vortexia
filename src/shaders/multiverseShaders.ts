@@ -1,633 +1,607 @@
-/**
- * Linear HDR GLSL shaders for the Parallel Universes (Multiverse) Cosmos spectacle:
- *   1. Quantum Inflationary Bulk Sky Dome (velvety #010206 de Sitter backdrop + subtle metric lattice)
- *   2. Distant Background Micro-Universes (deep 3D parallax iridescent jewels)
- *   3. Quantum Entanglement & Decoherence Split Filaments
- *   4. Hero Pocket Universe Bubbles (refracted 3-shell 3D interior parallax, 7 distinct cosmological
- *      archetypes, razor-sharp Fresnel thin-film iridescence, exact analytical sphere-sphere collision
- *      plasma seam + shockwave ripples + lasting CMB Cosmic Bruise)
- *   5. Immersive 360° Interior Universe Dome & Floating 3D Parallax Interior Particles
- */
+// 5D M-Theory Parallel Branes — Linear HDR GLSL Shaders (AgX + Horizontal Anamorphic Bloom)
+// Zero soap bubbles, zero opaque plastic tubes, zero giant blurry bokeh blobs.
 
-const MULTIVERSE_NOISE_COMMON = /* glsl */ `
-  float mvHash31(vec3 p) {
-    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yxz + 33.33);
+export const BULK_5D_SKY_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vWorldDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const BULK_5D_SKY_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vWorldDir;
+
+  float bHash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
     return fract((p.x + p.y) * p.z);
   }
 
-  float mvNoise3(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-
-    float n000 = mvHash31(i + vec3(0.0, 0.0, 0.0));
-    float n100 = mvHash31(i + vec3(1.0, 0.0, 0.0));
-    float n010 = mvHash31(i + vec3(0.0, 1.0, 0.0));
-    float n110 = mvHash31(i + vec3(1.0, 1.0, 0.0));
-    float n001 = mvHash31(i + vec3(0.0, 0.0, 1.0));
-    float n101 = mvHash31(i + vec3(1.0, 0.0, 1.0));
-    float n011 = mvHash31(i + vec3(0.0, 1.0, 1.0));
-    float n111 = mvHash31(i + vec3(1.0, 1.0, 1.0));
-
-    float nx00 = mix(n000, n100, f.x);
-    float nx10 = mix(n010, n110, f.x);
-    float nx01 = mix(n001, n101, f.x);
-    float nx11 = mix(n011, n111, f.x);
-
-    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
-  }
-
-  float mvFbm3(vec3 p) {
-    float sum = 0.0;
-    float amp = 0.54;
-    mat3 rot = mat3(
-      0.00,  0.80,  0.60,
-     -0.80,  0.36, -0.48,
-     -0.60, -0.48,  0.64
-    );
-    for (int i = 0; i < 3; i++) {
-      sum += amp * mvNoise3(p);
-      p = rot * p * 2.04 + vec3(9.7, 17.3, 6.1);
-      amp *= 0.48;
-    }
-    return sum;
-  }
-
-  float mvRidged3(vec3 p) {
-    float n1 = 1.0 - abs(mvNoise3(p) * 2.0 - 1.0);
-    float n2 = 1.0 - abs(mvNoise3(p * 2.15 + vec3(5.3, -4.1, 8.7)) * 2.0 - 1.0);
-    return n1 * n1 * 0.62 + n2 * n2 * 0.38;
-  }
-
-  vec3 mvStarCluster(vec3 dir, float scale, float threshold, vec3 tintA, vec3 tintB, float seed) {
-    vec3 p = dir * scale + vec3(seed * 13.1, seed * 7.7, -seed * 5.3);
-    vec3 cell = floor(p);
-    vec3 local = fract(p) - 0.5;
-    float h = mvHash31(cell);
-    if (h < threshold) return vec3(0.0);
-    vec3 j = (vec3(mvHash31(cell + 17.3), mvHash31(cell + 43.1), mvHash31(cell + 91.7)) - 0.5) * 0.52;
-    float d2 = dot(local - j, local - j);
-    float mag = (h - threshold) / max(1.0 - threshold, 1e-3);
-    vec3 tint = mix(tintA, tintB, mvHash31(cell + 127.9));
-    return tint * exp(-d2 * 52.0) * pow(mag, 1.75);
-  }
-
-  /*
-   * Evaluates a cosmological shell at 3D direction dir (normalized) and depth shellDepth [0..1]
-   * for each of the 7 pocket universe archetypes (uType 0..6) in Linear HDR.
-   */
-  vec3 evalUniverseArchetype(vec3 dir, float shellDepth, float uType, float seed, float time, float branchShift) {
-    vec3 q = dir * (2.6 + shellDepth * 3.8) + vec3(seed * 3.1, -seed * 2.3, seed * 1.9);
-    float slowT = time * (0.045 + shellDepth * 0.035);
-    vec3 col = vec3(0.0);
-
-    // 0: Universe alpha — Home Cosmos (sapphire spiral galaxies, warm golden superclusters, dark dust)
-    if (uType < 0.5) {
-      float galPlane = exp(-pow((dir.y * 0.85 + dir.x * 0.35) * (3.2 + shellDepth * 1.6), 2.0));
-      float neb = mvFbm3(q + vec3(slowT, -slowT * 0.5, 0.0));
-      float dust = mvRidged3(q * 1.65 - vec3(slowT * 0.7));
-      vec3 sapphire = vec3(0.10, 0.34, 0.96);
-      vec3 warmGold = vec3(1.0, 0.66, 0.24);
-      vec3 ribbon = mix(sapphire, warmGold, smoothstep(0.38, 0.82, neb) * 0.58) * galPlane * smoothstep(0.28, 0.84, neb);
-      ribbon *= (1.0 - 0.68 * smoothstep(0.45, 0.88, dust) * galPlane);
-
-      // Embedded miniature spiral galaxy disks inside the depth shell
-      vec3 gAxis = normalize(vec3(0.32, 0.86, -0.40));
-      vec3 gRel = dir - gAxis * dot(dir, gAxis);
-      float gAngle = atan(gRel.z, gRel.x);
-      float gLat = abs(dot(dir, gAxis));
-      float spiral = pow(0.5 + 0.5 * cos(2.0 * gAngle - 4.2 * log(1.0 + gLat * 5.0) + slowT * 2.0), 3.0);
-      float miniGal = exp(-pow(gLat * 4.5, 2.0)) * spiral * 0.36;
-
-      vec3 stars = mvStarCluster(dir, 14.0 + shellDepth * 14.0, 0.86, vec3(0.56, 0.82, 1.0), vec3(1.0, 0.78, 0.44), seed + shellDepth);
-      col = ribbon * 0.72 + mix(sapphire, warmGold, 0.42) * miniGal + stars * (1.25 + shellDepth * 0.65);
-    }
-    // 1: Universe beta — Primordial CMB Fireball (t=380 kyr, molten-amber & ice-blue acoustic plasma)
-    else if (uType < 1.5) {
-      float ac1 = mvFbm3(q * 1.35 + vec3(slowT * 1.1, slowT * 0.6, -slowT * 0.4));
-      float ac2 = mvFbm3(q * 2.85 - vec3(slowT * 0.9, -slowT * 0.8, slowT * 0.5));
-      float acoustic = clamp(ac1 * 0.62 + ac2 * 0.52, 0.0, 1.0);
-      vec3 iceBlue = vec3(0.14, 0.48, 0.98);
-      vec3 deepAmber = vec3(0.85, 0.22, 0.02);
-      vec3 moltenGold = vec3(1.0, 0.68, 0.20);
-      vec3 hotPeak = vec3(1.0, 0.92, 0.78);
-      vec3 plasma = mix(iceBlue, deepAmber, smoothstep(0.28, 0.56, acoustic));
-      plasma = mix(plasma, moltenGold, smoothstep(0.54, 0.78, acoustic));
-      plasma = mix(plasma, hotPeak, smoothstep(0.78, 0.95, acoustic) * 0.85);
-      col = plasma * (0.42 + 0.78 * pow(acoustic, 1.3));
-    }
-    // 2: Universe gamma — High-Gravity Starburst (blazing sapphire-white super-galaxies & crimson H-II)
-    else if (uType < 2.5) {
-      float cloud = mvFbm3(q * 1.25 + vec3(-slowT, slowT * 0.7, 0.0));
-      float knots = pow(smoothstep(0.44, 0.88, mvNoise3(q * 2.9 + vec3(slowT * 0.6))), 1.8);
-      vec3 superSapphire = vec3(0.24, 0.56, 1.0);
-      vec3 crimsonHii = vec3(1.0, 0.09, 0.34);
-      vec3 starsA = mvStarCluster(dir, 16.0 + shellDepth * 16.0, 0.80, vec3(0.72, 0.90, 1.0), vec3(1.0, 0.86, 0.64), seed + shellDepth);
-      vec3 starsB = mvStarCluster(dir, 9.0 + shellDepth * 8.0, 0.88, vec3(1.0, 0.24, 0.52), vec3(0.48, 0.82, 1.0), seed + 5.1 + shellDepth);
-      col = superSapphire * smoothstep(0.32, 0.82, cloud) * 0.62
-          + crimsonHii * knots * 1.25
-          + starsA * 1.65 + starsB * 1.45;
-    }
-    // 3: Universe delta — Antimatter Quasar Cosmos (emerald-teal & electric-violet annihilation nebulae + jets)
-    else if (uType < 3.5) {
-      float n1 = mvFbm3(q * 1.2 + vec3(slowT * 0.8, -slowT * 0.6, slowT * 0.4));
-      float ridge = mvRidged3(q * 1.85 - vec3(slowT * 0.5));
-      vec3 emerald = vec3(0.03, 0.62, 0.52);
-      vec3 violet = vec3(0.56, 0.10, 0.96);
-      vec3 cyanFlash = vec3(0.36, 0.96, 1.0);
-
-      // Bipolar relativistic micro-quasar jet cones along tilted axis
-      vec3 jetAxis = normalize(vec3(0.45, 0.82, 0.35));
-      float jetAlign = abs(dot(dir, jetAxis));
-      float jetBeam = pow(smoothstep(0.92, 0.998, jetAlign), 2.4) * (0.65 + 0.35 * sin(shellDepth * 18.0 - time * 4.5));
-
-      vec3 neb = mix(emerald, violet, smoothstep(0.32, 0.76, n1)) * pow(ridge, 1.4) * 0.88;
-      vec3 stars = mvStarCluster(dir, 15.0 + shellDepth * 12.0, 0.87, cyanFlash, vec3(0.92, 0.48, 1.0), seed + shellDepth);
-      col = neb + mix(cyanFlash, violet, 0.35) * jetBeam * 2.1 + stars * 1.35;
-    }
-    // 4: Universe epsilon — Dark Energy Void (sparse haunting deep-crimson redshifted lone galaxies)
-    else if (uType < 4.5) {
-      float stretch = mvFbm3(q * vec3(1.4, 0.8, 1.4) + vec3(0.0, slowT * 0.4, 0.0));
-      vec3 voidMist = vec3(0.18, 0.014, 0.024) * smoothstep(0.48, 0.88, stretch) * 0.45;
-      vec3 redGal = mvStarCluster(dir, 10.0 + shellDepth * 8.0, 0.925, vec3(1.0, 0.16, 0.08), vec3(0.95, 0.38, 0.14), seed + shellDepth);
-      vec3 faintDots = mvStarCluster(dir, 20.0 + shellDepth * 10.0, 0.955, vec3(0.85, 0.22, 0.12), vec3(1.0, 0.48, 0.24), seed + 9.2 + shellDepth);
-      col = voidMist + redGal * 1.75 + faintDots * 0.95;
-    }
-    // 5: Universe zeta — Black Hole Cosmos (dark obsidian studded with gleaming golden Einstein rings)
-    else if (uType < 5.5) {
-      vec3 p = dir * (6.2 + shellDepth * 4.4) + vec3(seed * 4.1, -seed * 2.7, seed * 1.7);
-      vec3 cell = floor(p);
-      vec3 local = fract(p) - 0.5;
-      float h = mvHash31(cell);
-      vec3 ringCol = vec3(0.0);
-      if (h > 0.72) {
-        vec3 j = (vec3(mvHash31(cell + 13.7), mvHash31(cell + 29.1), mvHash31(cell + 61.3)) - 0.5) * 0.34;
-        float dist = length(local - j);
-        float ringR = 0.14 + 0.07 * mvHash31(cell + 83.2);
-        float einstein = exp(-pow((dist - ringR) / 0.024, 2.0));
-        float shadow = smoothstep(ringR * 0.62, ringR * 0.96, dist);
-        ringCol = vec3(1.0, 0.68, 0.24) * einstein * 1.85 * shadow;
-      }
-      vec3 subtleMist = vec3(0.025, 0.028, 0.048) * mvFbm3(q * 1.4);
-      vec3 stars = mvStarCluster(dir, 18.0 + shellDepth * 12.0, 0.92, vec3(1.0, 0.84, 0.58), vec3(0.66, 0.80, 1.0), seed + shellDepth);
-      col = subtleMist + ringCol + stars * 0.85;
-    }
-    // 6: Universe eta — Golden Filament Web (intricate IllustrisTNG luminous golden-cream web)
-    else {
-      float web1 = mvRidged3(q * 1.45 + vec3(slowT * 0.3));
-      float web2 = mvRidged3(q * 2.85 - vec3(slowT * 0.25));
-      float fil = pow(clamp(web1 * 0.65 + web2 * 0.50, 0.0, 1.0), 3.4);
-      float nodes = pow(smoothstep(0.64, 0.94, web1 * web2 * 1.35), 2.0);
-      vec3 webGold = vec3(1.0, 0.68, 0.22);
-      vec3 webViolet = vec3(0.32, 0.26, 0.78);
-      vec3 webCream = vec3(1.0, 0.92, 0.74);
-      vec3 stars = mvStarCluster(dir, 16.0 + shellDepth * 12.0, 0.88, webCream, webGold, seed + shellDepth);
-      col = mix(webViolet, webGold, smoothstep(0.18, 0.75, fil)) * fil * 1.35
-          + webCream * nodes * 1.95
-          + stars * 0.95;
-    }
-
-    // Everett Many-Worlds branch tint shift (-1 = warm sapphire-gold, +1 = crimson-violet)
-    if (abs(branchShift) > 0.01) {
-      vec3 branchA = col * vec3(0.86, 1.02, 1.24) + vec3(0.06, 0.04, 0.01) * length(col);
-      vec3 branchB = col * vec3(1.32, 0.56, 1.18) + vec3(0.08, 0.01, 0.06) * length(col);
-      col = branchShift < 0.0
-        ? mix(col, branchA, clamp(-branchShift, 0.0, 1.0))
-        : mix(col, branchB, clamp(branchShift, 0.0, 1.0));
-    }
-
-    return col;
-  }
-`;
-
-export const BULK_SKY_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vWorldDir;
-
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldDir = normalize(position);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
+    vec3 dir = normalize(vWorldDir);
 
-export const BULK_SKY_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
+    // Pure deep velvety obsidian 5D hyperspace (#010205 base, zero purple fog)
+    vec3 obsidian = vec3(0.0012, 0.0018, 0.0046);
+    float zenith = abs(dir.y);
+    vec3 col = mix(vec3(0.0028, 0.0045, 0.0110), obsidian, smoothstep(0.0, 0.55, zenith));
 
-  uniform float uTime;
-  uniform float uMobileProfile;
+    // Ultra-faint 5D equatorial horizon haze so stacked branes float in monumental depth
+    float equator = exp(-pow(dir.y * 5.8, 2.0));
+    float azWave = 0.55 + 0.45 * sin(atan(dir.z, dir.x) * 3.0 + uTime * 0.04);
+    col += mix(vec3(0.004, 0.010, 0.022), vec3(0.014, 0.009, 0.004), azWave) * equator * 0.55;
 
-  varying vec3 vWorldDir;
-
-  ${MULTIVERSE_NOISE_COMMON}
-
-  void main() {
-    vec3 ray = normalize(vWorldDir);
-
-    // Velvety obsidian-indigo quantum vacuum (#010206 -> #050814)
-    float elev = abs(ray.y);
-    vec3 col = mix(vec3(0.0020, 0.0036, 0.0105), vec3(0.0005, 0.0008, 0.0028), smoothstep(0.0, 0.85, elev));
-
-    // Ultra-subtle slow-drifting dark-gold & deep-indigo quantum fluctuation wisps
-    float t = uTime * 0.018;
-    float w1 = mvFbm3(ray * 2.4 + vec3(t, -t * 0.6, t * 0.4));
-    float w2 = mvRidged3(ray * 4.2 - vec3(t * 0.5, t * 0.4, -t * 0.3));
-    float wisp = smoothstep(0.42, 0.88, w1) * (0.35 + 0.65 * w2);
-    vec3 indigoWisp = vec3(0.009, 0.014, 0.046);
-    vec3 goldWisp = vec3(0.032, 0.020, 0.006);
-    col += mix(indigoWisp, goldWisp, smoothstep(0.50, 0.86, w2) * 0.48) * wisp * 0.82;
-
-    // Whisper-subtle curved de Sitter spacetime metric lattice near equatorial bulk
-    float lat = asin(clamp(ray.y, -1.0, 1.0));
-    float lon = atan(ray.z, ray.x);
-    float warp = (w1 - 0.5) * 0.24;
-    float gridLon = abs(fract((lon / 3.14159265) * 12.0 + warp) - 0.5);
-    float gridLat = abs(fract((lat / 1.5707963) * 8.0 - warp * 0.7) - 0.5);
-    float lineMask = max(smoothstep(0.014, 0.0, gridLon), smoothstep(0.014, 0.0, gridLat));
-    float eqFade = exp(-pow(ray.y * 2.2, 2.0));
-    col += vec3(0.012, 0.026, 0.056) * lineMask * eqFade * (uMobileProfile > 0.5 ? 0.16 : 0.24);
-
-    // Faint distant micro-bubbles glittering at cosmic infinity
-    vec3 infStars = mvStarCluster(ray, 115.0, 0.962, vec3(0.58, 0.82, 1.0), vec3(1.0, 0.82, 0.54), 4.2);
-    col += infStars * 0.55;
+    // Whisper-fine distant hyperspace pinpoint specks (high-frequency, sharp)
+    vec3 cell = floor(dir * 135.0);
+    vec3 local = fract(dir * 135.0) - 0.5;
+    float h = bHash31(cell);
+    if (h > 0.992) {
+      vec3 jit = (vec3(bHash31(cell + 17.3), bHash31(cell + 43.1), bHash31(cell + 91.7)) - 0.5) * 0.5;
+      float d2 = dot(local - jit, local - jit);
+      float mag = (h - 0.992) / 0.008;
+      vec3 starTint = mix(vec3(0.55, 0.72, 1.0), vec3(1.0, 0.84, 0.62), bHash31(cell + 11.7));
+      col += starTint * exp(-d2 * 48.0) * pow(mag, 1.6) * 0.36;
+    }
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
-export const DISTANT_BUBBLES_VERTEX_SHADER = /* glsl */ `
+/**
+ * Shared GLSL block computing the curved Lorentzian spacetime metric displacement
+ * across each brane so stars and architectural geodesic grids stay locked together.
+ */
+const LORENTZIAN_WELLS_GLSL = /* glsl */ `
+  uniform vec4 uWells[6];          // xy = world (x, z), z = well depth scale, w = softening
+  uniform float uCollisionRipple;  // [0..1] pre-impact gravitational wave amplitude
+  uniform float uCollisionTime;    // seconds since collision start (or contact)
+  uniform float uShockwaveRadius;  // expanding Ekpyrotic wave radius [0..56]
+  uniform float uShockwaveAlpha;   // [0..1] expanding wave strength
+  uniform float uRiftX;            // Phase Split X position
+  uniform float uRiftActive;       // [0..1] Phase Split visibility
+
+  float computePhaseMix(float xPos) {
+    if (uRiftActive < 0.001) return 0.0;
+    return smoothstep(uRiftX - 0.65, uRiftX + 0.65, xPos);
+  }
+
+  float evalMetricHeight(vec2 xz, float braneId, float time, float phaseMix) {
+    // Subtle monumental bow curvature across the 42-unit brane
+    float r2 = dot(xz, xz);
+    float bow = -braneId * 0.00055 * r2;
+
+    // Lorentzian gravity wells under major galaxies & wormhole bridge mouths
+    // Brane +1 curves downward slightly toward 0; Brane 0 & -1 pull into deep throats
+    float wellSign = (braneId > 0.5) ? -0.68 : -1.0;
+    if (braneId < -0.5) wellSign = -1.25;
+    float phaseDepthScale = mix(1.0, 1.72, phaseMix);
+
+    float wells = 0.0;
+    for (int i = 0; i < 6; i++) {
+      vec4 w = uWells[i];
+      float dx = xz.x - w.x;
+      float dz = xz.y - w.y;
+      float d2 = dx * dx + dz * dz;
+      wells += (wellSign * w.z * phaseDepthScale) / sqrt(d2 + w.w * w.w);
+    }
+
+    // Ekpyrotic gravitational-wave ripples undulating across Brane 0 & Brane +1
+    float ripple = 0.0;
+    if (braneId > -0.5 && uCollisionRipple > 0.001) {
+      float r = sqrt(r2 + 0.5);
+      ripple += sin(r * 0.72 - time * 5.8) * uCollisionRipple * exp(-r * 0.032) * 0.85;
+      ripple += sin(r * 1.35 - time * 8.4 + 1.2) * uCollisionRipple * exp(-r * 0.05) * 0.35;
+    }
+
+    // Expanding Big Bang shockwave ridge right at the collision wave front
+    if (uShockwaveAlpha > 0.001) {
+      float r = sqrt(r2 + 0.1);
+      float distWave = r - uShockwaveRadius;
+      float waveRidge = exp(-(distWave * distWave) * 0.18) * uShockwaveAlpha;
+      ripple += sin(distWave * 2.1) * waveRidge * 1.15;
+    }
+
+    return bow + wells + ripple;
+  }
+`;
+
+export const BRANE_STARS_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aGalaxyCenter;
+  attribute vec3 aLocalOffset;
   attribute vec3 aColor;
   attribute float aSize;
-  attribute float aPhase;
+  attribute float aBraneId;
+  attribute float aSpinRate;
+  attribute float aStarKind; // 0 = galaxy star, 1 = field/filament, 2 = Ekpyrotic newborn burst, 3 = 5D dust mote
 
   uniform float uTime;
   uniform float uPixelRatio;
+  uniform float uBraneYPos;
+  uniform float uBraneYZero;
+  uniform float uBraneYNeg;
+  uniform float uCollisionBurst;     // [0..1] newborn HDR star eruption
+  uniform float uCollisionBurstTime; // seconds since impact
   uniform float uOpacity;
+  uniform float uBetweenBranesDim;   // slight lift when flying between branes
 
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vPhase;
+  varying float vKind;
+
+  ${LORENTZIAN_WELLS_GLSL}
 
   void main() {
-    vec3 pos = position;
-    pos.y += sin(uTime * 0.22 + aPhase) * 0.45;
-    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    float braneY = uBraneYZero;
+    if (aBraneId > 0.5) braneY = uBraneYPos;
+    else if (aBraneId < -0.5) braneY = uBraneYNeg;
+
+    vec3 worldPos;
+    vec3 starCol = aColor;
+    float alpha = 1.0;
+    float ptSize = aSize;
+    vKind = aStarKind;
+
+    if (aStarKind > 2.5) {
+      // 3: Sparse 5D bulk quantum vacuum dust motes drifting between branes
+      vec3 p = aGalaxyCenter + aLocalOffset;
+      p.x += sin(uTime * 0.14 + aSpinRate * 6.0) * 1.8;
+      p.y += cos(uTime * 0.11 + aSpinRate * 4.7) * 1.1;
+      p.z += sin(uTime * 0.12 + aSpinRate * 5.2 + 1.3) * 1.8;
+      worldPos = p;
+      alpha = (0.28 + 0.18 * sin(uTime * 0.8 + aSpinRate * 12.0)) * (1.0 + uBetweenBranesDim * 0.35);
+      ptSize = aSize * 0.9;
+    } else if (aStarKind > 1.5) {
+      // 2: Ekpyrotic Big Bang newborn HDR star burst radiating outward along collision plane
+      if (uCollisionBurst <= 0.002) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        gl_PointSize = 0.0;
+        vAlpha = 0.0;
+        vColor = vec3(0.0);
+        return;
+      }
+      float radDirLen = max(length(aLocalOffset.xz), 0.001);
+      vec2 radDir = aLocalOffset.xz / radDirLen;
+      float speed = 10.0 + abs(aSpinRate) * 28.0;
+      float expandR = 0.8 + uCollisionBurstTime * speed + aLocalOffset.x * 0.08;
+      float verticalSpray = aLocalOffset.y * (1.0 + uCollisionBurstTime * 1.45) * exp(-uCollisionBurstTime * 0.18);
+      worldPos = vec3(radDir.x * expandR, verticalSpray, radDir.y * expandR);
+
+      float fade = uCollisionBurst * smoothstep(56.0, 10.0, expandR);
+      float hotFlash = exp(-uCollisionBurstTime * 1.8);
+      starCol = mix(starCol, vec3(1.15, 1.25, 1.55), hotFlash * 0.72) * (1.15 + hotFlash * 1.45);
+      alpha = fade * 0.96;
+      ptSize = aSize * (1.0 + hotFlash * 0.55);
+    } else {
+      // 0: Galaxy stars with realistic differential orbital spin around galaxy center
+      // 1: Field & intergalactic filament stars drifting slowly on the brane
+      float rLocal = length(aLocalOffset.xz);
+      float phaseMixPre = computePhaseMix(aGalaxyCenter.x + aLocalOffset.x);
+      float spinMult = mix(1.0, 2.15, phaseMixPre);
+      float angle = aSpinRate * spinMult * uTime * (aStarKind < 0.5 ? (1.0 / (0.65 + rLocal * 0.24)) : 0.08);
+      float ca = cos(angle);
+      float sa = sin(angle);
+      vec2 rotXZ = vec2(
+        aLocalOffset.x * ca - aLocalOffset.z * sa,
+        aLocalOffset.x * sa + aLocalOffset.z * ca
+      );
+
+      vec2 wxz = aGalaxyCenter.xz + rotXZ;
+      float phaseMix = computePhaseMix(wxz.x);
+      float wellY = evalMetricHeight(wxz, aBraneId, uTime, phaseMix);
+      worldPos = vec3(wxz.x, braneY + aLocalOffset.y + wellY, wxz.y);
+
+      // Phase Split color transformation: Home <-> Alternate High-Gravity / Antimatter reality
+      if (phaseMix > 0.001) {
+        vec3 altCol;
+        if (aBraneId > 0.5) {
+          // Upper cyan/violet shifts to blazing molten amber-gold
+          altCol = vec3(starCol.b * 1.15, starCol.g * 0.72, starCol.r * 0.42);
+        } else if (aBraneId < -0.5) {
+          // Lower amber-crimson shifts to ice-cyan / electric sapphire
+          altCol = vec3(starCol.b * 0.55, starCol.g * 1.05, starCol.r * 1.25);
+        } else {
+          // Home sapphire-gold shifts to emerald-cyan / violet-magenta antimatter cosmos
+          altCol = vec3(starCol.r * 0.62 + starCol.b * 0.45, starCol.g * 1.18, starCol.b * 1.22 + starCol.r * 0.28);
+        }
+        starCol = mix(starCol, altCol, phaseMix);
+
+        // Crisp luminous rift highlight right on the dimensional seam
+        float seam = exp(-pow((wxz.x - uRiftX) * 1.65, 2.0)) * uRiftActive;
+        starCol = mix(starCol, vec3(1.5, 1.85, 2.2), seam * 0.85);
+        ptSize *= 1.0 + seam * 0.45;
+      }
+
+      // Soft outer brane horizon taper so edges dissolve gracefully into 5D obsidian
+      float rBrane = length(wxz);
+      float edgeFade = smoothstep(45.5, 34.0, rBrane);
+      // Slight scintillation
+      float twinkle = 0.88 + 0.12 * sin(uTime * 2.1 + aSpinRate * 31.7 + rLocal * 3.1);
+      alpha = edgeFade * twinkle * (aStarKind < 0.5 ? 0.94 : 0.68);
+    }
+
+    vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+    float dist = max(-mvPos.z, 1.0);
+
+    // Strict star sharpness: razor-sharp pinpoints, clamped <= 5.5 px at DPR 1 (zero bokeh snowballs!)
+    float computedSize = ptSize * (56.0 / dist);
+    gl_PointSize = clamp(computedSize, 0.9, 5.5) * uPixelRatio;
+
+    // Gentle close-range radiance attenuation so flying between galaxies stays crisp
+    float closeFade = smoothstep(0.6, 3.2, dist);
+    vColor = starCol;
+    vAlpha = alpha * closeFade * uOpacity;
     gl_Position = projectionMatrix * mvPos;
-
-    float dist = max(-mvPos.z, 6.0);
-    float pulse = 0.78 + 0.22 * sin(uTime * 0.55 + aPhase * 2.1);
-    vColor = aColor;
-    vPhase = aPhase;
-    vAlpha = clamp(1.35 - dist / 210.0, 0.18, 0.92) * pulse * uOpacity;
-
-    gl_PointSize = clamp(aSize * uPixelRatio * (150.0 / dist), 2.0, 14.0 * uPixelRatio);
   }
 `;
 
-export const DISTANT_BUBBLES_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
+export const BRANE_STARS_FRAGMENT_SHADER = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
-  varying float vPhase;
+  varying float vKind;
 
   void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
+    if (vAlpha <= 0.004) discard;
+    vec2 p = gl_PointCoord - 0.5;
+    float d2 = dot(p, p);
+    if (d2 > 0.25) discard;
 
-    // Tiny luminous jewel-like distant pocket universe (dark crystal core + sharp iridescent Fresnel ring)
-    float rNorm = d * 2.0;
-    float rim = exp(-pow((rNorm - 0.76) / 0.15, 2.0));
-    float core = exp(-rNorm * rNorm * 5.2) * 0.45;
-    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (0.45 * rNorm + vPhase * 0.15 + vec3(0.0, 0.28, 0.58)));
-    vec3 col = vColor * core + mix(vColor, irid, 0.52) * rim * 1.15;
-    float alpha = (core * 0.55 + rim * 0.92) * smoothstep(1.0, 0.78, rNorm) * vAlpha;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(col * alpha, clamp(alpha, 0.0, 1.0));
+    // Crisp pinpoint Gaussian core with tight halo
+    float core = exp(-d2 * 30.0);
+    float halo = exp(-d2 * 11.0) * 0.34;
+    float energy = core + halo;
+
+    // Newborn Ekpyrotic stars & galaxy cores punch slightly hotter into AgX white-gold
+    vec3 col = vColor * energy * (vKind > 1.5 && vKind < 2.5 ? 1.38 : 1.05);
+    gl_FragColor = vec4(col * vAlpha, vAlpha * energy);
   }
 `;
 
-export const ENTANGLEMENT_FILAMENT_VERTEX_SHADER = /* glsl */ `
-  attribute float aProgress;
-  attribute float aSeed;
+/**
+ * Everett Many-Worlds Timeline Fracture echoes:
+ * Reuses Brane 0's crisp star BufferGeometry across 4 diverging probability layers.
+ */
+export const BRANE_FRACTURE_ECHO_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aGalaxyCenter;
+  attribute vec3 aLocalOffset;
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aSpinRate;
+  attribute float aStarKind;
 
   uniform float uTime;
-  uniform float uEnergy;
-  uniform float uIntensity;
+  uniform float uPixelRatio;
+  uniform float uEchoOffsetY;
+  uniform float uEchoPhaseShift;
+  uniform vec3 uEchoTint;
+  uniform float uEchoOpacity;
 
-  varying float vProgress;
-  varying float vSeed;
-  varying float vEnergy;
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  ${LORENTZIAN_WELLS_GLSL}
 
   void main() {
-    vProgress = aProgress;
-    vSeed = aSeed;
-    vEnergy = uEnergy * uIntensity;
+    if (uEchoOpacity <= 0.004 || aStarKind > 1.5) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      vColor = vec3(0.0);
+      return;
+    }
+
+    float rLocal = length(aLocalOffset.xz);
+    float angle = aSpinRate * (uTime + uEchoPhaseShift * 9.5) * (aStarKind < 0.5 ? (1.0 / (0.65 + rLocal * 0.24)) : 0.08) + uEchoPhaseShift * 0.14;
+    float ca = cos(angle);
+    float sa = sin(angle);
+    vec2 rotXZ = vec2(
+      aLocalOffset.x * ca - aLocalOffset.z * sa,
+      aLocalOffset.x * sa + aLocalOffset.z * ca
+    );
+
+    vec2 wxz = aGalaxyCenter.xz + rotXZ;
+    float phaseMix = computePhaseMix(wxz.x);
+    float wellY = evalMetricHeight(wxz, 0.0, uTime, phaseMix) * 0.65;
+    vec3 worldPos = vec3(wxz.x, uEchoOffsetY + aLocalOffset.y * 0.85 + wellY, wxz.y);
+
+    vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
+    float dist = max(-mvPos.z, 1.0);
+    gl_PointSize = clamp(aSize * (50.0 / dist), 0.8, 4.8) * uPixelRatio;
+
+    float rBrane = length(wxz);
+    float edgeFade = smoothstep(44.5, 32.0, rBrane);
+    vColor = mix(aColor, uEchoTint * (0.45 + 0.85 * length(aColor)), 0.72);
+    vAlpha = uEchoOpacity * edgeFade * (aStarKind < 0.5 ? 0.86 : 0.52);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+export const BRANE_FRACTURE_ECHO_FRAGMENT_SHADER = /* glsl */ `
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.004) discard;
+    vec2 p = gl_PointCoord - 0.5;
+    float d2 = dot(p, p);
+    if (d2 > 0.25) discard;
+    float core = exp(-d2 * 28.0);
+    float halo = exp(-d2 * 10.0) * 0.28;
+    float e = core + halo;
+    gl_FragColor = vec4(vColor * e * vAlpha * 1.15, vAlpha * e);
+  }
+`;
+
+export const BRANE_GRID_VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uBraneId;
+  uniform float uBraneY;
+
+  varying vec2 vXZ;
+  varying float vWellDisp;
+  varying float vPhaseMix;
+  varying float vRiftDist;
+  varying float vShockWave;
+
+  ${LORENTZIAN_WELLS_GLSL}
+
+  void main() {
+    vec2 xz = position.xz;
+    float phaseMix = computePhaseMix(xz.x);
+    float dispY = evalMetricHeight(xz, uBraneId, uTime, phaseMix);
+
+    vXZ = xz;
+    vWellDisp = abs(dispY);
+    vPhaseMix = phaseMix;
+    vRiftDist = abs(xz.x - uRiftX);
+
+    float r = length(xz);
+    vShockWave = uShockwaveAlpha * exp(-pow(r - uShockwaveRadius, 2.0) * 0.16);
+
+    vec3 displaced = vec3(xz.x, uBraneY + dispY, xz.y);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  }
+`;
+
+export const BRANE_GRID_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uBraneId;
+  uniform vec3 uGridColor;
+  uniform vec3 uAltGridColor;
+  uniform float uOpacity;
+  uniform float uRiftActive;
+  uniform float uCollisionRipple;
+
+  varying vec2 vXZ;
+  varying float vWellDisp;
+  varying float vPhaseMix;
+  varying float vRiftDist;
+  varying float vShockWave;
+
+  float antiAliasedGrid(vec2 coord, float spacing, float lineWidth) {
+    vec2 g = coord / spacing;
+    vec2 grid = abs(fract(g - 0.5) - 0.5) / max(fwidth(g), vec2(1e-4));
+    float line = min(grid.x, grid.y);
+    return 1.0 - smoothstep(lineWidth, lineWidth + 1.05, line);
+  }
+
+  void main() {
+    float r = length(vXZ);
+    if (r > 43.0) discard;
+
+    // Circular brane horizon dissolve
+    float edgeMask = smoothstep(43.0, 29.5, r);
+
+    // Fine architectural geodesic lattice (major + subtle minor)
+    float majorLine = antiAliasedGrid(vXZ, 3.0, 0.35);
+    float minorLine = antiAliasedGrid(vXZ, 1.0, 0.25) * 0.32;
+    float lattice = max(majorLine, minorLine);
+
+    // Subtle concentric gravitational metric rings near massive wells
+    float wellNorm = smoothstep(0.35, 3.6, vWellDisp);
+    float waveGlow = uCollisionRipple * (0.45 + 0.55 * sin(r * 0.72 - uTime * 5.8)) * exp(-r * 0.032);
+
+    // Almost invisible in flat empty voids (~0.04), luminous strictly in gravity wells & waves!
+    float baseAlpha = 0.038;
+    float alpha = (baseAlpha + wellNorm * 0.42 + waveGlow * 0.28 + vShockWave * 0.85) * lattice * edgeMask * uOpacity;
+
+    // Delicate membrane sheen inside deep wells so curvature reads in 3D silhouettes
+    float wellSheen = pow(wellNorm, 1.6) * 0.085 * edgeMask * uOpacity;
+
+    vec3 gridCol = mix(uGridColor, uAltGridColor, vPhaseMix);
+
+    // Blazing Ekpyrotic shockwave ring sweeping across the grid
+    vec3 shockCol = vec3(1.45, 1.25, 0.92);
+    vec3 finalCol = gridCol * (alpha * 1.35 + wellSheen) + shockCol * vShockWave * (0.18 + lattice * 0.65) * edgeMask;
+
+    // Razor-sharp iridescent vertical Phase Split seam right on the metric sheet
+    if (uRiftActive > 0.001) {
+      float seam = exp(-pow(vRiftDist * 2.1, 2.0)) * uRiftActive * edgeMask;
+      finalCol += mix(vec3(0.85, 1.55, 2.0), vec3(1.85, 1.35, 0.72), 0.5 + 0.5 * sin(vXZ.y * 0.4 + uTime * 2.5)) * seam * 0.95;
+      alpha = max(alpha, seam * 0.85);
+    }
+
+    if (alpha <= 0.002 && length(finalCol) <= 0.002) discard;
+    gl_FragColor = vec4(finalCol, clamp(alpha + wellSheen, 0.0, 1.0));
+  }
+`;
+
+export const FLUX_BRIDGE_VERTEX_SHADER = /* glsl */ `
+  attribute float aNormY; // [-1..+1] along bridge height
+  attribute float aTheta; // [0..2PI] azimuth around throat
+
+  uniform float uBottomY;
+  uniform float uTopY;
+  uniform float uMinRadius;
+  uniform float uFlareK;
+
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vNormY;
+  varying float vTheta;
+
+  void main() {
+    float midY = 0.5 * (uBottomY + uTopY);
+    float halfH = max(0.25, 0.5 * (uTopY - uBottomY));
+    float y = midY + aNormY * halfH;
+
+    // Parametric Einstein–Rosen hyperboloid: r(y) = r_min * cosh(k * y)
+    float radius = uMinRadius * cosh(uFlareK * aNormY);
+    float drdy = (uMinRadius * uFlareK * sinh(uFlareK * aNormY)) / halfH;
+
+    vec3 localPos = vec3(cos(aTheta) * radius, y, sin(aTheta) * radius);
+    vec3 localNormal = normalize(vec3(cos(aTheta), -drdy, sin(aTheta)));
+
+    vec4 wp = modelMatrix * vec4(localPos, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * localNormal);
+    vNormY = aNormY;
+    vTheta = aTheta;
+
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+export const FLUX_BRIDGE_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColorBottom;
+  uniform vec3 uColorTop;
+  uniform float uOpacity;
+  uniform float uFlowDir;
+  uniform float uSeed;
+
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  varying float vNormY;
+  varying float vTheta;
+
+  void main() {
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float ndv = abs(dot(normalize(vWorldNormal), viewDir));
+
+    // Crisp Fresnel grazing throat rim — zero opaque plastic tube interior!
+    float fresnel = pow(1.0 - ndv, 2.35);
+
+    // Vertically streaming incandescent gravitational flux filaments
+    float ang = vTheta * 9.0 + sin(vNormY * 3.8 + uTime * 0.55 + uSeed) * 1.15;
+    float strandA = pow(max(0.0, sin(ang + uTime * 0.65 * uFlowDir)), 8.0);
+    float strandB = pow(max(0.0, sin(vTheta * 15.0 - vNormY * 5.2 - uTime * 1.25 * uFlowDir + uSeed * 2.1)), 12.0);
+    float pulseWave = 0.55 + 0.45 * sin(vNormY * 14.0 - uTime * 2.8 * uFlowDir + uSeed * 3.7);
+    float throatGlow = exp(-vNormY * vNormY * 5.0);
+
+    // Soft mouth fade where the hyperboloid meets both brane gravity wells
+    float mouthFade = smoothstep(1.0, 0.72, abs(vNormY));
+    vec3 baseTint = mix(uColorBottom, uColorTop, smoothstep(-0.85, 0.85, vNormY));
+
+    float energy = (fresnel * 0.72 + strandA * 0.48 * pulseWave + strandB * 0.65 + throatGlow * 0.28) * mouthFade;
+    vec3 col = mix(baseTint, vec3(1.55, 1.48, 1.28), throatGlow * 0.35 + strandB * 0.55) * energy;
+
+    // Fine rim edge highlight
+    col += baseTint * pow(1.0 - ndv, 4.2) * mouthFade * 1.1;
+
+    gl_FragColor = vec4(col * uOpacity, clamp(energy * uOpacity, 0.0, 1.0));
+  }
+`;
+
+export const SHOCKWAVE_RING_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vLocalXZ;
+  void main() {
+    vLocalXZ = position.xz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
-export const ENTANGLEMENT_FILAMENT_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
+export const SHOCKWAVE_RING_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uRadius;
+  uniform float uAlpha;
+  uniform float uTime;
+
+  varying vec2 vLocalXZ;
+
+  void main() {
+    if (uAlpha <= 0.004) discard;
+    float r = length(vLocalXZ);
+    float d = r - uRadius;
+
+    // Blazing narrow core ring + softer trailing wake
+    float primaryRing = exp(-pow(d / 1.35, 2.0));
+    float innerRipple = exp(-pow((d + 3.8) / 2.2, 2.0)) * 0.48;
+    float outerHalo = exp(-pow(d / 5.2, 2.0)) * 0.28;
+
+    float ang = atan(vLocalXZ.y, vLocalXZ.x);
+    float shimmer = 0.86 + 0.14 * sin(ang * 14.0 + uTime * 7.0) * sin(ang * 7.0 - uTime * 4.5);
+
+    vec3 coreCol = vec3(2.4, 2.15, 1.75); // Incandescent white-gold (triggers sleek AgX horizontal bloom)
+    vec3 cyanCol = vec3(0.42, 1.55, 2.35);
+    vec3 col = coreCol * primaryRing * 1.6 + cyanCol * (innerRipple * 1.2 + outerHalo) * shimmer;
+
+    float edgeFade = smoothstep(56.0, 38.0, r);
+    gl_FragColor = vec4(col * uAlpha * edgeFade, clamp((primaryRing + innerRipple) * uAlpha * edgeFade, 0.0, 1.0));
+  }
+`;
+
+export const PHASE_RIFT_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const PHASE_RIFT_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+
+  varying vec2 vUv;
+
+  void main() {
+    if (uOpacity <= 0.004) discard;
+    // Vertical glowing chromatic dimensional rift plane spanning z and y
+    float edgeY = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    float edgeZ = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+    float centerBand = exp(-pow((vUv.y - 0.5) * 2.6, 2.0));
+
+    // Delicate vertical quantum shear striations
+    float stria = 0.55 + 0.45 * sin(vUv.x * 58.0 + uTime * 2.6) * sin(vUv.y * 22.0 - uTime * 3.8);
+    float energy = (0.28 + centerBand * 0.45) * edgeY * edgeZ * (0.65 + 0.35 * stria);
+
+    // Chromatic seam: ice-cyan left edge -> incandescent white center -> warm gold right edge
+    vec3 col = mix(vec3(0.28, 1.25, 2.15), vec3(1.85, 1.38, 0.62), smoothstep(0.25, 0.75, vUv.y + 0.08 * sin(uTime * 1.4 + vUv.x * 8.0)));
+    col = mix(col, vec3(2.2, 2.35, 2.55), centerBand * 0.45);
+
+    gl_FragColor = vec4(col * energy * uOpacity * 0.42, clamp(energy * uOpacity * 0.55, 0.0, 1.0));
+  }
+`;
+
+export const COHERENCE_FILAMENTS_VERTEX_SHADER = /* glsl */ `
+  attribute float aProgress; // [0..1] bottom to top
+  attribute float aSeed;
 
   uniform float uTime;
-  uniform vec3 uColorA;
-  uniform vec3 uColorB;
+  varying float vProgress;
+  varying float vSeed;
+
+  void main() {
+    vProgress = aProgress;
+    vSeed = aSeed;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const COHERENCE_FILAMENTS_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
 
   varying float vProgress;
   varying float vSeed;
-  varying float vEnergy;
-
-  void main() {
-    float endFade = sin(clamp(vProgress, 0.0, 1.0) * 3.14159265);
-    float packetA = exp(-pow(fract(vProgress - uTime * 0.24 + vSeed) - 0.5, 2.0) * 28.0);
-    float packetB = exp(-pow(fract(vProgress + uTime * 0.17 + vSeed * 1.7) - 0.5, 2.0) * 36.0);
-    float shimmer = 0.22 + 0.85 * packetA + 0.55 * packetB;
-    vec3 col = mix(uColorA, uColorB, 0.5 + 0.5 * sin(vProgress * 6.28318 - uTime * 1.4 + vSeed * 4.0));
-    float alpha = endFade * shimmer * vEnergy;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(col * alpha * 1.35, clamp(alpha, 0.0, 0.95));
-  }
-`;
-
-export const POCKET_UNIVERSE_VERTEX_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uSplitStretch;
-  uniform vec3 uSplitAxis;
-  uniform float uSplitShimmer;
-
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
-  varying vec3 vLocalPos;
-
-  void main() {
-    vec3 pos = position;
-
-    // Smooth liquid-spacetime elongation during Everett Many-Worlds Quantum Split
-    if (uSplitStretch > 0.002) {
-      vec3 ax = normalize(uSplitAxis);
-      float along = dot(pos, ax);
-      vec3 perp = pos - ax * along;
-      float pinch = 1.0 - 0.26 * uSplitStretch * exp(-along * along * 6.0);
-      float ripple = sin(along * 9.0 - uTime * 7.5) * 0.032 * uSplitShimmer;
-      pos = ax * (along * (1.0 + uSplitStretch * 0.58)) + perp * (pinch + ripple);
-    }
-
-    vec4 wp = modelMatrix * vec4(pos, 1.0);
-    vWorldPos = wp.xyz;
-    vLocalPos = normalize(position);
-    vWorldNormal = normalize(mat3(modelMatrix) * normalize(pos));
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-export const POCKET_UNIVERSE_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
-  uniform float uTime;
-  uniform float uUniverseType;
-  uniform float uSeed;
-  uniform float uRadius;
-  uniform vec3 uCenter;
-  uniform vec3 uRimTint;
-  uniform float uHover;
-  uniform float uOpacity;
-  uniform float uBranchShift;
-
-  // Event 1: Coleman-De Luccia Sphere-Sphere Collision Seam + Shockwave + CMB Cosmic Bruise
-  uniform vec3 uColliderCenter;
-  uniform float uColliderRadius;
-  uniform float uCollisionActive;
-  uniform float uCollisionShockTime;
-  uniform vec3 uBruiseDir;
-  uniform float uBruiseStrength;
-
-  // Event 3: Quantum Split membrane shimmer
-  uniform float uSplitShimmer;
-
-  varying vec3 vWorldPos;
-  varying vec3 vWorldNormal;
-  varying vec3 vLocalPos;
-
-  ${MULTIVERSE_NOISE_COMMON}
 
   void main() {
     if (uOpacity <= 0.004) discard;
-
-    vec3 N = normalize(vWorldNormal);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    float NdotV = clamp(dot(N, V), 0.0, 1.0);
-
-    // 1. Crystal-clear refracted interior parallax ray (index of refraction 1.07 -> subtle lens curvature)
-    vec3 rd = normalize(refract(-V, N, 1.0 / 1.07));
-    vec3 localEntry = (vWorldPos - uCenter) / max(uRadius, 0.05);
-
-    // Slowly rotate interior universe uniquely per seed
-    float rotA = uTime * (0.04 + 0.012 * fract(uSeed * 0.37)) + uSeed * 1.3;
-    float cR = cos(rotA);
-    float sR = sin(rotA);
-    mat2 spinXZ = mat2(cR, -sR, sR, cR);
-
-    // Evaluate 3 nested spherical parallax depth shells (r = 0.82, 0.56, 0.30) along refracted ray
-    // Chord length through unit sphere from surface entry along rd: L = -2 * dot(localEntry, rd)
-    float chord = max(-2.0 * dot(localEntry, rd), 0.08);
-    vec3 pOuter = localEntry + rd * (chord * 0.16);
-    vec3 pMid = localEntry + rd * (chord * 0.44);
-    vec3 pDeep = localEntry + rd * (chord * 0.76);
-
-    vec3 dOuter = normalize(pOuter);
-    vec3 dMid = normalize(pMid);
-    vec3 dDeep = normalize(pDeep);
-    dOuter.xz = spinXZ * dOuter.xz;
-    dMid.xz = spinXZ * dMid.xz;
-    dDeep.xz = spinXZ * dDeep.xz;
-
-    vec3 shellOuter = evalUniverseArchetype(dOuter, 0.18, uUniverseType, uSeed, uTime, uBranchShift);
-    vec3 shellMid = evalUniverseArchetype(dMid, 0.56, uUniverseType, uSeed + 1.7, uTime, uBranchShift);
-    vec3 shellDeep = evalUniverseArchetype(dDeep, 0.88, uUniverseType, uSeed + 3.4, uTime, uBranchShift);
-
-    // Central volumetric core glow inside the pocket universe
-    float impactSq = dot(localEntry, localEntry) - pow(dot(localEntry, rd), 2.0);
-    float coreProx = exp(-max(impactSq, 0.0) * 6.5);
-    vec3 coreGlow = mix(uRimTint, vec3(1.0, 0.90, 0.72), 0.45) * coreProx * 0.32;
-
-    // Combine deep cosmic interior (deepest near center, crystal-clear glass depth)
-    vec3 interiorCol =
-      vec3(0.0025, 0.004, 0.009) +
-      shellOuter * 0.42 +
-      shellMid * 0.58 +
-      shellDeep * 0.72 +
-      coreGlow;
-
-    // 2. Lasting CMB Cosmic Bruise imprinted on interior sky after Coleman-De Luccia collision
-    if (uBruiseStrength > 0.005) {
-      float cosBruise = dot(normalize(vLocalPos), normalize(uBruiseDir));
-      float bruiseRing = exp(-pow((cosBruise - 0.78) / 0.052, 2.0));
-      float bruiseInner = smoothstep(0.68, 0.96, cosBruise) * 0.24;
-      vec3 bruiseCol = mix(vec3(0.28, 0.78, 1.0), vec3(1.0, 0.72, 0.26), smoothstep(0.74, 0.84, cosBruise));
-      interiorCol += bruiseCol * (bruiseRing * 1.15 + bruiseInner) * uBruiseStrength;
-    }
-
-    // 3. Physically inspired Fresnel thin-film relativistic horizon membrane (strictly on grazing rim)
-    float fresnel = pow(1.0 - NdotV, 3.6);
-    float ripplePhase = sin(vLocalPos.y * 14.0 - uTime * 1.35 + mvNoise3(vLocalPos * 4.5 + uTime * 0.15) * 4.0);
-    float filmThickness = 1.65 + 0.18 * ripplePhase + 0.25 * uSplitShimmer;
-    vec3 irid = 0.5 + 0.5 * cos(6.28318 * (filmThickness * NdotV + vec3(0.0, 0.28, 0.58)));
-    // Restrained pearlescent gold / ice-cyan / soft rose-violet tint (zero neon kaleidoscope)
-    vec3 pearlRim = mix(uRimTint, irid * vec3(1.0, 0.88, 0.96), 0.46);
-    float rimIntensity = fresnel * (1.28 + 0.55 * uHover + 0.65 * uSplitShimmer) * (0.86 + 0.14 * ripplePhase);
-    vec3 rimGlow = pearlRim * rimIntensity;
-
-    // Subtle specular de Sitter glint
-    vec3 keyLight = normalize(vec3(0.55, 0.72, 0.42));
-    vec3 halfVec = normalize(keyLight + V);
-    float spec = pow(max(dot(N, halfVec), 0.0), 48.0) * (0.28 + 0.22 * fresnel);
-    rimGlow += vec3(0.95, 0.97, 1.0) * spec;
-
-    // 4. Exact Analytical Sphere-Sphere Phase-Transition Intersection Seam + Shockwave Ripples
-    vec3 collisionGlow = vec3(0.0);
-    if (uCollisionActive > 0.005 && uColliderRadius > 0.05) {
-      float distToOther = length(vWorldPos - uColliderCenter);
-      float seamDist = abs(distToOther - uColliderRadius);
-      // Blazing HDR white-gold / electric-cyan plasma ring right at exact sphere-sphere intersection
-      float seamCore = exp(-pow(seamDist / 0.14, 2.0));
-      float seamHalo = exp(-pow(seamDist / 0.58, 2.0));
-      float plasmaTurb = 0.68 + 0.32 * mvNoise3(vWorldPos * 3.4 - vec3(0.0, uTime * 3.2, 0.0));
-      vec3 seamCol = mix(vec3(0.32, 0.88, 1.0), vec3(1.0, 0.92, 0.72), seamCore);
-      collisionGlow += seamCol * (seamCore * 4.2 + seamHalo * 1.15) * plasmaTurb * uCollisionActive;
-
-      // Concentric phase-transition shockwave ripples radiating outward across membrane
-      if (uCollisionShockTime > 0.0) {
-        float waveR = uColliderRadius + uCollisionShockTime * 4.4;
-        float waveEnv = exp(-uCollisionShockTime * 0.78);
-        float rippleA = exp(-pow((distToOther - waveR) / 0.34, 2.0));
-        float rippleB = exp(-pow((distToOther - max(waveR - 1.15, uColliderRadius)) / 0.45, 2.0)) * 0.55;
-        collisionGlow += vec3(0.45, 0.86, 1.0) * (rippleA + rippleB) * waveEnv * 1.65 * uCollisionActive;
-      }
-    }
-
-    // Quantum split shimmering phase-decoherence halo
-    if (uSplitShimmer > 0.01) {
-      float splitNoise = mvRidged3(vLocalPos * 5.2 + vec3(uTime * 1.4, -uTime * 0.9, 0.0));
-      rimGlow += vec3(0.58, 0.88, 1.0) * splitNoise * (0.28 + 0.95 * fresnel) * uSplitShimmer;
-    }
-
-    // Center stays crystal-clear glass jewel (alpha ~0.92); grazing rim is crisp luminous membrane
-    vec3 finalRgb = interiorCol * (1.0 - 0.25 * fresnel) + rimGlow + collisionGlow;
-    float finalAlpha = clamp(mix(0.92, 1.0, fresnel) * uOpacity, 0.0, 1.0);
-    gl_FragColor = vec4(finalRgb, finalAlpha);
-  }
-`;
-
-export const INTERIOR_UNIVERSE_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vDir;
-
-  void main() {
-    vDir = normalize(position);
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-export const INTERIOR_UNIVERSE_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
-  uniform float uTime;
-  uniform float uUniverseType;
-  uniform float uSeed;
-  uniform float uBranchShift;
-  uniform vec3 uBruiseDir;
-  uniform float uBruiseStrength;
-  uniform float uOpacity;
-
-  varying vec3 vDir;
-
-  ${MULTIVERSE_NOISE_COMMON}
-
-  void main() {
-    if (uOpacity <= 0.004) discard;
-    vec3 dir = normalize(vDir);
-
-    vec3 nearShell = evalUniverseArchetype(dir, 0.25, uUniverseType, uSeed, uTime, uBranchShift);
-    vec3 farShell = evalUniverseArchetype(dir, 0.82, uUniverseType, uSeed + 2.9, uTime, uBranchShift);
-    vec3 col = vec3(0.0015, 0.0025, 0.0065) + nearShell * 0.56 + farShell * 0.78;
-
-    // Ghostly translucent neighboring parallel universes faintly visible beyond cosmic horizon
-    vec3 nDirA = normalize(vec3(0.68, 0.28, -0.68));
-    vec3 nDirB = normalize(vec3(-0.74, -0.18, -0.65));
-    vec3 nDirC = normalize(vec3(0.18, 0.62, 0.76));
-    for (int k = 0; k < 3; k++) {
-      vec3 nd = k == 0 ? nDirA : (k == 1 ? nDirB : nDirC);
-      float rad = k == 0 ? 0.16 : (k == 1 ? 0.13 : 0.11);
-      float angDist = acos(clamp(dot(dir, nd), -1.0, 1.0));
-      if (angDist < rad * 1.4) {
-        float rn = angDist / rad;
-        float ghostRim = exp(-pow((rn - 0.94) / 0.075, 2.0)) * 0.26;
-        float ghostFill = smoothstep(1.02, 0.25, rn) * 0.045;
-        vec3 gTint = k == 0
-          ? vec3(0.32, 0.82, 0.96)
-          : (k == 1 ? vec3(1.0, 0.64, 0.28) : vec3(0.76, 0.42, 1.0));
-        col += gTint * (ghostRim + ghostFill);
-      }
-    }
-
-    // Visible CMB Cosmic Bruise across the interior sky if this universe collided
-    if (uBruiseStrength > 0.005) {
-      float cosBruise = dot(dir, normalize(uBruiseDir));
-      float bruiseRing = exp(-pow((cosBruise - 0.82) / 0.036, 2.0));
-      float bruiseGlow = smoothstep(0.72, 0.95, cosBruise) * 0.14;
-      vec3 bruiseCol = mix(vec3(0.34, 0.82, 1.0), vec3(1.0, 0.74, 0.28), smoothstep(0.78, 0.86, cosBruise));
-      col += bruiseCol * (bruiseRing * 1.1 + bruiseGlow) * uBruiseStrength;
-    }
-
-    gl_FragColor = vec4(col * uOpacity, uOpacity);
-  }
-`;
-
-export const INTERIOR_PARTICLES_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 aColor;
-  attribute float aSize;
-  attribute float aPhase;
-
-  uniform float uTime;
-  uniform float uPixelRatio;
-  uniform float uOpacity;
-  uniform float uExpansionRate;
-
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    float drift = 1.0 + sin(uTime * 0.18 + aPhase) * 0.04 * uExpansionRate;
-    vec3 pos = position * drift;
-    vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-
-    float dist = max(-mvPos.z, 2.0);
-    float twinkle = 0.82 + 0.18 * sin(uTime * 1.8 + aPhase * 3.1);
-    vColor = aColor;
-    vAlpha = clamp(1.35 - dist / 145.0, 0.15, 1.0) * twinkle * uOpacity;
-
-    gl_PointSize = clamp(aSize * uPixelRatio * (110.0 / dist), 1.4, 12.0 * uPixelRatio);
-  }
-`;
-
-export const INTERIOR_PARTICLES_FRAGMENT_SHADER = /* glsl */ `
-  precision highp float;
-
-  varying vec3 vColor;
-  varying float vAlpha;
-
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-
-    float core = exp(-d * d * 42.0);
-    float halo = exp(-d * d * 10.5) * 0.42;
-    float intensity = (core * 1.55 + halo) * smoothstep(0.5, 0.14, d) * vAlpha;
-    if (intensity < 0.004) discard;
-    gl_FragColor = vec4(vColor * min(intensity, 2.0), clamp(intensity, 0.0, 1.0));
+    float pulse = 0.45 + 0.55 * sin(vProgress * 18.0 - uTime * 6.5 + vSeed * 12.0);
+    float endFade = smoothstep(0.0, 0.10, vProgress) * smoothstep(1.0, 0.90, vProgress);
+    vec3 gold = vec3(1.85, 1.42, 0.62);
+    vec3 cyan = vec3(0.65, 1.35, 1.85);
+    vec3 col = mix(gold, cyan, smoothstep(0.3, 0.9, sin(vSeed * 7.0) * 0.5 + 0.5)) * pulse * endFade;
+    gl_FragColor = vec4(col * uOpacity * 0.95, clamp(pulse * endFade * uOpacity, 0.0, 1.0));
   }
 `;
