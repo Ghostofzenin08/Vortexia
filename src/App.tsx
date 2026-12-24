@@ -49,6 +49,8 @@ import type {
   DirectorRailId,
   GalaxyConfig,
   MergerPhaseId,
+  MultiverseAudioEvent,
+  MultiverseHoverInfo,
   ProjectedLandmark,
   QualityTier,
   RecordAspectRatio,
@@ -103,6 +105,11 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   voidGalaxyCount: 140,
   tdePhase: 'approach',
   tdeStretchRatio: 1.0,
+  multiverseBubbleCount: 8,
+  multiverseInsideId: null,
+  multiverseInsideName: null,
+  multiverseConstantsLabel: 'de Sitter Vacuum · Eternal Inflation',
+  multiverseEvent: 'idle',
   rogueCount: 0,
   contextLost: false,
 };
@@ -215,7 +222,7 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
                   : `Web · ${telemetry.voidDistanceMpc} Mpc`}
               </span>
             </>
-          ) : (
+          ) : telemetry.cosmosScenario === 'tde' ? (
             <>
               <span>
                 Stretch <strong>{telemetry.tdeStretchRatio.toFixed(1)}×</strong>
@@ -227,6 +234,22 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
                     ? 'Tidal tear'
                     : 'Infall'}
               </span>
+            </>
+          ) : (
+            <>
+              <span>
+                <strong>{telemetry.multiverseBubbleCount}</strong> Pocket Universes
+              </span>
+              <span className="telemetry-secondary">
+                {telemetry.multiverseInsideName
+                  ? `Inside ${telemetry.multiverseInsideName.split('·')[0]?.trim()}`
+                  : 'Quantum Bulk'}
+              </span>
+              {telemetry.multiverseInsideId && (
+                <span className="telemetry-secondary telemetry-dim">
+                  {telemetry.multiverseConstantsLabel}
+                </span>
+              )}
             </>
           )}
         </div>
@@ -404,6 +427,8 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
       | 'void-web'
       | 'void-in'
       | 'tde'
+      | 'multiverse-bulk'
+      | 'multiverse-in'
       | 'split'
       | 'jwst'
       | null = null;
@@ -457,7 +482,7 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
               title: 'Boötes Cosmic Web · Supercluster Filaments',
               body: 'Golden cluster nodes and arching filaments enclose a 352 Mly supervoid. Click Dive Into Void to punch through the wall.',
             };
-      } else {
+      } else if (cosmosScenario === 'tde') {
         momentKey = 'tde';
         const tp = telemetry.tdePhase;
         caption =
@@ -474,6 +499,28 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
               : {
                   title: 'Tidal Plunge · Approaching Hills Radius R_t',
                   body: 'A self-bound star plunges toward the Paczyński–Wiita event horizon before tidal forces tear it apart.',
+                };
+      } else {
+        const inside = Boolean(telemetry.multiverseInsideId);
+        momentKey = inside ? 'multiverse-in' : 'multiverse-bulk';
+        caption = inside
+          ? {
+              title: `${telemetry.multiverseInsideName ?? 'Pocket Universe'}`,
+              body: `${telemetry.multiverseConstantsLabel} — Ghostly neighboring parallel universes shimmer beyond the cosmic horizon.`,
+            }
+          : telemetry.multiverseEvent === 'colliding'
+            ? {
+                title: 'Coleman–De Luccia Phase Collision',
+                body: 'Two pocket-universe membranes intersect in a blazing phase-transition seam, imprinting a lasting CMB Cosmic Bruise.',
+              }
+            : telemetry.multiverseEvent === 'splitting'
+              ? {
+                  title: 'Everett Many-Worlds Decoherence',
+                  body: 'Wavefunction branching elongates spacetime and snaps the decoherence bridge into two independent universes.',
+                }
+              : {
+                  title: `Eternal Inflation Bulk · ${telemetry.multiverseBubbleCount} Pocket Universes`,
+                  body: 'Click any luminous bubble to breach its horizon, trigger a phase collision, or run a Quantum Split.',
                 };
       }
     } else if (mode === 'merger') {
@@ -659,6 +706,12 @@ export function App(): React.ReactElement {
   const [labelsEnabled, setLabelsEnabled] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
+  const [multiverseHover, setMultiverseHover] = useState<MultiverseHoverInfo | null>(null);
+  const [multiverseInside, setMultiverseInside] = useState<{
+    id: string;
+    name: string;
+    constants: string;
+  } | null>(null);
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitPosition, setSplitPosition] = useState(0.5);
   const [labOpen, setLabOpen] = useState(false);
@@ -772,6 +825,15 @@ export function App(): React.ReactElement {
           setContextLost((prev) =>
             prev === nextTelemetry.contextLost ? prev : nextTelemetry.contextLost
           );
+          setMultiverseInside((prev) => {
+            if (!nextTelemetry.multiverseInsideId) return prev ? null : prev;
+            if (prev && prev.id === nextTelemetry.multiverseInsideId) return prev;
+            return {
+              id: nextTelemetry.multiverseInsideId,
+              name: nextTelemetry.multiverseInsideName ?? 'Pocket Universe',
+              constants: nextTelemetry.multiverseConstantsLabel,
+            };
+          });
           telemetryListenersRef.current.forEach((listener) => listener());
         },
         onAudioTick: (nextTelemetry: SimTelemetry) => {
@@ -780,6 +842,33 @@ export function App(): React.ReactElement {
         onLandmarks: (nextLandmarks: ProjectedLandmark[]) => {
           latestLandmarksRef.current = nextLandmarks;
           landmarkListenersRef.current.forEach((listener) => listener());
+        },
+        onMultiverseHover: (nextHover: MultiverseHoverInfo | null) => {
+          setMultiverseHover((prev) => {
+            if (!nextHover) return prev ? null : prev;
+            if (
+              prev &&
+              prev.id === nextHover.id &&
+              Math.abs(prev.xPct - nextHover.xPct) < 0.4 &&
+              Math.abs(prev.yPct - nextHover.yPct) < 0.4
+            ) {
+              return prev;
+            }
+            return nextHover;
+          });
+        },
+        onMultiverseEvent: (ev: MultiverseAudioEvent) => {
+          const audio = spaceAudioRef.current;
+          if (!audio) return;
+          if (ev.type === 'collision-impact') {
+            audio.playBubbleCollision();
+          } else if (ev.type === 'breach-in') {
+            audio.playHorizonBreach(true, ev.pitchFactor);
+          } else if (ev.type === 'breach-out') {
+            audio.playHorizonBreach(false, 1.0);
+          } else if (ev.type === 'quantum-split') {
+            audio.playQuantumSplit();
+          }
         },
         onError: setWebglError,
         allowStartupAutoTier: !initialQuery.has('n'),
@@ -949,6 +1038,25 @@ export function App(): React.ReactElement {
     engineRef.current?.restartTdeSimulation(jumpToTear);
   }, []);
 
+  const handleCollideMultiverse = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.triggerMultiverseCollision();
+  }, [dismissFirstVisitHint]);
+
+  const handleSplitMultiverse = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.triggerMultiverseSplit();
+  }, [dismissFirstVisitHint]);
+
+  const handleToggleMultiverseDive = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.toggleMultiverseDive(null);
+  }, [dismissFirstVisitHint]);
+
+  const handleResetMultiverse = useCallback(() => {
+    engineRef.current?.resetMultiverse();
+  }, []);
+
   const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
     setMergerScenario(scenario);
     setRogueArmed(false);
@@ -1036,6 +1144,8 @@ export function App(): React.ReactElement {
         engineRef.current?.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
       } else if (cosmosScenario === 'cosmic-void') {
         engineRef.current?.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
+      } else if (cosmosScenario === 'multiverse') {
+        engineRef.current?.flyTo([2.4, 7.6, 30.5], [0, 0, 0], 1050);
       } else {
         engineRef.current?.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
       }
@@ -1591,6 +1701,56 @@ export function App(): React.ReactElement {
           />
         )}
 
+        {mode === 'cosmos' &&
+          cosmosScenario === 'multiverse' &&
+          multiverseHover &&
+          !multiverseInside &&
+          !hudHidden &&
+          !isRecording &&
+          !cinemaMode &&
+          !labOpen && (
+            <div
+              className="multiverse-reticle"
+              style={{
+                left: `${multiverseHover.xPct}%`,
+                top: `${multiverseHover.yPct}%`,
+              }}
+              aria-hidden="true"
+            >
+              <span className="multiverse-reticle-title">
+                UNIVERSE {multiverseHover.symbol} · {multiverseHover.name.toUpperCase()}
+              </span>
+              <span className="multiverse-reticle-meta">
+                {multiverseHover.constantsLabel} · CLICK TO BREACH HORIZON
+              </span>
+            </div>
+          )}
+
+        {mode === 'cosmos' &&
+          cosmosScenario === 'multiverse' &&
+          multiverseInside &&
+          !hudHidden &&
+          !isRecording &&
+          !cinemaMode && (
+            <div className="multiverse-interior-card hud-interactive">
+              <div className="multiverse-interior-head">
+                <span className="multiverse-interior-title">
+                  {multiverseInside.name.toUpperCase()}
+                </span>
+                <button
+                  type="button"
+                  className="dock-btn active"
+                  onClick={handleToggleMultiverseDive}
+                >
+                  Exit to Bulk
+                </button>
+              </div>
+              <div className="multiverse-interior-consts">
+                {multiverseInside.constants}
+              </div>
+            </div>
+          )}
+
         {/* Minimal Corner Top Bar */}
         {!cinemaMode && (
         <div className="hud-topbar hud-idle-fade">
@@ -1756,6 +1916,10 @@ export function App(): React.ReactElement {
             onRestartBhMerger={handleRestartBhMerger}
             onToggleVoidFlight={handleToggleVoidFlight}
             onRestartTde={handleRestartTde}
+            onCollideMultiverse={handleCollideMultiverse}
+            onSplitMultiverse={handleSplitMultiverse}
+            onToggleMultiverseDive={handleToggleMultiverseDive}
+            onResetMultiverse={handleResetMultiverse}
             onSetAutoQuality={handleSetAutoQuality}
             onSelectQualityTier={handleSelectQualityTier}
             onToggleGlow={handleToggleGlow}
@@ -1875,6 +2039,13 @@ export function App(): React.ReactElement {
                 >
                   Spaghettification
                 </button>
+                <button
+                  type="button"
+                  className={`dock-btn ${cosmosScenario === 'multiverse' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('multiverse')}
+                >
+                  Multiverse
+                </button>
                 {cosmosScenario === 'wormhole' ? (
                   <>
                     <button
@@ -1926,7 +2097,7 @@ export function App(): React.ReactElement {
                       Reset Web
                     </button>
                   </>
-                ) : (
+                ) : cosmosScenario === 'tde' ? (
                   <>
                     <button
                       type="button"
@@ -1941,6 +2112,37 @@ export function App(): React.ReactElement {
                       onClick={() => handleRestartTde(false)}
                     >
                       Restart Plunge
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleCollideMultiverse}
+                    >
+                      Collide Bubbles
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleSplitMultiverse}
+                    >
+                      Quantum Split
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleToggleMultiverseDive}
+                    >
+                      {multiverseInside ? 'Exit to Bulk' : 'Dive In'}
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleResetMultiverse}
+                    >
+                      Reset Multiverse
                     </button>
                   </>
                 )}
