@@ -127,6 +127,8 @@ import {
   type ActiveDirectorTrack,
 } from './directorSplines';
 
+export type AboutBackdropPreset = 'core' | 'galaxy' | 'branes';
+
 interface CameraFlight {
   startTimeMs: number;
   durationMs: number;
@@ -313,6 +315,21 @@ export class VortexiaEngine {
   private multiverseScene: MultiverseScene | null = null;
   private multiverseChromaticPulse = 0;
   private multiverseFovPulse = 0;
+  private aboutActive = false;
+  private aboutBackdrop: AboutBackdropPreset = 'core';
+  private aboutParallaxX = 0;
+  private aboutParallaxY = 0;
+  private aboutTargetParallaxX = 0;
+  private aboutTargetParallaxY = 0;
+  private aboutOrbitAngle = 0;
+  private aboutSavedState: {
+    mode: SimulationMode;
+    cosmosScenario: CosmosScenarioId;
+    camPos: THREE.Vector3;
+    target: THREE.Vector3;
+    paused: boolean;
+    controlsEnabled: boolean;
+  } | null = null;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
   private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
@@ -2692,6 +2709,143 @@ export class VortexiaEngine {
     });
   }
 
+  public setAboutParallax(nx: number, ny: number): void {
+    this.aboutTargetParallaxX = clamp(nx, -1, 1);
+    this.aboutTargetParallaxY = clamp(ny, -1, 1);
+  }
+
+  private applyAboutViewOffset(width: number, height: number): void {
+    if (!this.camera) return;
+    if (!this.aboutActive) {
+      this.camera.clearViewOffset();
+      this.camera.updateProjectionMatrix();
+      return;
+    }
+    if (width <= 768) {
+      // Mobile: gently shift celestial centerpiece upward behind the top atmospheric band
+      this.camera.setViewOffset(width, height, 0, Math.round(height * 0.16), width, height);
+    } else {
+      // Desktop: shift celestial centerpiece cleanly right opposite OLDEST DREAM
+      this.camera.setViewOffset(width, height, Math.round(-width * 0.22), 0, width, height);
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
+  private applyAboutBackdrop(preset: AboutBackdropPreset): void {
+    this.aboutBackdrop = preset;
+    this.aboutOrbitAngle = 0;
+    this.directorTrack = null;
+    this.flight = null;
+    this.wormholePortalAnim = null;
+
+    if (preset === 'branes') {
+      this.mode = 'cosmos';
+      this.cosmosScenario = 'multiverse';
+      this.observatoryGroup.visible = false;
+      this.sandboxGroup.visible = false;
+      this.cosmosGroup.visible = true;
+      this.ensureMultiverseScene();
+      if (this.wormholeSphere) this.wormholeSphere.visible = false;
+      if (this.binaryBhSphere) this.binaryBhSphere.visible = false;
+      if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = false;
+      if (this.cosmicVoidFilaments) this.cosmicVoidFilaments.visible = false;
+      if (this.tdePoints) this.tdePoints.visible = false;
+      if (this.tdeBhSphere) this.tdeBhSphere.visible = false;
+      if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = false;
+      if (this.multiverseScene) {
+        this.multiverseScene.reset();
+        this.multiverseScene.group.visible = true;
+      }
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(4.5, 13.5, 52.0);
+    } else {
+      this.mode = 'observatory';
+      this.observatoryGroup.visible = true;
+      this.sandboxGroup.visible = false;
+      this.cosmosGroup.visible = false;
+      this.envCubeDirty = true;
+      const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
+      this.controls.target.set(0, 0, 0);
+      if (preset === 'core') {
+        this.camera.position.set(5.4 * m, 2.0 * m, 8.4 * m);
+      } else {
+        this.camera.position.set(22.0, 21.5, 56.0);
+      }
+    }
+
+    this.syncCosmosSkyDome();
+    this.handleResize();
+    this.emitTelemetryNow();
+  }
+
+  public setAboutShowcase(
+    active: boolean,
+    backdropPreset: AboutBackdropPreset = 'core'
+  ): void {
+    if (!this.camera || !this.controls) return;
+
+    if (active) {
+      if (!this.aboutActive) {
+        this.aboutSavedState = {
+          mode: this.mode,
+          cosmosScenario: this.cosmosScenario,
+          camPos: this.camera.position.clone(),
+          target: this.controls.target.clone(),
+          paused: this.paused,
+          controlsEnabled: this.controls.enabled,
+        };
+      }
+      this.aboutActive = true;
+      this.aboutParallaxX = 0;
+      this.aboutParallaxY = 0;
+      this.aboutTargetParallaxX = 0;
+      this.aboutTargetParallaxY = 0;
+      this.controls.enabled = false;
+      this.setRogueLaunchArmed(false);
+      this.applyAboutBackdrop(backdropPreset);
+      return;
+    }
+
+    if (!this.aboutActive) return;
+    this.aboutActive = false;
+    this.aboutParallaxX = 0;
+    this.aboutParallaxY = 0;
+    this.aboutTargetParallaxX = 0;
+    this.aboutTargetParallaxY = 0;
+
+    const saved = this.aboutSavedState;
+    this.aboutSavedState = null;
+
+    this.camera.clearViewOffset();
+    if (saved) {
+      this.mode = saved.mode;
+      this.cosmosScenario = saved.cosmosScenario;
+      this.paused = saved.paused;
+      this.controls.enabled = saved.controlsEnabled;
+      this.observatoryGroup.visible = saved.mode === 'observatory';
+      this.sandboxGroup.visible = saved.mode === 'merger';
+      this.cosmosGroup.visible = saved.mode === 'cosmos';
+      if (this.wormholeSphere) this.wormholeSphere.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'wormhole';
+      if (this.binaryBhSphere) this.binaryBhSphere.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'bh-merger';
+      if (this.cosmicVoidPoints) this.cosmicVoidPoints.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'cosmic-void';
+      if (this.cosmicVoidFilaments) this.cosmicVoidFilaments.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'cosmic-void';
+      if (this.tdePoints) this.tdePoints.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
+      if (this.tdeBhSphere) this.tdeBhSphere.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
+      if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
+      if (this.multiverseScene) {
+        this.multiverseScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'multiverse';
+      }
+      this.camera.position.copy(saved.camPos);
+      this.controls.target.copy(saved.target);
+    } else {
+      this.controls.enabled = true;
+    }
+
+    this.syncCosmosSkyDome();
+    this.handleResize();
+    this.emitTelemetryNow();
+  }
+
   public handleResize(): void {
     if (!this.renderer || !this.camera || !this.composer || this.contextLost) return;
     const parent = this.canvas.parentElement;
@@ -2707,7 +2861,7 @@ export class VortexiaEngine {
     );
 
     this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    this.applyAboutViewOffset(width, height);
 
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
@@ -2928,10 +3082,13 @@ export class VortexiaEngine {
       }
     }
 
-    if (!this.paused) {
+    if (!this.paused || this.aboutActive) {
+      // Dignified slowed pacing (0.55x) inside the About luxury editorial showcase
+      const pace = this.aboutActive ? 0.55 : 1.0;
+      const pacedDt = rawDt * pace;
       // 1 real second at rotationSpeed=1 advances 0.8 simTime = 8 Myr
-      this.simTime += rawDt * 0.8 * this.config.rotationSpeed;
-      this.visualTime += rawDt;
+      this.simTime += pacedDt * 0.8 * this.config.rotationSpeed;
+      this.visualTime += pacedDt;
 
       if (this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger') {
         this.binaryBhSimTime += rawDt * this.binaryBhSpeed;
@@ -3042,10 +3199,10 @@ export class VortexiaEngine {
       }
     }
 
-    // Step Multiverse scene (analytical 3D pocket universes, collisions, splits & membrane breach)
+    // Step Multiverse scene (5D M-Theory parallel branes)
     let multiverseOverridingCam = false;
     if (this.mode === 'cosmos' && this.cosmosScenario === 'multiverse' && this.multiverseScene) {
-      const mvDt = this.paused ? 0 : rawDt;
+      const mvDt = this.aboutActive ? rawDt * 0.55 : this.paused ? 0 : rawDt;
       const fb = this.multiverseScene.update(mvDt, this.visualTime);
       this.multiverseChromaticPulse = fb.chromaticPulse;
       this.multiverseFovPulse = fb.fovPulse;
@@ -3066,7 +3223,37 @@ export class VortexiaEngine {
     }
 
     // Camera Flight / Catmull-Rom Director Spline / Gentle Orbit
-    if (multiverseOverridingCam) {
+    if (this.aboutActive) {
+      // Silky damped mouse parallax + slow dignified orbital showcase drift
+      const damp = Math.min(1, rawDt * 3.5);
+      this.aboutParallaxX += (this.aboutTargetParallaxX - this.aboutParallaxX) * damp;
+      this.aboutParallaxY += (this.aboutTargetParallaxY - this.aboutParallaxY) * damp;
+      this.aboutOrbitAngle += rawDt * (this.aboutBackdrop === 'core' ? 0.085 : 0.055);
+
+      const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
+      const baseRadius =
+        this.aboutBackdrop === 'core'
+          ? 9.8 * m
+          : this.aboutBackdrop === 'galaxy'
+            ? 58.0
+            : 53.5;
+      const baseElev =
+        this.aboutBackdrop === 'core'
+          ? 2.1 * m
+          : this.aboutBackdrop === 'galaxy'
+            ? 22.0
+            : 13.8;
+      const baseAz = this.aboutBackdrop === 'core' ? 0.58 : 0.14;
+      const az = baseAz + this.aboutOrbitAngle + this.aboutParallaxX * 0.24;
+      const elev = baseElev - this.aboutParallaxY * (this.aboutBackdrop === 'core' ? 1.15 * m : 6.5);
+
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(
+        Math.sin(az) * baseRadius,
+        elev,
+        Math.cos(az) * baseRadius
+      );
+    } else if (multiverseOverridingCam) {
       // Camera driven by Multiverse membrane breach transition
     } else if (this.directorTrack) {
       this.directorTrack.elapsedSec += rawDt;
