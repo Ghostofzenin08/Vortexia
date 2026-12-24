@@ -32,10 +32,11 @@ import {
   X,
 } from 'lucide-react';
 import { SpaceAudioEngine } from './audio/SpaceAudioEngine';
+import { AboutOverlay } from './components/AboutOverlay';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
 import { LigoStrainHud } from './components/LigoStrainHud';
 import { ShortcutsModal } from './components/ShortcutsModal';
-import { VortexiaEngine } from './engine/VortexiaEngine';
+import { VortexiaEngine, type AboutBackdropPreset } from './engine/VortexiaEngine';
 import type { MergerScenarioId } from './physics/nbodySolver';
 import {
   GALAXY_PRESETS,
@@ -713,6 +714,8 @@ export function App(): React.ReactElement {
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitPosition, setSplitPosition] = useState(0.5);
   const [labOpen, setLabOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [aboutBackdrop, setAboutBackdrop] = useState<AboutBackdropPreset>('core');
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [cinemaMode, setCinemaMode] = useState(false);
   const [hudIdle, setHudIdle] = useState(false);
@@ -1357,6 +1360,41 @@ export function App(): React.ReactElement {
     };
   }, [labOpen, moreMenuOpen, qualityMenuOpen, rogueArmed, shortcutsOpen]);
 
+  const handleToggleAbout = useCallback(() => {
+    setAboutOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setMoreMenuOpen(false);
+        setQualityMenuOpen(false);
+        setLabOpen(false);
+        setShortcutsOpen(false);
+        setCinemaMode(false);
+        if (rogueArmed) {
+          setRogueArmed(false);
+          engineRef.current?.setRogueLaunchArmed(false);
+        }
+        engineRef.current?.setAboutShowcase(true, aboutBackdrop);
+      } else {
+        engineRef.current?.setAboutShowcase(false);
+      }
+      return next;
+    });
+  }, [aboutBackdrop, rogueArmed]);
+
+  const handleCloseAbout = useCallback(() => {
+    setAboutOpen(false);
+    engineRef.current?.setAboutShowcase(false);
+  }, []);
+
+  const handleSelectAboutBackdrop = useCallback((preset: AboutBackdropPreset) => {
+    setAboutBackdrop(preset);
+    engineRef.current?.setAboutShowcase(true, preset);
+  }, []);
+
+  const handleAboutParallax = useCallback((nx: number, ny: number) => {
+    engineRef.current?.setAboutParallax(nx, ny);
+  }, []);
+
   const handleToggleCinema = useCallback(() => {
     setMoreMenuOpen(false);
     setQualityMenuOpen(false);
@@ -1376,6 +1414,16 @@ export function App(): React.ReactElement {
       ) {
         return;
       }
+
+      if (e.key === 'a' || e.key === 'A') {
+        handleToggleAbout();
+        return;
+      }
+      if (e.key === 'Escape' && aboutOpen) {
+        handleCloseAbout();
+        return;
+      }
+      if (aboutOpen) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -1424,9 +1472,12 @@ export function App(): React.ReactElement {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    aboutOpen,
+    handleCloseAbout,
     handleDiveToCore,
     handleResetCamera,
     handleSnapshot,
+    handleToggleAbout,
     handleToggleDust,
     handleToggleGlow,
     handleToggleInfrared,
@@ -1651,13 +1702,13 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {toast && !hudHidden && !isRecording && !cinemaMode && <div className="toast-banner">{toast}</div>}
+      {toast && !hudHidden && !isRecording && !cinemaMode && !aboutOpen && <div className="toast-banner">{toast}</div>}
 
-      <div className={`cinema-letterbox-bar top ${cinemaMode ? 'active' : ''}`} aria-hidden="true" />
-      <div className={`cinema-letterbox-bar bottom ${cinemaMode ? 'active' : ''}`} aria-hidden="true" />
+      <div className={`cinema-letterbox-bar top ${cinemaMode && !aboutOpen ? 'active' : ''}`} aria-hidden="true" />
+      <div className={`cinema-letterbox-bar bottom ${cinemaMode && !aboutOpen ? 'active' : ''}`} aria-hidden="true" />
 
       <div
-        className={`hud-layer ${hudHidden || isRecording ? 'hud-hidden' : ''} ${
+        className={`hud-layer ${hudHidden || isRecording || aboutOpen ? 'hud-hidden' : ''} ${
           hudIdle && !labOpen && !shortcutsOpen && !moreMenuOpen && !qualityMenuOpen && !rogueArmed
             ? 'hud-auto-idle'
             : ''
@@ -1688,6 +1739,15 @@ export function App(): React.ReactElement {
         <div className="hud-topbar hud-idle-fade">
           <div className="minimal-bar hud-interactive">
             <span className="brand-wordmark">Vortexia</span>
+            <button
+              type="button"
+              className={`brand-about-btn ${aboutOpen ? 'active' : ''}`}
+              onClick={handleToggleAbout}
+              title="About Developer (A)"
+              aria-expanded={aboutOpen}
+            >
+              About
+            </button>
             <span className="bar-divider" />
             <TelemetryReadout
               subscribe={subscribeTelemetry}
@@ -2211,6 +2271,15 @@ export function App(): React.ReactElement {
           <Eye size={13} />
           <span>HUD (H)</span>
         </button>
+      )}
+
+      {aboutOpen && (
+        <AboutOverlay
+          backdrop={aboutBackdrop}
+          onSelectBackdrop={handleSelectAboutBackdrop}
+          onClose={handleCloseAbout}
+          onParallaxMove={handleAboutParallax}
+        />
       )}
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
