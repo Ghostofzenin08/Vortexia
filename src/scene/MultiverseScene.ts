@@ -1,53 +1,44 @@
 import * as THREE from 'three';
 import { clamp, createSeededRng, srgbToLinearColor } from '../physics/astrophysics';
 import {
-  BULK_SKY_FRAGMENT_SHADER,
-  BULK_SKY_VERTEX_SHADER,
-  DISTANT_BUBBLES_FRAGMENT_SHADER,
-  DISTANT_BUBBLES_VERTEX_SHADER,
-  ENTANGLEMENT_FILAMENT_FRAGMENT_SHADER,
-  ENTANGLEMENT_FILAMENT_VERTEX_SHADER,
-  INTERIOR_PARTICLES_FRAGMENT_SHADER,
-  INTERIOR_PARTICLES_VERTEX_SHADER,
-  INTERIOR_UNIVERSE_FRAGMENT_SHADER,
-  INTERIOR_UNIVERSE_VERTEX_SHADER,
-  POCKET_UNIVERSE_FRAGMENT_SHADER,
-  POCKET_UNIVERSE_VERTEX_SHADER,
+  BRANE_FRACTURE_ECHO_FRAGMENT_SHADER,
+  BRANE_FRACTURE_ECHO_VERTEX_SHADER,
+  BRANE_GRID_FRAGMENT_SHADER,
+  BRANE_GRID_VERTEX_SHADER,
+  BRANE_STARS_FRAGMENT_SHADER,
+  BRANE_STARS_VERTEX_SHADER,
+  BULK_5D_SKY_FRAGMENT_SHADER,
+  BULK_5D_SKY_VERTEX_SHADER,
+  COHERENCE_FILAMENTS_FRAGMENT_SHADER,
+  COHERENCE_FILAMENTS_VERTEX_SHADER,
+  FLUX_BRIDGE_FRAGMENT_SHADER,
+  FLUX_BRIDGE_VERTEX_SHADER,
+  PHASE_RIFT_FRAGMENT_SHADER,
+  PHASE_RIFT_VERTEX_SHADER,
+  SHOCKWAVE_RING_FRAGMENT_SHADER,
+  SHOCKWAVE_RING_VERTEX_SHADER,
 } from '../shaders/multiverseShaders';
-import type {
-  MultiverseAudioEvent,
-  MultiverseEventMode,
-  MultiverseHoverInfo,
-} from '../types/galaxy';
+import type { MultiverseAudioEvent, MultiverseEventMode } from '../types/galaxy';
 
-interface HeroUniverseSpec {
-  id: string;
-  symbol: string;
-  name: string;
-  constantsLabel: string;
-  shortConstants: string;
-  universeType: number; // 0..6
-  seed: number;
-  basePos: [number, number, number];
+interface GalaxyTemplate {
+  cx: number;
+  cz: number;
   radius: number;
-  rimTint: [number, number, number];
-  pitchFactor: number;
-  expansionRate: number;
+  arms: number;
+  kind: 'spiral' | 'barred' | 'elliptical';
+  tiltX: number;
+  tiltZ: number;
+  spin: number;
+  massWeight: number;
+  isBridgeAnchor?: boolean;
 }
 
-interface HeroBubbleRuntime {
-  spec: HeroUniverseSpec;
+interface BridgeRuntime {
   mesh: THREE.Mesh;
   mat: THREE.ShaderMaterial;
-  currentPos: THREE.Vector3;
-  basePos: THREE.Vector3;
-  radius: number;
-  hoverAmount: number;
-  bruiseDir: THREE.Vector3;
-  bruiseStrength: number;
-  branchShift: number;
-  bobPhase: number;
-  isSplitBranch?: boolean;
+  x: number;
+  z: number;
+  connectsUpper: boolean; // true: Brane 0 <-> +1, false: Brane -1 <-> 0
 }
 
 export interface MultiverseFrameFeedback {
@@ -56,149 +47,41 @@ export interface MultiverseFrameFeedback {
   triggerCameraShock: boolean;
   cameraOverridePos?: THREE.Vector3;
   cameraOverrideTarget?: THREE.Vector3;
-  insideUniverseChanged?: boolean;
+  stateChanged?: boolean;
 }
 
 export interface MultiverseTelemetrySlice {
-  bubbleCount: number;
-  insideId: string | null;
-  insideName: string | null;
-  constantsLabel: string;
+  braneCount: number;
+  starCount: number;
+  label: string;
   eventMode: MultiverseEventMode;
 }
 
-const HERO_UNIVERSE_SPECS: HeroUniverseSpec[] = [
-  {
-    id: 'alpha',
-    symbol: 'α',
-    name: 'Home Cosmos',
-    constantsLabel: 'G 1.0× · Λ 1.0× · α 1/137',
-    shortConstants: 'G 1.0× · Λ 1.0×',
-    universeType: 0,
-    seed: 1.37,
-    basePos: [-1.4, 0.4, 1.2],
-    radius: 4.1,
-    rimTint: [0.48, 0.78, 1.0],
-    pitchFactor: 1.0,
-    expansionRate: 1.0,
-  },
-  {
-    id: 'beta',
-    symbol: 'β',
-    name: 'Primordial CMB Fireball',
-    constantsLabel: 't 380 kyr · T 3000K · Ω_b 0.05',
-    shortConstants: 't 380 kyr · 3000K',
-    universeType: 1,
-    seed: 2.71,
-    basePos: [-12.6, 3.8, -5.4],
-    radius: 3.4,
-    rimTint: [1.0, 0.68, 0.30],
-    pitchFactor: 1.18,
-    expansionRate: 1.35,
-  },
-  {
-    id: 'gamma',
-    symbol: 'γ',
-    name: 'High-Gravity Starburst',
-    constantsLabel: 'G 2.6× · Λ 0.2× · α 1/137',
-    shortConstants: 'G 2.6× · Λ 0.2×',
-    universeType: 2,
-    seed: 3.14,
-    basePos: [10.4, 5.2, -4.8],
-    radius: 3.6,
-    rimTint: [0.62, 0.74, 1.0],
-    pitchFactor: 0.86,
-    expansionRate: 0.7,
-  },
-  {
-    id: 'delta',
-    symbol: 'δ',
-    name: 'Antimatter Quasar Cosmos',
-    constantsLabel: 'CP-Inverted · α 1/118 · G 1.1×',
-    shortConstants: 'CP-Inv · α 1/118',
-    universeType: 3,
-    seed: 4.66,
-    basePos: [10.8, -1.2, 4.2],
-    radius: 3.6,
-    rimTint: [0.34, 0.96, 0.88],
-    pitchFactor: 1.33,
-    expansionRate: 1.15,
-  },
-  {
-    id: 'epsilon',
-    symbol: 'ε',
-    name: 'Dark Energy Void',
-    constantsLabel: 'Λ 14.0× · Big Rip Era · G 0.8×',
-    shortConstants: 'Λ 14.0× · Big Rip',
-    universeType: 4,
-    seed: 5.82,
-    basePos: [-11.8, -5.6, 5.2],
-    radius: 3.1,
-    rimTint: [0.96, 0.36, 0.32],
-    pitchFactor: 0.74,
-    expansionRate: 2.6,
-  },
-  {
-    id: 'zeta',
-    symbol: 'ζ',
-    name: 'Black Hole Cosmos',
-    constantsLabel: 'Ω_m 4.8× · G 3.1× · Λ 0.05×',
-    shortConstants: 'Ω_m 4.8× · G 3.1×',
-    universeType: 5,
-    seed: 6.28,
-    basePos: [2.2, -7.8, -7.6],
-    radius: 3.3,
-    rimTint: [1.0, 0.76, 0.36],
-    pitchFactor: 0.66,
-    expansionRate: 0.45,
-  },
-  {
-    id: 'eta',
-    symbol: 'η',
-    name: 'Golden Filament Web',
-    constantsLabel: 'G 1.4× · α 1/142 · Λ 0.6×',
-    shortConstants: 'G 1.4× · α 1/142',
-    universeType: 6,
-    seed: 7.91,
-    basePos: [-2.6, 8.2, -9.2],
-    radius: 3.4,
-    rimTint: [1.0, 0.82, 0.46],
-    pitchFactor: 1.09,
-    expansionRate: 0.9,
-  },
-  {
-    id: 'theta',
-    symbol: 'θ',
-    name: 'Deep Inflation Bubble',
-    constantsLabel: 'G 1.2× · Λ 2.1× · α 1/134',
-    shortConstants: 'G 1.2× · Λ 2.1×',
-    universeType: 0,
-    seed: 9.45,
-    basePos: [16.8, -5.8, -10.4],
-    radius: 2.6,
-    rimTint: [0.58, 0.86, 1.0],
-    pitchFactor: 1.25,
-    expansionRate: 1.4,
-  },
+const BRANE_Y_UPPER = 11.0;
+const BRANE_Y_CENTER = 0.0;
+const BRANE_Y_LOWER = -11.0;
+const BRANE_RADIUS = 42.0;
+
+// Aligned anchor coordinates so vertical Einstein–Rosen bridges rise cleanly from massive cores
+const BRIDGE_ANCHORS: Array<{ x: number; z: number; upper: boolean; seed: number }> = [
+  { x: -10.5, z: -4.5, upper: true, seed: 1.1 },
+  { x: 11.8, z: -7.2, upper: true, seed: 2.7 },
+  { x: 6.2, z: 9.8, upper: false, seed: 4.3 },
+  { x: -14.2, z: 8.6, upper: false, seed: 5.9 },
 ];
 
-const ENTANGLEMENT_PAIRS: Array<[number, number]> = [
-  [0, 1],
-  [0, 2],
-  [0, 3],
-  [0, 4],
-  [0, 5],
-  [0, 6],
-  [1, 6],
-  [2, 3],
-  [3, 7],
-  [4, 5],
+// 6 shared Lorentzian gravity well descriptors passed to both stars and metric grid shaders
+const GRAVITY_WELLS: THREE.Vector4[] = [
+  new THREE.Vector4(-10.5, -4.5, 11.5, 3.8),
+  new THREE.Vector4(11.8, -7.2, 10.8, 3.6),
+  new THREE.Vector4(6.2, 9.8, 10.2, 3.7),
+  new THREE.Vector4(-14.2, 8.6, 9.6, 3.6),
+  new THREE.Vector4(0.4, -0.8, 13.0, 4.4),
+  new THREE.Vector4(22.4, 5.4, 7.6, 3.4),
 ];
-
-const FILAMENT_SEGMENTS = 22;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  const t = clamp((x - edge0) / Math.max(edge1 - edge0, 1e-6), 0, 1);
   return t * t * (3 - 2 * t);
 }
 
@@ -207,78 +90,266 @@ function setNumU(mat: THREE.ShaderMaterial, key: string, value: number): void {
   if (u) u.value = value;
 }
 
-function setVec3U(mat: THREE.ShaderMaterial, key: string, v: THREE.Vector3): void {
-  const u = mat.uniforms[key];
-  if (u && u.value instanceof THREE.Vector3) {
-    u.value.copy(v);
+function makeBridgeGeometry(radialSegs: number, heightSegs: number): THREE.BufferGeometry {
+  const verts = (heightSegs + 1) * (radialSegs + 1);
+  const positions = new Float32Array(verts * 3);
+  const normY = new Float32Array(verts);
+  const theta = new Float32Array(verts);
+  const indices: number[] = [];
+
+  let ptr = 0;
+  for (let iy = 0; iy <= heightSegs; iy++) {
+    const v = iy / heightSegs;
+    const ny = v * 2 - 1; // [-1..+1]
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const u = ix / radialSegs;
+      const th = u * Math.PI * 2;
+      positions[ptr * 3] = Math.cos(th);
+      positions[ptr * 3 + 1] = ny;
+      positions[ptr * 3 + 2] = Math.sin(th);
+      normY[ptr] = ny;
+      theta[ptr] = th;
+      ptr++;
+    }
   }
+
+  const row = radialSegs + 1;
+  for (let iy = 0; iy < heightSegs; iy++) {
+    for (let ix = 0; ix < radialSegs; ix++) {
+      const a = iy * row + ix;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aNormY', new THREE.BufferAttribute(normY, 1));
+  geo.setAttribute('aTheta', new THREE.BufferAttribute(theta, 1));
+  geo.setIndex(indices);
+  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 22);
+  return geo;
 }
 
+function getBraneGalaxyLayout(braneId: -1 | 0 | 1): GalaxyTemplate[] {
+  const layout: GalaxyTemplate[] = [
+    // Primary central massive galaxy on each brane
+    {
+      cx: 0.4,
+      cz: -0.8,
+      radius: braneId === 0 ? 10.6 : braneId === -1 ? 9.8 : 9.4,
+      arms: braneId === 0 ? 4 : braneId === 1 ? 3 : 2,
+      kind: braneId === -1 ? 'barred' : 'spiral',
+      tiltX: braneId === 0 ? 0.04 : braneId * -0.06,
+      tiltZ: braneId * 0.05,
+      spin: braneId === 1 ? -0.34 : 0.28,
+      massWeight: 1.35,
+    },
+    // 4 bridge-anchor massive galaxies aligned across all 3 branes
+    {
+      cx: -10.5,
+      cz: -4.5,
+      radius: 7.4,
+      arms: 3,
+      kind: 'spiral',
+      tiltX: 0.08,
+      tiltZ: -0.06,
+      spin: 0.36,
+      massWeight: 1.1,
+      isBridgeAnchor: true,
+    },
+    {
+      cx: 11.8,
+      cz: -7.2,
+      radius: 7.0,
+      arms: 2,
+      kind: 'barred',
+      tiltX: -0.05,
+      tiltZ: 0.09,
+      spin: -0.32,
+      massWeight: 1.05,
+      isBridgeAnchor: true,
+    },
+    {
+      cx: 6.2,
+      cz: 9.8,
+      radius: 6.8,
+      arms: 3,
+      kind: 'spiral',
+      tiltX: 0.06,
+      tiltZ: 0.05,
+      spin: 0.38,
+      massWeight: 1.0,
+      isBridgeAnchor: true,
+    },
+    {
+      cx: -14.2,
+      cz: 8.6,
+      radius: 6.5,
+      arms: 2,
+      kind: 'elliptical',
+      tiltX: -0.04,
+      tiltZ: -0.05,
+      spin: -0.24,
+      massWeight: 0.95,
+      isBridgeAnchor: true,
+    },
+    // Outer companion galaxies for monumental edge-to-edge density
+    {
+      cx: 22.4,
+      cz: 5.4,
+      radius: 7.2,
+      arms: 3,
+      kind: 'spiral',
+      tiltX: 0.09,
+      tiltZ: -0.08,
+      spin: 0.31,
+      massWeight: 0.9,
+    },
+    {
+      cx: -23.8 + braneId * 2.1,
+      cz: -11.4 + braneId * 1.4,
+      radius: 6.1,
+      arms: 2,
+      kind: 'spiral',
+      tiltX: -0.07,
+      tiltZ: 0.06,
+      spin: -0.37,
+      massWeight: 0.72,
+    },
+    {
+      cx: 18.2 - braneId * 1.8,
+      cz: -21.2 + braneId * 1.1,
+      radius: 5.4,
+      arms: 2,
+      kind: 'elliptical',
+      tiltX: 0.05,
+      tiltZ: 0.04,
+      spin: 0.29,
+      massWeight: 0.65,
+    },
+  ];
+  return layout;
+}
+
+function sampleBranePalette(
+  braneId: -1 | 0 | 1,
+  radialNorm: number,
+  isKnot: boolean,
+  rng: ReturnType<typeof createSeededRng>
+): [number, number, number] {
+  if (braneId === 1) {
+    // Upper — Antimatter / CP-Inverted: electric ice-cyan, deep indigo-violet, white-blue cores
+    if (radialNorm < 0.16) return srgbToLinearColor([0.92, 0.97, 1.0]);
+    if (isKnot) return srgbToLinearColor([0.45, 0.92, 1.0]);
+    const t = clamp(radialNorm * 1.15 + rng.range(-0.1, 0.1), 0, 1);
+    return srgbToLinearColor([
+      0.34 + 0.24 * t,
+      0.86 - 0.42 * t,
+      1.0,
+    ]);
+  }
+  if (braneId === -1) {
+    // Lower — High-Gravity Ancient: molten amber-gold super-galaxies, crimson-orange clusters
+    if (radialNorm < 0.18) return srgbToLinearColor([1.0, 0.91, 0.68]);
+    if (isKnot) return srgbToLinearColor([1.0, 0.36, 0.22]);
+    const t = clamp(radialNorm * 1.15 + rng.range(-0.1, 0.1), 0, 1);
+    return srgbToLinearColor([
+      1.0,
+      0.72 - 0.44 * t,
+      0.28 - 0.16 * t,
+    ]);
+  }
+  // Center — Home Reality: deep Hubble sapphire-blue arms, warm cream-gold cores, ruby H-II knots
+  if (radialNorm < 0.17) return srgbToLinearColor([1.0, 0.90, 0.72]);
+  if (isKnot) return srgbToLinearColor([0.98, 0.28, 0.56]);
+  const t = clamp(radialNorm * 1.18 + rng.range(-0.1, 0.1), 0, 1);
+  return srgbToLinearColor([
+    0.86 - 0.58 * t,
+    0.82 - 0.24 * t,
+    0.66 + 0.34 * t,
+  ]);
+}
+
+/**
+ * 5D M-Theory Parallel Branes Multiverse Scene:
+ *  - 3 vast stacked universe branes (Y = +11, 0, -11, radius 42)
+ *  - Single GPU Points draw call (~65,000 crisp stars desktop / ~42,000 mobile)
+ *  - 3 warped Lorentzian spacetime metric grid membranes
+ *  - 4 open-ended Einstein–Rosen hyperboloid gravitational flux bridges
+ *  - Interactive modes: Between Branes, Collide Branes (Ekpyrotic Big Bang),
+ *    Timeline Fracture (Everett 4-echo decoherence), Phase Split (chromatic rift plane).
+ */
 export class MultiverseScene {
   public readonly group = new THREE.Group();
 
-  private readonly sharedBubbleGeo: THREE.SphereGeometry;
   private readonly bulkSkyDome: THREE.Mesh;
   private readonly bulkSkyMat: THREE.ShaderMaterial;
-  private readonly distantBubbles: THREE.Points;
-  private readonly distantBubblesMat: THREE.ShaderMaterial;
-  private readonly entanglementLines: THREE.LineSegments;
-  private readonly entanglementMat: THREE.ShaderMaterial;
-  private readonly splitBridgeLine: THREE.Line;
-  private readonly splitBridgeMat: THREE.ShaderMaterial;
 
-  private readonly interiorGroup = new THREE.Group();
-  private readonly interiorDome: THREE.Mesh;
-  private readonly interiorDomeMat: THREE.ShaderMaterial;
-  private readonly interiorParticles: THREE.Points;
-  private readonly interiorParticlesMat: THREE.ShaderMaterial;
-  private readonly interiorParticleCount: number;
+  private readonly starsMesh: THREE.Points;
+  private readonly starsMat: THREE.ShaderMaterial;
+  private readonly totalStarCount: number;
 
-  private readonly bubbles: HeroBubbleRuntime[] = [];
-  private splitBranchBubble: HeroBubbleRuntime | null = null;
-  private hoveredBubbleId: string | null = null;
+  private readonly gridMeshes: THREE.Mesh[] = [];
+  private readonly gridMats: THREE.ShaderMaterial[] = [];
 
-  // Event 1: Coleman-De Luccia Collision State
+  private readonly bridgeGeo: THREE.BufferGeometry;
+  private readonly bridges: BridgeRuntime[] = [];
+
+  private readonly shockwaveRing: THREE.Mesh;
+  private readonly shockwaveMat: THREE.ShaderMaterial;
+
+  private readonly phaseRiftPlane: THREE.Mesh;
+  private readonly phaseRiftMat: THREE.ShaderMaterial;
+
+  private readonly echoGeo: THREE.BufferGeometry;
+  private readonly echoMeshes: THREE.Points[] = [];
+  private readonly echoMats: THREE.ShaderMaterial[] = [];
+
+  private readonly coherenceLines: THREE.LineSegments;
+  private readonly coherenceMat: THREE.ShaderMaterial;
+
+  // Dynamic simulation state
+  private braneYUpper = BRANE_Y_UPPER;
+  private braneYCenter = BRANE_Y_CENTER;
+  private braneYLower = BRANE_Y_LOWER;
+
+  // 1. Between Branes camera toggle
+  private betweenBranes = false;
+
+  // 2. Ekpyrotic Big Bang Collision state
   private collisionAnim: {
-    active: boolean;
     elapsed: number;
     impactFired: boolean;
-    shockTime: number;
-    idxA: number;
-    idxB: number;
-    startPosA: THREE.Vector3;
-    startPosB: THREE.Vector3;
+    contactTime: number;
   } | null = null;
 
-  // Event 2: Dive In / Exit to Bulk State
-  private insideBubble: HeroBubbleRuntime | null = null;
-  private breachAnim: {
-    entering: boolean;
-    targetBubble: HeroBubbleRuntime;
+  // 3. Everett Timeline Fracture state (4 cascading probability echoes)
+  private fractureAnim: {
     elapsed: number;
     duration: number;
-    swapped: boolean;
-    startCamPos: THREE.Vector3;
-    startTarget: THREE.Vector3;
-    returnCamPos: THREE.Vector3;
-  } | null = null;
-  private breachFlashTimer = 0;
-
-  // Event 3: Everett Many-Worlds Quantum Split State
-  private splitAnim: {
-    elapsed: number;
-    duration: number;
-    snapFired: boolean;
-    axis: THREE.Vector3;
-    originPos: THREE.Vector3;
+    active: boolean;
+    settled: boolean;
   } | null = null;
 
-  // Scratch vectors to avoid per-frame allocations
-  private readonly tmpVecA = new THREE.Vector3();
-  private readonly tmpVecB = new THREE.Vector3();
-  private readonly tmpVecC = new THREE.Vector3();
-  private readonly tmpProj = new THREE.Vector3();
+  // 4. Phase Split chromatic dimensional rift state
+  private phaseSplitAnim: {
+    active: boolean;
+    sweeping: boolean;
+    sweepElapsed: number;
+    riftX: number;
+    opacity: number;
+  } = {
+    active: false,
+    sweeping: false,
+    sweepElapsed: 0,
+    riftX: 0,
+    opacity: 0,
+  };
 
+  private readonly sharedWells: THREE.Vector4[] = GRAVITY_WELLS.map((v) => v.clone());
   private readonly onAudioEvent: (ev: MultiverseAudioEvent) => void;
 
   constructor(
@@ -289,639 +360,745 @@ export class MultiverseScene {
     this.onAudioEvent = onAudioEvent;
     this.group.visible = false;
 
-    this.sharedBubbleGeo = new THREE.SphereGeometry(1, isMobile ? 48 : 64, isMobile ? 36 : 48);
-
-    // 1. Quantum Inflationary Bulk Sky Dome
+    // 1. Deep #010205 5D Hyperspace Bulk Sky Dome
     this.bulkSkyMat = new THREE.ShaderMaterial({
-      vertexShader: BULK_SKY_VERTEX_SHADER,
-      fragmentShader: BULK_SKY_FRAGMENT_SHADER,
+      vertexShader: BULK_5D_SKY_VERTEX_SHADER,
+      fragmentShader: BULK_5D_SKY_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
-        uMobileProfile: { value: isMobile ? 1.0 : 0.0 },
       },
       side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,
     });
-    this.bulkSkyDome = new THREE.Mesh(new THREE.SphereGeometry(280, 32, 24), this.bulkSkyMat);
+    this.bulkSkyDome = new THREE.Mesh(new THREE.SphereGeometry(280, 32, 20), this.bulkSkyMat);
     this.bulkSkyDome.renderOrder = -20;
     this.bulkSkyDome.frustumCulled = false;
     this.group.add(this.bulkSkyDome);
 
-    // 2. Distant Background Micro-Universes (~130 tiny iridescent bubbles for deep parallax)
-    const distantCount = isMobile ? 96 : 132;
-    const rng = createSeededRng(88421);
-    const dPos = new Float32Array(distantCount * 3);
-    const dCol = new Float32Array(distantCount * 3);
-    const dSize = new Float32Array(distantCount);
-    const dPhase = new Float32Array(distantCount);
-    const palette: Array<[number, number, number]> = [
-      [0.45, 0.78, 1.0],
-      [1.0, 0.72, 0.34],
-      [0.36, 0.95, 0.86],
-      [0.82, 0.48, 1.0],
-      [1.0, 0.42, 0.44],
-    ];
-    for (let i = 0; i < distantCount; i++) {
-      const r = rng.range(42, 168);
-      const theta = rng.range(0, Math.PI * 2);
-      const cosPhi = rng.range(-0.92, 0.92);
-      const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
-      dPos[i * 3] = r * sinPhi * Math.cos(theta);
-      dPos[i * 3 + 1] = r * cosPhi;
-      dPos[i * 3 + 2] = r * sinPhi * Math.sin(theta);
+    // 2. Single GPU Draw Call for All 3 Branes' Galaxies + Field Stars + Burst Stars + 5D Dust
+    const perBraneBudget = isMobile ? 11_500 : 18_500;
+    const burstBudget = isMobile ? 6_000 : 8_200;
+    const dustBudget = isMobile ? 900 : 1_300;
+    this.totalStarCount = perBraneBudget * 3 + burstBudget + dustBudget;
 
-      const pick = palette[i % palette.length]!;
-      const [lr, lg, lb] = srgbToLinearColor(pick);
-      dCol[i * 3] = lr;
-      dCol[i * 3 + 1] = lg;
-      dCol[i * 3 + 2] = lb;
-      dSize[i] = rng.range(2.4, 6.2);
-      dPhase[i] = rng.range(0, Math.PI * 2);
-    }
-    const distantGeo = new THREE.BufferGeometry();
-    distantGeo.setAttribute('position', new THREE.BufferAttribute(dPos, 3));
-    distantGeo.setAttribute('aColor', new THREE.BufferAttribute(dCol, 3));
-    distantGeo.setAttribute('aSize', new THREE.BufferAttribute(dSize, 1));
-    distantGeo.setAttribute('aPhase', new THREE.BufferAttribute(dPhase, 1));
-    this.distantBubblesMat = new THREE.ShaderMaterial({
-      vertexShader: DISTANT_BUBBLES_VERTEX_SHADER,
-      fragmentShader: DISTANT_BUBBLES_FRAGMENT_SHADER,
+    const { starsGeo, echoGeo } = this.buildBraneStarBuffers(
+      perBraneBudget,
+      burstBudget,
+      dustBudget
+    );
+    this.echoGeo = echoGeo;
+
+    this.starsMat = new THREE.ShaderMaterial({
+      vertexShader: BRANE_STARS_VERTEX_SHADER,
+      fragmentShader: BRANE_STARS_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: pixelRatio },
+        uBraneYPos: { value: BRANE_Y_UPPER },
+        uBraneYZero: { value: BRANE_Y_CENTER },
+        uBraneYNeg: { value: BRANE_Y_LOWER },
+        uWells: { value: this.sharedWells },
+        uCollisionRipple: { value: 0 },
+        uCollisionTime: { value: 0 },
+        uShockwaveRadius: { value: 0 },
+        uShockwaveAlpha: { value: 0 },
+        uCollisionBurst: { value: 0 },
+        uCollisionBurstTime: { value: 0 },
+        uRiftX: { value: 0 },
+        uRiftActive: { value: 0 },
         uOpacity: { value: 1.0 },
+        uBetweenBranesDim: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       blending: THREE.AdditiveBlending,
     });
-    this.distantBubbles = new THREE.Points(distantGeo, this.distantBubblesMat);
-    this.distantBubbles.renderOrder = -6;
-    this.distantBubbles.frustumCulled = false;
-    this.group.add(this.distantBubbles);
+    this.starsMesh = new THREE.Points(starsGeo, this.starsMat);
+    this.starsMesh.renderOrder = 4;
+    this.starsMesh.frustumCulled = false;
+    this.group.add(this.starsMesh);
 
-    // 3. Hero Pocket Universes (8 distinct glowing glass jewels)
-    for (let i = 0; i < HERO_UNIVERSE_SPECS.length; i++) {
-      const bubble = this.createHeroBubble(HERO_UNIVERSE_SPECS[i]!, i * 0.92);
-      this.bubbles.push(bubble);
-      this.group.add(bubble.mesh);
+    // 3. Three Warped Spacetime Metric Membrane Grids
+    const segs = isMobile ? 84 : 128;
+    const gridDefs: Array<{
+      id: -1 | 0 | 1;
+      y: number;
+      color: [number, number, number];
+      altColor: [number, number, number];
+    }> = [
+      {
+        id: 1,
+        y: BRANE_Y_UPPER,
+        color: [0.24, 0.78, 1.0],
+        altColor: [1.0, 0.66, 0.24],
+      },
+      {
+        id: 0,
+        y: BRANE_Y_CENTER,
+        color: [0.82, 0.72, 0.44],
+        altColor: [0.28, 0.92, 0.84],
+      },
+      {
+        id: -1,
+        y: BRANE_Y_LOWER,
+        color: [1.0, 0.46, 0.18],
+        altColor: [0.34, 0.72, 1.0],
+      },
+    ];
+
+    const sharedGridGeo = new THREE.PlaneGeometry(BRANE_RADIUS * 2.08, BRANE_RADIUS * 2.08, segs, segs);
+    sharedGridGeo.rotateX(-Math.PI / 2);
+
+    for (const def of gridDefs) {
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: BRANE_GRID_VERTEX_SHADER,
+        fragmentShader: BRANE_GRID_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: 0 },
+          uBraneId: { value: def.id },
+          uBraneY: { value: def.y },
+          uGridColor: { value: new THREE.Vector3(...srgbToLinearColor(def.color)) },
+          uAltGridColor: { value: new THREE.Vector3(...srgbToLinearColor(def.altColor)) },
+          uWells: { value: this.sharedWells },
+          uCollisionRipple: { value: 0 },
+          uCollisionTime: { value: 0 },
+          uShockwaveRadius: { value: 0 },
+          uShockwaveAlpha: { value: 0 },
+          uRiftX: { value: 0 },
+          uRiftActive: { value: 0 },
+          uOpacity: { value: 1.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(sharedGridGeo, mat);
+      mesh.renderOrder = 1;
+      mesh.frustumCulled = false;
+      this.gridMeshes.push(mesh);
+      this.gridMats.push(mat);
+      this.group.add(mesh);
     }
 
-    // 4. Quantum Entanglement Cubic-Bezier Filaments
-    const totalLineVerts = ENTANGLEMENT_PAIRS.length * FILAMENT_SEGMENTS * 2;
-    const fPos = new Float32Array(totalLineVerts * 3);
-    const fProg = new Float32Array(totalLineVerts);
-    const fSeed = new Float32Array(totalLineVerts);
-    const filGeo = new THREE.BufferGeometry();
-    filGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
-    filGeo.setAttribute('aProgress', new THREE.BufferAttribute(fProg, 1));
-    filGeo.setAttribute('aSeed', new THREE.BufferAttribute(fSeed, 1));
-    this.entanglementMat = new THREE.ShaderMaterial({
-      vertexShader: ENTANGLEMENT_FILAMENT_VERTEX_SHADER,
-      fragmentShader: ENTANGLEMENT_FILAMENT_FRAGMENT_SHADER,
-      uniforms: {
-        uTime: { value: 0 },
-        uEnergy: { value: 0.34 },
-        uIntensity: { value: 1.0 },
-        uColorA: { value: new THREE.Vector3(0.32, 0.84, 1.0) },
-        uColorB: { value: new THREE.Vector3(1.0, 0.74, 0.34) },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.entanglementLines = new THREE.LineSegments(filGeo, this.entanglementMat);
-    this.entanglementLines.renderOrder = 2;
-    this.entanglementLines.frustumCulled = false;
-    this.group.add(this.entanglementLines);
+    // 4. Sculpted Parametric Hyperboloid Einstein–Rosen Gravitational Flux Bridges
+    this.bridgeGeo = makeBridgeGeometry(isMobile ? 28 : 40, isMobile ? 20 : 28);
+    for (const anchor of BRIDGE_ANCHORS) {
+      const bottomCol = anchor.upper
+        ? srgbToLinearColor([1.0, 0.78, 0.34])
+        : srgbToLinearColor([1.0, 0.42, 0.18]);
+      const topCol = anchor.upper
+        ? srgbToLinearColor([0.36, 0.88, 1.0])
+        : srgbToLinearColor([1.0, 0.82, 0.42]);
 
-    // 5. Quantum Split Decoherence Bridge
-    const bridgeCount = 28;
-    const bPos = new Float32Array(bridgeCount * 3);
-    const bProg = new Float32Array(bridgeCount);
-    const bSeed = new Float32Array(bridgeCount);
-    for (let i = 0; i < bridgeCount; i++) {
-      bProg[i] = i / (bridgeCount - 1);
-      bSeed[i] = 3.1;
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: FLUX_BRIDGE_VERTEX_SHADER,
+        fragmentShader: FLUX_BRIDGE_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: 0 },
+          uBottomY: { value: anchor.upper ? BRANE_Y_CENTER - 0.8 : BRANE_Y_LOWER - 0.8 },
+          uTopY: { value: anchor.upper ? BRANE_Y_UPPER - 0.4 : BRANE_Y_CENTER - 0.6 },
+          uMinRadius: { value: anchor.upper ? 1.15 : 1.05 },
+          uFlareK: { value: 1.72 },
+          uColorBottom: { value: new THREE.Vector3(...bottomCol) },
+          uColorTop: { value: new THREE.Vector3(...topCol) },
+          uOpacity: { value: 1.0 },
+          uFlowDir: { value: anchor.upper ? 1.0 : -1.0 },
+          uSeed: { value: anchor.seed },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+
+      const mesh = new THREE.Mesh(this.bridgeGeo, mat);
+      mesh.position.set(anchor.x, 0, anchor.z);
+      mesh.renderOrder = 3;
+      mesh.frustumCulled = false;
+      this.bridges.push({
+        mesh,
+        mat,
+        x: anchor.x,
+        z: anchor.z,
+        connectsUpper: anchor.upper,
+      });
+      this.group.add(mesh);
     }
-    const bridgeGeo = new THREE.BufferGeometry();
-    bridgeGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
-    bridgeGeo.setAttribute('aProgress', new THREE.BufferAttribute(bProg, 1));
-    bridgeGeo.setAttribute('aSeed', new THREE.BufferAttribute(bSeed, 1));
-    this.splitBridgeMat = new THREE.ShaderMaterial({
-      vertexShader: ENTANGLEMENT_FILAMENT_VERTEX_SHADER,
-      fragmentShader: ENTANGLEMENT_FILAMENT_FRAGMENT_SHADER,
+
+    // 5. Blazing Horizontal Ekpyrotic Big Bang Shockwave Ring
+    const swGeo = new THREE.PlaneGeometry(118, 118, 1, 1);
+    swGeo.rotateX(-Math.PI / 2);
+    this.shockwaveMat = new THREE.ShaderMaterial({
+      vertexShader: SHOCKWAVE_RING_VERTEX_SHADER,
+      fragmentShader: SHOCKWAVE_RING_FRAGMENT_SHADER,
       uniforms: {
+        uRadius: { value: 0 },
+        uAlpha: { value: 0 },
         uTime: { value: 0 },
-        uEnergy: { value: 0.0 },
-        uIntensity: { value: 1.8 },
-        uColorA: { value: new THREE.Vector3(0.62, 0.92, 1.0) },
-        uColorB: { value: new THREE.Vector3(1.0, 0.94, 0.86) },
       },
       transparent: true,
       depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    this.splitBridgeLine = new THREE.Line(bridgeGeo, this.splitBridgeMat);
-    this.splitBridgeLine.renderOrder = 14;
-    this.splitBridgeLine.frustumCulled = false;
-    this.splitBridgeLine.visible = false;
-    this.group.add(this.splitBridgeLine);
+    this.shockwaveRing = new THREE.Mesh(swGeo, this.shockwaveMat);
+    this.shockwaveRing.position.y = 0.05;
+    this.shockwaveRing.renderOrder = 6;
+    this.shockwaveRing.visible = false;
+    this.group.add(this.shockwaveRing);
 
-    // 6. Immersive 360° Interior Universe Dome + Floating 3D Parallax Particles
-    this.interiorDomeMat = new THREE.ShaderMaterial({
-      vertexShader: INTERIOR_UNIVERSE_VERTEX_SHADER,
-      fragmentShader: INTERIOR_UNIVERSE_FRAGMENT_SHADER,
+    // 6. Razor-Sharp Vertical Chromatic Phase Split Dimensional Rift Plane
+    const riftGeo = new THREE.PlaneGeometry(92, 34, 1, 1);
+    riftGeo.rotateY(Math.PI / 2); // spans Z and Y at fixed X
+    this.phaseRiftMat = new THREE.ShaderMaterial({
+      vertexShader: PHASE_RIFT_VERTEX_SHADER,
+      fragmentShader: PHASE_RIFT_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
-        uUniverseType: { value: 0 },
-        uSeed: { value: 1.37 },
-        uBranchShift: { value: 0 },
-        uBruiseDir: { value: new THREE.Vector3(1, 0, 0) },
-        uBruiseStrength: { value: 0 },
         uOpacity: { value: 0 },
       },
-      side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
-      depthTest: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
     });
-    this.interiorDome = new THREE.Mesh(new THREE.SphereGeometry(220, 40, 28), this.interiorDomeMat);
-    this.interiorDome.renderOrder = -15;
-    this.interiorDome.frustumCulled = false;
-    this.interiorGroup.add(this.interiorDome);
+    this.phaseRiftPlane = new THREE.Mesh(riftGeo, this.phaseRiftMat);
+    this.phaseRiftPlane.renderOrder = 7;
+    this.phaseRiftPlane.visible = false;
+    this.group.add(this.phaseRiftPlane);
 
-    this.interiorParticleCount = isMobile ? 2_400 : 4_200;
-    const ipPos = new Float32Array(this.interiorParticleCount * 3);
-    const ipCol = new Float32Array(this.interiorParticleCount * 3);
-    const ipSize = new Float32Array(this.interiorParticleCount);
-    const ipPhase = new Float32Array(this.interiorParticleCount);
-    const iRng = createSeededRng(42019);
-    for (let i = 0; i < this.interiorParticleCount; i++) {
-      const r = iRng.range(10, 128);
-      const th = iRng.range(0, Math.PI * 2);
-      const cPhi = iRng.range(-1, 1);
-      const sPhi = Math.sqrt(Math.max(0, 1 - cPhi * cPhi));
-      ipPos[i * 3] = r * sPhi * Math.cos(th);
-      ipPos[i * 3 + 1] = r * cPhi;
-      ipPos[i * 3 + 2] = r * sPhi * Math.sin(th);
-      ipCol[i * 3] = 0.75;
-      ipCol[i * 3 + 1] = 0.85;
-      ipCol[i * 3 + 2] = 1.0;
-      ipSize[i] = iRng.range(1.1, 3.4);
-      ipPhase[i] = iRng.range(0, Math.PI * 2);
+    // 7. Everett Timeline Fracture: 4 Shared-Geometry Quantum Probability Echo Layers
+    const echoSpecs: Array<{
+      targetY: number;
+      phase: number;
+      tint: [number, number, number];
+    }> = [
+      { targetY: 2.2, phase: 0.45, tint: [1.0, 0.78, 0.34] },   // warm gold
+      { targetY: -2.2, phase: -0.45, tint: [1.0, 0.32, 0.62] }, // rose-magenta
+      { targetY: 4.4, phase: 0.92, tint: [0.34, 0.88, 1.0] },   // ice-cyan
+      { targetY: -4.4, phase: -0.92, tint: [0.32, 0.56, 1.0] }, // deep sapphire
+    ];
+    for (const spec of echoSpecs) {
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: BRANE_FRACTURE_ECHO_VERTEX_SHADER,
+        fragmentShader: BRANE_FRACTURE_ECHO_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: 0 },
+          uPixelRatio: { value: pixelRatio },
+          uEchoOffsetY: { value: 0 },
+          uEchoPhaseShift: { value: spec.phase },
+          uEchoTint: { value: new THREE.Vector3(...srgbToLinearColor(spec.tint)) },
+          uEchoOpacity: { value: 0 },
+          uWells: { value: this.sharedWells },
+          uCollisionRipple: { value: 0 },
+          uCollisionTime: { value: 0 },
+          uShockwaveRadius: { value: 0 },
+          uShockwaveAlpha: { value: 0 },
+          uRiftX: { value: 0 },
+          uRiftActive: { value: 0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Points(this.echoGeo, mat);
+      mesh.renderOrder = 5;
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.userData.targetY = spec.targetY;
+      this.echoMeshes.push(mesh);
+      this.echoMats.push(mat);
+      this.group.add(mesh);
     }
-    const ipGeo = new THREE.BufferGeometry();
-    ipGeo.setAttribute('position', new THREE.BufferAttribute(ipPos, 3));
-    ipGeo.setAttribute('aColor', new THREE.BufferAttribute(ipCol, 3));
-    ipGeo.setAttribute('aSize', new THREE.BufferAttribute(ipSize, 1));
-    ipGeo.setAttribute('aPhase', new THREE.BufferAttribute(ipPhase, 1));
 
-    this.interiorParticlesMat = new THREE.ShaderMaterial({
-      vertexShader: INTERIOR_PARTICLES_VERTEX_SHADER,
-      fragmentShader: INTERIOR_PARTICLES_FRAGMENT_SHADER,
+    // 8. Vertical Golden Quantum Coherence Filaments for Timeline Fracture
+    const cohCount = 44;
+    const cohPos = new Float32Array(cohCount * 2 * 3);
+    const cohProg = new Float32Array(cohCount * 2);
+    const cohSeed = new Float32Array(cohCount * 2);
+    const cRng = createSeededRng(73109);
+    const homeGalaxies = getBraneGalaxyLayout(0);
+    for (let i = 0; i < cohCount; i++) {
+      const gal = homeGalaxies[i % homeGalaxies.length]!;
+      const r = cRng.range(0.15, gal.radius * 0.72);
+      const th = cRng.range(0, Math.PI * 2);
+      const x = gal.cx + Math.cos(th) * r;
+      const z = gal.cz + Math.sin(th) * r;
+
+      cohPos[i * 6] = x;
+      cohPos[i * 6 + 1] = -4.5;
+      cohPos[i * 6 + 2] = z;
+      cohPos[i * 6 + 3] = x;
+      cohPos[i * 6 + 4] = 4.5;
+      cohPos[i * 6 + 5] = z;
+
+      cohProg[i * 2] = 0;
+      cohProg[i * 2 + 1] = 1;
+      const s = cRng.next();
+      cohSeed[i * 2] = s;
+      cohSeed[i * 2 + 1] = s;
+    }
+    const cohGeo = new THREE.BufferGeometry();
+    cohGeo.setAttribute('position', new THREE.BufferAttribute(cohPos, 3));
+    cohGeo.setAttribute('aProgress', new THREE.BufferAttribute(cohProg, 1));
+    cohGeo.setAttribute('aSeed', new THREE.BufferAttribute(cohSeed, 1));
+    this.coherenceMat = new THREE.ShaderMaterial({
+      vertexShader: COHERENCE_FILAMENTS_VERTEX_SHADER,
+      fragmentShader: COHERENCE_FILAMENTS_FRAGMENT_SHADER,
       uniforms: {
         uTime: { value: 0 },
-        uPixelRatio: { value: pixelRatio },
         uOpacity: { value: 0 },
-        uExpansionRate: { value: 1.0 },
       },
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       blending: THREE.AdditiveBlending,
     });
-    this.interiorParticles = new THREE.Points(ipGeo, this.interiorParticlesMat);
-    this.interiorParticles.renderOrder = 4;
-    this.interiorParticles.frustumCulled = false;
-    this.interiorGroup.add(this.interiorParticles);
-    this.interiorGroup.visible = false;
-    this.group.add(this.interiorGroup);
-
-    this.updateEntanglementGeometry(0);
+    this.coherenceLines = new THREE.LineSegments(cohGeo, this.coherenceMat);
+    this.coherenceLines.renderOrder = 6;
+    this.coherenceLines.visible = false;
+    this.group.add(this.coherenceLines);
   }
 
-  private createHeroBubble(spec: HeroUniverseSpec, bobPhase: number): HeroBubbleRuntime {
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: POCKET_UNIVERSE_VERTEX_SHADER,
-      fragmentShader: POCKET_UNIVERSE_FRAGMENT_SHADER,
-      uniforms: {
-        uTime: { value: 0 },
-        uUniverseType: { value: spec.universeType },
-        uSeed: { value: spec.seed },
-        uRadius: { value: spec.radius },
-        uCenter: { value: new THREE.Vector3(...spec.basePos) },
-        uRimTint: { value: new THREE.Vector3(...spec.rimTint) },
-        uHover: { value: 0 },
-        uOpacity: { value: 1.0 },
-        uBranchShift: { value: 0.0 },
-        uColliderCenter: { value: new THREE.Vector3(0, 0, 0) },
-        uColliderRadius: { value: 0.0 },
-        uCollisionActive: { value: 0.0 },
-        uCollisionShockTime: { value: -1.0 },
-        uBruiseDir: { value: new THREE.Vector3(1, 0, 0) },
-        uBruiseStrength: { value: 0.0 },
-        uSplitStretch: { value: 0.0 },
-        uSplitAxis: { value: new THREE.Vector3(1, 0.22, -0.18).normalize() },
-        uSplitShimmer: { value: 0.0 },
-      },
-      transparent: true,
-      depthWrite: true,
-      depthTest: true,
-      side: THREE.FrontSide,
-    });
+  private buildBraneStarBuffers(
+    perBraneCount: number,
+    burstCount: number,
+    dustCount: number
+  ): { starsGeo: THREE.BufferGeometry; echoGeo: THREE.BufferGeometry } {
+    const total = perBraneCount * 3 + burstCount + dustCount;
+    const dummyPos = new Float32Array(total * 3);
+    const galaxyCenter = new Float32Array(total * 3);
+    const localOffset = new Float32Array(total * 3);
+    const colors = new Float32Array(total * 3);
+    const sizes = new Float32Array(total);
+    const braneIdArr = new Float32Array(total);
+    const spinRate = new Float32Array(total);
+    const starKind = new Float32Array(total);
 
-    const mesh = new THREE.Mesh(this.sharedBubbleGeo, mat);
-    mesh.position.set(...spec.basePos);
-    mesh.scale.setScalar(spec.radius);
-    mesh.renderOrder = 8;
-    mesh.userData.multiverseBubbleId = spec.id;
+    const rng = createSeededRng(20261224);
+    let cursor = 0;
 
-    return {
-      spec,
-      mesh,
-      mat,
-      currentPos: new THREE.Vector3(...spec.basePos),
-      basePos: new THREE.Vector3(...spec.basePos),
-      radius: spec.radius,
-      hoverAmount: 0,
-      bruiseDir: new THREE.Vector3(1, 0, 0),
-      bruiseStrength: 0,
-      branchShift: 0,
-      bobPhase,
-    };
+    // Also snapshot Brane 0 stars into a compact BufferGeometry for Timeline Fracture echoes
+    const echoCenter = new Float32Array(perBraneCount * 3);
+    const echoOffset = new Float32Array(perBraneCount * 3);
+    const echoColor = new Float32Array(perBraneCount * 3);
+    const echoSize = new Float32Array(perBraneCount);
+    const echoSpin = new Float32Array(perBraneCount);
+    const echoKind = new Float32Array(perBraneCount);
+    let echoCursor = 0;
+
+    const branes: Array<-1 | 0 | 1> = [1, 0, -1];
+    for (const bId of branes) {
+      const galaxies = getBraneGalaxyLayout(bId);
+      const totalMass = galaxies.reduce((s, g) => s + g.massWeight, 0);
+      const galaxyStarBudget = Math.floor(perBraneCount * 0.80);
+      const fieldStarBudget = perBraneCount - galaxyStarBudget;
+
+      // 1. Rich miniature spiral / barred / elliptical galaxies
+      let assigned = 0;
+      for (let gIdx = 0; gIdx < galaxies.length; gIdx++) {
+        const g = galaxies[gIdx]!;
+        const count =
+          gIdx === galaxies.length - 1
+            ? galaxyStarBudget - assigned
+            : Math.round((galaxyStarBudget * g.massWeight) / totalMass);
+        assigned += count;
+
+        const ctX = Math.cos(g.tiltX);
+        const stX = Math.sin(g.tiltX);
+        const ctZ = Math.cos(g.tiltZ);
+        const stZ = Math.sin(g.tiltZ);
+
+        for (let i = 0; i < count; i++) {
+          const isBulge = i < count * 0.22;
+          let lx = 0;
+          let ly = 0;
+          let lz = 0;
+          let radNorm = 0;
+          let isKnot = false;
+
+          if (isBulge) {
+            const br = g.radius * 0.22 * Math.pow(rng.next(), 1.45);
+            const th = rng.range(0, Math.PI * 2);
+            const phi = Math.acos(rng.range(-1, 1));
+            lx = br * Math.sin(phi) * Math.cos(th);
+            ly = br * Math.cos(phi) * 0.42;
+            lz = br * Math.sin(phi) * Math.sin(th);
+            radNorm = br / g.radius;
+          } else if (g.kind === 'elliptical') {
+            const r = g.radius * Math.pow(rng.next(), 1.25);
+            const th = rng.range(0, Math.PI * 2);
+            lx = r * Math.cos(th);
+            lz = r * Math.sin(th) * 0.68;
+            ly = rng.range(-1, 1) * (0.65 * (1 - (r / g.radius) * 0.72));
+            radNorm = r / g.radius;
+          } else {
+            const armIdx = i % g.arms;
+            const rFrac = Math.pow(rng.next(), 0.78);
+            const r = (0.09 + 0.91 * rFrac) * g.radius;
+            const baseArm = (armIdx / g.arms) * Math.PI * 2;
+            const twist = rFrac * (g.kind === 'barred' ? 3.15 : 4.25);
+            const spread = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.26 * (0.35 + rFrac * 0.85);
+            const angle = baseArm + twist + spread;
+
+            lx = Math.cos(angle) * r;
+            lz = Math.sin(angle) * r;
+            ly = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.16 * (1 - rFrac * 0.45);
+            radNorm = rFrac;
+            isKnot = rFrac > 0.24 && rFrac < 0.86 && rng.next() < 0.085;
+          }
+
+          // Apply subtle micro-disk tilt
+          const y1 = ly * ctX - lz * stX;
+          const z1 = ly * stX + lz * ctX;
+          const x2 = lx * ctZ - y1 * stZ;
+          const y2 = lx * stZ + y1 * ctZ;
+
+          const col = sampleBranePalette(bId, radNorm, isKnot, rng);
+          const bright = isBulge
+            ? rng.range(0.95, 1.55)
+            : isKnot
+              ? rng.range(1.15, 1.85)
+              : rng.range(0.55, 1.25);
+          const sz = isBulge
+            ? rng.range(1.25, 2.55)
+            : isKnot
+              ? rng.range(1.65, 2.8)
+              : rng.range(0.9, 2.05);
+
+          galaxyCenter[cursor * 3] = g.cx;
+          galaxyCenter[cursor * 3 + 1] = 0;
+          galaxyCenter[cursor * 3 + 2] = g.cz;
+          localOffset[cursor * 3] = x2;
+          localOffset[cursor * 3 + 1] = y2;
+          localOffset[cursor * 3 + 2] = z1;
+          colors[cursor * 3] = col[0] * bright;
+          colors[cursor * 3 + 1] = col[1] * bright;
+          colors[cursor * 3 + 2] = col[2] * bright;
+          sizes[cursor] = sz;
+          braneIdArr[cursor] = bId;
+          spinRate[cursor] = g.spin;
+          starKind[cursor] = 0;
+
+          if (bId === 0 && echoCursor < perBraneCount) {
+            echoCenter[echoCursor * 3] = g.cx;
+            echoCenter[echoCursor * 3 + 1] = 0;
+            echoCenter[echoCursor * 3 + 2] = g.cz;
+            echoOffset[echoCursor * 3] = x2;
+            echoOffset[echoCursor * 3 + 1] = y2;
+            echoOffset[echoCursor * 3 + 2] = z1;
+            echoColor[echoCursor * 3] = col[0] * bright;
+            echoColor[echoCursor * 3 + 1] = col[1] * bright;
+            echoColor[echoCursor * 3 + 2] = col[2] * bright;
+            echoSize[echoCursor] = sz;
+            echoSpin[echoCursor] = g.spin;
+            echoKind[echoCursor] = 0;
+            echoCursor++;
+          }
+          cursor++;
+        }
+      }
+
+      // 2. Scattered field stars & delicate intergalactic filament bridges
+      for (let i = 0; i < fieldStarBudget; i++) {
+        let fx = 0;
+        let fy = 0;
+        let fz = 0;
+        if (i < fieldStarBudget * 0.45) {
+          // Filament stream between two galaxies on the same brane
+          const ga = galaxies[i % galaxies.length]!;
+          const gb = galaxies[(i + 1 + (i % 3)) % galaxies.length]!;
+          const t = rng.next();
+          const scatter = 1.6 + Math.sin(t * Math.PI) * 2.4;
+          fx = ga.cx + (gb.cx - ga.cx) * t + rng.range(-scatter, scatter);
+          fz = ga.cz + (gb.cz - ga.cz) * t + rng.range(-scatter, scatter);
+          fy = rng.range(-0.45, 0.45);
+        } else {
+          // Uniform disc scatter across radius 41
+          const r = BRANE_RADIUS * 0.96 * Math.sqrt(rng.next());
+          const th = rng.range(0, Math.PI * 2);
+          fx = Math.cos(th) * r;
+          fz = Math.sin(th) * r;
+          fy = rng.range(-0.65, 0.65);
+        }
+
+        const col = sampleBranePalette(bId, rng.range(0.35, 0.98), false, rng);
+        const bright = rng.range(0.38, 0.95);
+        const sz = rng.range(0.85, 1.75);
+
+        galaxyCenter[cursor * 3] = fx;
+        galaxyCenter[cursor * 3 + 1] = 0;
+        galaxyCenter[cursor * 3 + 2] = fz;
+        localOffset[cursor * 3] = 0;
+        localOffset[cursor * 3 + 1] = fy;
+        localOffset[cursor * 3 + 2] = 0;
+        colors[cursor * 3] = col[0] * bright;
+        colors[cursor * 3 + 1] = col[1] * bright;
+        colors[cursor * 3 + 2] = col[2] * bright;
+        sizes[cursor] = sz;
+        braneIdArr[cursor] = bId;
+        spinRate[cursor] = rng.range(-0.18, 0.18);
+        starKind[cursor] = 1;
+
+        if (bId === 0 && echoCursor < perBraneCount) {
+          echoCenter[echoCursor * 3] = fx;
+          echoCenter[echoCursor * 3 + 1] = 0;
+          echoCenter[echoCursor * 3 + 2] = fz;
+          echoOffset[echoCursor * 3] = 0;
+          echoOffset[echoCursor * 3 + 1] = fy;
+          echoOffset[echoCursor * 3 + 2] = 0;
+          echoColor[echoCursor * 3] = col[0] * bright;
+          echoColor[echoCursor * 3 + 1] = col[1] * bright;
+          echoColor[echoCursor * 3 + 2] = col[2] * bright;
+          echoSize[echoCursor] = sz;
+          echoSpin[echoCursor] = spinRate[cursor]!;
+          echoKind[echoCursor] = 1;
+          echoCursor++;
+        }
+        cursor++;
+      }
+    }
+
+    // 3. Latent Ekpyrotic Big Bang newborn HDR star burst (kind = 2)
+    for (let i = 0; i < burstCount; i++) {
+      const ang = rng.range(0, Math.PI * 2);
+      const vSpread = rng.range(-1.9, 1.9);
+      const isCyan = rng.next() < 0.42;
+      const col = isCyan
+        ? srgbToLinearColor([0.48, 0.94, 1.0])
+        : srgbToLinearColor([1.0, 0.86, 0.56]);
+      const bright = rng.range(1.2, 2.3);
+
+      galaxyCenter[cursor * 3] = 0;
+      galaxyCenter[cursor * 3 + 1] = 0;
+      galaxyCenter[cursor * 3 + 2] = 0;
+      localOffset[cursor * 3] = Math.cos(ang);
+      localOffset[cursor * 3 + 1] = vSpread;
+      localOffset[cursor * 3 + 2] = Math.sin(ang);
+      colors[cursor * 3] = col[0] * bright;
+      colors[cursor * 3 + 1] = col[1] * bright;
+      colors[cursor * 3 + 2] = col[2] * bright;
+      sizes[cursor] = rng.range(1.2, 2.8);
+      braneIdArr[cursor] = 0;
+      spinRate[cursor] = rng.range(0.15, 1.15);
+      starKind[cursor] = 2;
+      cursor++;
+    }
+
+    // 4. Sparse 5D bulk quantum-vacuum dust motes drifting between branes (kind = 3)
+    for (let i = 0; i < dustCount; i++) {
+      const r = rng.range(4, 42);
+      const th = rng.range(0, Math.PI * 2);
+      const y = rng.range(-14.5, 14.5);
+      const warm = rng.next() < 0.45;
+      const col = warm
+        ? srgbToLinearColor([1.0, 0.78, 0.44])
+        : srgbToLinearColor([0.48, 0.82, 1.0]);
+      galaxyCenter[cursor * 3] = Math.cos(th) * r;
+      galaxyCenter[cursor * 3 + 1] = y;
+      galaxyCenter[cursor * 3 + 2] = Math.sin(th) * r;
+      localOffset[cursor * 3] = 0;
+      localOffset[cursor * 3 + 1] = 0;
+      localOffset[cursor * 3 + 2] = 0;
+      colors[cursor * 3] = col[0] * 0.75;
+      colors[cursor * 3 + 1] = col[1] * 0.75;
+      colors[cursor * 3 + 2] = col[2] * 0.75;
+      sizes[cursor] = rng.range(0.9, 1.85);
+      braneIdArr[cursor] = 0;
+      spinRate[cursor] = rng.next();
+      starKind[cursor] = 3;
+      cursor++;
+    }
+
+    const starsGeo = new THREE.BufferGeometry();
+    starsGeo.setAttribute('position', new THREE.BufferAttribute(dummyPos, 3));
+    starsGeo.setAttribute('aGalaxyCenter', new THREE.BufferAttribute(galaxyCenter, 3));
+    starsGeo.setAttribute('aLocalOffset', new THREE.BufferAttribute(localOffset, 3));
+    starsGeo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    starsGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    starsGeo.setAttribute('aBraneId', new THREE.BufferAttribute(braneIdArr, 1));
+    starsGeo.setAttribute('aSpinRate', new THREE.BufferAttribute(spinRate, 1));
+    starsGeo.setAttribute('aStarKind', new THREE.BufferAttribute(starKind, 1));
+    starsGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 120);
+
+    const echoGeo = new THREE.BufferGeometry();
+    echoGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(perBraneCount * 3), 3));
+    echoGeo.setAttribute('aGalaxyCenter', new THREE.BufferAttribute(echoCenter, 3));
+    echoGeo.setAttribute('aLocalOffset', new THREE.BufferAttribute(echoOffset, 3));
+    echoGeo.setAttribute('aColor', new THREE.BufferAttribute(echoColor, 3));
+    echoGeo.setAttribute('aSize', new THREE.BufferAttribute(echoSize, 1));
+    echoGeo.setAttribute('aSpinRate', new THREE.BufferAttribute(echoSpin, 1));
+    echoGeo.setAttribute('aStarKind', new THREE.BufferAttribute(echoKind, 1));
+    echoGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 100);
+
+    return { starsGeo, echoGeo };
   }
 
   public setPixelRatio(pixelRatio: number): void {
-    setNumU(this.distantBubblesMat, 'uPixelRatio', pixelRatio);
-    setNumU(this.interiorParticlesMat, 'uPixelRatio', pixelRatio);
+    setNumU(this.starsMat, 'uPixelRatio', pixelRatio);
+    for (const m of this.echoMats) {
+      setNumU(m, 'uPixelRatio', pixelRatio);
+    }
   }
 
-  public isInsideUniverse(): boolean {
-    return this.insideBubble !== null;
+  public isBetweenBranes(): boolean {
+    return this.betweenBranes;
+  }
+
+  public isPhaseSplitActive(): boolean {
+    return this.phaseSplitAnim.active;
+  }
+
+  public getStarCount(): number {
+    return this.totalStarCount;
   }
 
   public getTelemetrySlice(): MultiverseTelemetrySlice {
-    const inside = this.insideBubble;
-    const eventMode: MultiverseEventMode = inside
-      ? 'inside'
-      : this.collisionAnim?.active
-        ? 'colliding'
-        : this.splitAnim
-          ? 'splitting'
-          : 'idle';
+    let eventMode: MultiverseEventMode = 'idle';
+    let label = '5D Bulk';
+    if (this.collisionAnim) {
+      eventMode = 'colliding';
+      label = this.collisionAnim.impactFired ? 'Ekpyrotic Impact' : 'Branes Converging';
+    } else if (this.fractureAnim?.active) {
+      eventMode = 'fracturing';
+      label = 'Decoherence';
+    } else if (this.phaseSplitAnim.active) {
+      eventMode = 'phase-split';
+      label = 'Phase Split';
+    } else if (this.betweenBranes) {
+      eventMode = 'between-branes';
+      label = 'Between Branes';
+    } else if (this.fractureAnim?.settled) {
+      label = '5 Parallel Timelines';
+    }
 
     return {
-      bubbleCount: this.bubbles.length,
-      insideId: inside ? inside.spec.id : null,
-      insideName: inside ? `Universe ${inside.spec.symbol} · ${inside.spec.name}` : null,
-      constantsLabel: inside ? inside.spec.constantsLabel : 'de Sitter Vacuum · Eternal Inflation',
+      braneCount: 3,
+      starCount: this.totalStarCount,
+      label,
       eventMode,
     };
   }
 
-  public pickBubble(
-    raycaster: THREE.Raycaster,
-    camera: THREE.Camera
-  ): MultiverseHoverInfo | null {
-    if (!this.group.visible || this.insideBubble || this.breachAnim) {
-      this.hoveredBubbleId = null;
-      return null;
-    }
-
-    const meshes = this.bubbles.filter((b) => b.mesh.visible).map((b) => b.mesh);
-    const hits = raycaster.intersectObjects(meshes, false);
-    if (hits.length === 0) {
-      this.hoveredBubbleId = null;
-      return null;
-    }
-
-    const hitId = hits[0]!.object.userData.multiverseBubbleId as string | undefined;
-    const found = this.bubbles.find((b) => b.spec.id === hitId) ?? null;
-    if (!found) {
-      this.hoveredBubbleId = null;
-      return null;
-    }
-
-    this.hoveredBubbleId = found.spec.id;
-    this.tmpProj.copy(found.currentPos);
-    this.tmpProj.y += found.radius * 0.92;
-    this.tmpProj.project(camera);
-
-    const xPct = clamp((this.tmpProj.x * 0.5 + 0.5) * 100, 12, 88);
-    const yPct = clamp((-this.tmpProj.y * 0.5 + 0.5) * 100, 14, 82);
-
-    return {
-      id: found.spec.id,
-      symbol: found.spec.symbol,
-      name: found.spec.name,
-      constantsLabel: found.spec.constantsLabel,
-      xPct,
-      yPct,
-    };
+  public toggleBetweenBranes(): boolean {
+    this.betweenBranes = !this.betweenBranes;
+    this.onAudioEvent({ type: 'between-branes', entering: this.betweenBranes });
+    return this.betweenBranes;
   }
 
-  public clearHover(): void {
-    this.hoveredBubbleId = null;
-  }
-
-  public triggerCollision(camera?: THREE.PerspectiveCamera, controlsTarget?: THREE.Vector3): void {
-    if (this.insideBubble || this.breachAnim) {
-      this.exitToBulkImmediate();
-    }
-    this.splitAnim = null;
-    const idxA = 0; // Universe alpha (Home Cosmos)
-    const idxB = 3; // Universe delta (Antimatter Quasar)
-    const bA = this.bubbles[idxA];
-    const bB = this.bubbles[idxB];
-    if (!bA || !bB) return;
-
+  public triggerCollision(): void {
+    this.fractureAnim = null;
+    this.hideFractureMeshes();
     this.collisionAnim = {
-      active: true,
       elapsed: 0,
       impactFired: false,
-      shockTime: -1,
-      idxA,
-      idxB,
-      startPosA: bA.currentPos.clone(),
-      startPosB: bB.currentPos.clone(),
+      contactTime: -1,
     };
-
-    if (camera && controlsTarget) {
-      controlsTarget.set(3.2, 0.0, 2.4);
-    }
+    this.shockwaveRing.visible = false;
+    this.onAudioEvent({ type: 'collision-approach' });
   }
 
-  public triggerQuantumSplit(): void {
-    if (this.insideBubble || this.breachAnim) {
-      this.exitToBulkImmediate();
-    }
+  public triggerTimelineFracture(): void {
     this.collisionAnim = null;
-    this.clearCollisionUniforms();
-
-    // Remove prior split branch cleanly before re-running
-    if (this.splitBranchBubble) {
-      this.removeSplitBranch();
-    }
-
-    const alpha = this.bubbles[0];
-    if (!alpha) return;
-    alpha.branchShift = 0;
-    setNumU(alpha.mat, 'uBranchShift', 0);
-    alpha.basePos.set(...HERO_UNIVERSE_SPECS[0]!.basePos);
-    alpha.currentPos.copy(alpha.basePos);
-
-    this.splitAnim = {
+    this.braneYUpper = BRANE_Y_UPPER;
+    this.braneYCenter = BRANE_Y_CENTER;
+    this.braneYLower = BRANE_Y_LOWER;
+    this.shockwaveRing.visible = false;
+    this.fractureAnim = {
       elapsed: 0,
-      duration: 4.5,
-      snapFired: false,
-      axis: new THREE.Vector3(0.94, 0.24, -0.24).normalize(),
-      originPos: alpha.basePos.clone(),
+      duration: 4.0,
+      active: true,
+      settled: false,
     };
-    this.onAudioEvent({ type: 'quantum-split' });
+    for (const mesh of this.echoMeshes) mesh.visible = true;
+    this.coherenceLines.visible = true;
+    this.onAudioEvent({ type: 'timeline-fracture' });
   }
 
-  public diveIntoBubble(
-    bubbleId: string | null,
-    camera: THREE.PerspectiveCamera,
-    controlsTarget: THREE.Vector3
-  ): boolean {
-    if (this.breachAnim) return false;
-    if (this.insideBubble) {
-      this.exitToBulk(camera, controlsTarget);
-      return true;
+  public togglePhaseSplit(): boolean {
+    if (this.phaseSplitAnim.active) {
+      this.phaseSplitAnim = {
+        active: false,
+        sweeping: false,
+        sweepElapsed: 0,
+        riftX: 0,
+        opacity: 0,
+      };
+      this.phaseRiftPlane.visible = false;
+      return false;
     }
-
-    const target =
-      (bubbleId ? this.bubbles.find((b) => b.spec.id === bubbleId) : null) ??
-      (this.hoveredBubbleId
-        ? this.bubbles.find((b) => b.spec.id === this.hoveredBubbleId)
-        : null) ??
-      this.bubbles[0];
-    if (!target) return false;
-
-    this.hoveredBubbleId = null;
-    this.breachAnim = {
-      entering: true,
-      targetBubble: target,
-      elapsed: 0,
-      duration: 1.55,
-      swapped: false,
-      startCamPos: camera.position.clone(),
-      startTarget: controlsTarget.clone(),
-      returnCamPos: camera.position.clone(),
+    this.phaseSplitAnim = {
+      active: true,
+      sweeping: true,
+      sweepElapsed: 0,
+      riftX: -40.0,
+      opacity: 1.0,
     };
+    this.phaseRiftPlane.visible = true;
+    this.onAudioEvent({ type: 'phase-split' });
     return true;
   }
 
-  public exitToBulk(camera: THREE.PerspectiveCamera, controlsTarget: THREE.Vector3): void {
-    if (!this.insideBubble || this.breachAnim) return;
-    const bubble = this.insideBubble;
-    const returnDir = bubble.currentPos.clone().add(new THREE.Vector3(0, 6.2, 24.0));
-    this.breachAnim = {
-      entering: false,
-      targetBubble: bubble,
-      elapsed: 0,
-      duration: 1.35,
-      swapped: false,
-      startCamPos: camera.position.clone(),
-      startTarget: controlsTarget.clone(),
-      returnCamPos: returnDir,
-    };
-  }
-
-  private exitToBulkImmediate(): void {
-    this.insideBubble = null;
-    this.breachAnim = null;
-    this.interiorGroup.visible = false;
-    setNumU(this.interiorDomeMat, 'uOpacity', 0);
-    setNumU(this.interiorParticlesMat, 'uOpacity', 0);
-    this.bulkSkyDome.visible = true;
-    this.distantBubbles.visible = true;
-    this.entanglementLines.visible = true;
-    for (const b of this.bubbles) {
-      b.mesh.visible = true;
-      setNumU(b.mat, 'uOpacity', 1.0);
-    }
-  }
-
   public reset(): void {
-    this.exitToBulkImmediate();
+    this.betweenBranes = false;
     this.collisionAnim = null;
-    this.splitAnim = null;
-    this.breachFlashTimer = 0;
-    this.hoveredBubbleId = null;
-    this.splitBridgeLine.visible = false;
-    setNumU(this.splitBridgeMat, 'uEnergy', 0);
+    this.fractureAnim = null;
+    this.phaseSplitAnim = {
+      active: false,
+      sweeping: false,
+      sweepElapsed: 0,
+      riftX: 0,
+      opacity: 0,
+    };
 
-    if (this.splitBranchBubble) {
-      this.removeSplitBranch();
-    }
-
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i]!;
-      const spec = HERO_UNIVERSE_SPECS[i]!;
-      b.basePos.set(...spec.basePos);
-      b.currentPos.copy(b.basePos);
-      b.radius = spec.radius;
-      b.bruiseStrength = 0;
-      b.branchShift = 0;
-      b.hoverAmount = 0;
-      b.mesh.position.copy(b.currentPos);
-      b.mesh.scale.setScalar(b.radius);
-      b.mesh.visible = true;
-      setVec3U(b.mat, 'uCenter', b.currentPos);
-      setNumU(b.mat, 'uRadius', b.radius);
-      setNumU(b.mat, 'uOpacity', 1.0);
-      setNumU(b.mat, 'uBranchShift', 0.0);
-      setNumU(b.mat, 'uBruiseStrength', 0.0);
-      setNumU(b.mat, 'uSplitStretch', 0.0);
-      setNumU(b.mat, 'uSplitShimmer', 0.0);
-    }
-    this.clearCollisionUniforms();
-    this.updateEntanglementGeometry(0);
+    this.braneYUpper = BRANE_Y_UPPER;
+    this.braneYCenter = BRANE_Y_CENTER;
+    this.braneYLower = BRANE_Y_LOWER;
+    this.shockwaveRing.visible = false;
+    this.phaseRiftPlane.visible = false;
+    this.hideFractureMeshes();
+    this.syncSharedEventUniforms(0, 0, 0, 0, 0, 0, 0, 0);
   }
 
-  private clearCollisionUniforms(): void {
-    for (const b of this.bubbles) {
-      setNumU(b.mat, 'uCollisionActive', 0.0);
-      setNumU(b.mat, 'uCollisionShockTime', -1.0);
-      setNumU(b.mat, 'uColliderRadius', 0.0);
+  private hideFractureMeshes(): void {
+    for (let i = 0; i < this.echoMeshes.length; i++) {
+      this.echoMeshes[i]!.visible = false;
+      setNumU(this.echoMats[i]!, 'uEchoOpacity', 0);
+      setNumU(this.echoMats[i]!, 'uEchoOffsetY', 0);
     }
+    this.coherenceLines.visible = false;
+    setNumU(this.coherenceMat, 'uOpacity', 0);
   }
 
-  private removeSplitBranch(): void {
-    if (!this.splitBranchBubble) return;
-    const idx = this.bubbles.indexOf(this.splitBranchBubble);
-    if (idx >= 0) this.bubbles.splice(idx, 1);
-    this.group.remove(this.splitBranchBubble.mesh);
-    this.splitBranchBubble.mat.dispose();
-    this.splitBranchBubble = null;
-  }
-
-  private recolorInteriorParticles(bubble: HeroBubbleRuntime): void {
-    const colAttr = this.interiorParticles.geometry.getAttribute('aColor') as THREE.BufferAttribute;
-    const arr = colAttr.array as Float32Array;
-    const rng = createSeededRng(Math.floor(bubble.spec.seed * 10_000));
-    const t = bubble.spec.universeType;
-
-    let palA: [number, number, number] = [0.54, 0.80, 1.0];
-    let palB: [number, number, number] = [1.0, 0.78, 0.42];
-    if (t === 1) {
-      palA = [1.0, 0.64, 0.22];
-      palB = [0.42, 0.78, 1.0];
-    } else if (t === 2) {
-      palA = [0.68, 0.88, 1.0];
-      palB = [1.0, 0.22, 0.48];
-    } else if (t === 3) {
-      palA = [0.22, 0.96, 0.84];
-      palB = [0.76, 0.34, 1.0];
-    } else if (t === 4) {
-      palA = [1.0, 0.26, 0.14];
-      palB = [0.92, 0.48, 0.24];
-    } else if (t === 5) {
-      palA = [1.0, 0.74, 0.30];
-      palB = [0.66, 0.76, 0.94];
-    } else if (t === 6) {
-      palA = [1.0, 0.84, 0.46];
-      palB = [0.78, 0.70, 1.0];
-    }
-
-    if (bubble.branchShift > 0.3) {
-      palA = [1.0, 0.36, 0.56];
-      palB = [0.72, 0.34, 1.0];
-    } else if (bubble.branchShift < -0.3) {
-      palA = [0.46, 0.82, 1.0];
-      palB = [1.0, 0.84, 0.44];
-    }
-
-    const linA = srgbToLinearColor(palA);
-    const linB = srgbToLinearColor(palB);
-
-    for (let i = 0; i < this.interiorParticleCount; i++) {
-      const m = rng.next();
-      const gain = rng.range(0.65, 1.35);
-      arr[i * 3] = (linA[0] * (1 - m) + linB[0] * m) * gain;
-      arr[i * 3 + 1] = (linA[1] * (1 - m) + linB[1] * m) * gain;
-      arr[i * 3 + 2] = (linA[2] * (1 - m) + linB[2] * m) * gain;
-    }
-    colAttr.needsUpdate = true;
-
-    setNumU(this.interiorDomeMat, 'uUniverseType', bubble.spec.universeType);
-    setNumU(this.interiorDomeMat, 'uSeed', bubble.spec.seed);
-    setNumU(this.interiorDomeMat, 'uBranchShift', bubble.branchShift);
-    setVec3U(this.interiorDomeMat, 'uBruiseDir', bubble.bruiseDir);
-    setNumU(this.interiorDomeMat, 'uBruiseStrength', bubble.bruiseStrength);
-    setNumU(this.interiorParticlesMat, 'uExpansionRate', bubble.spec.expansionRate);
-  }
-
-  private updateEntanglementGeometry(visualTime: number): void {
-    const posAttr = this.entanglementLines.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const progAttr = this.entanglementLines.geometry.getAttribute('aProgress') as THREE.BufferAttribute;
-    const seedAttr = this.entanglementLines.geometry.getAttribute('aSeed') as THREE.BufferAttribute;
-    const posArr = posAttr.array as Float32Array;
-    const progArr = progAttr.array as Float32Array;
-    const seedArr = seedAttr.array as Float32Array;
-
-    let vCursor = 0;
-    for (let p = 0; p < ENTANGLEMENT_PAIRS.length; p++) {
-      const [ia, ib] = ENTANGLEMENT_PAIRS[p]!;
-      const bA = this.bubbles[ia];
-      const bB = this.bubbles[ib];
-      if (!bA || !bB) continue;
-
-      const p0 = bA.currentPos;
-      const p3 = bB.currentPos;
-      this.tmpVecA.lerpVectors(p0, p3, 0.33);
-      this.tmpVecB.lerpVectors(p0, p3, 0.67);
-      const arch = 1.6 + (p % 3) * 0.7;
-      const sway = Math.sin(visualTime * 0.35 + p * 1.1) * 0.65;
-      this.tmpVecA.y += arch + sway;
-      this.tmpVecB.y -= arch * 0.55 - sway;
-
-      for (let s = 0; s < FILAMENT_SEGMENTS; s++) {
-        const t0 = s / FILAMENT_SEGMENTS;
-        const t1 = (s + 1) / FILAMENT_SEGMENTS;
-        this.evalCubicBezier(p0, this.tmpVecA, this.tmpVecB, p3, t0, this.tmpVecC);
-        posArr[vCursor * 3] = this.tmpVecC.x;
-        posArr[vCursor * 3 + 1] = this.tmpVecC.y;
-        posArr[vCursor * 3 + 2] = this.tmpVecC.z;
-        progArr[vCursor] = t0;
-        seedArr[vCursor] = p * 0.37;
-        vCursor++;
-
-        this.evalCubicBezier(p0, this.tmpVecA, this.tmpVecB, p3, t1, this.tmpVecC);
-        posArr[vCursor * 3] = this.tmpVecC.x;
-        posArr[vCursor * 3 + 1] = this.tmpVecC.y;
-        posArr[vCursor * 3 + 2] = this.tmpVecC.z;
-        progArr[vCursor] = t1;
-        seedArr[vCursor] = p * 0.37;
-        vCursor++;
-      }
-    }
-    posAttr.needsUpdate = true;
-    progAttr.needsUpdate = true;
-    seedAttr.needsUpdate = true;
-  }
-
-  private evalCubicBezier(
-    p0: THREE.Vector3,
-    p1: THREE.Vector3,
-    p2: THREE.Vector3,
-    p3: THREE.Vector3,
-    t: number,
-    out: THREE.Vector3
+  private syncSharedEventUniforms(
+    collisionRipple: number,
+    collisionTime: number,
+    shockRadius: number,
+    shockAlpha: number,
+    burstAlpha: number,
+    burstTime: number,
+    riftX: number,
+    riftActive: number
   ): void {
-    const u = 1 - t;
-    const uu = u * u;
-    const tt = t * t;
-    const uuu = uu * u;
-    const ttt = tt * t;
-    out.set(
-      uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
-      uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
-      uuu * p0.z + 3 * uu * t * p1.z + 3 * u * tt * p2.z + ttt * p3.z
-    );
+    const mats = [this.starsMat, ...this.gridMats, ...this.echoMats];
+    for (const m of mats) {
+      setNumU(m, 'uCollisionRipple', collisionRipple);
+      setNumU(m, 'uCollisionTime', collisionTime);
+      setNumU(m, 'uShockwaveRadius', shockRadius);
+      setNumU(m, 'uShockwaveAlpha', shockAlpha);
+      setNumU(m, 'uRiftX', riftX);
+      setNumU(m, 'uRiftActive', riftActive);
+    }
+    setNumU(this.starsMat, 'uCollisionBurst', burstAlpha);
+    setNumU(this.starsMat, 'uCollisionBurstTime', burstTime);
   }
 
   public update(dt: number, visualTime: number): MultiverseFrameFeedback {
@@ -932,334 +1109,204 @@ export class MultiverseScene {
     };
 
     setNumU(this.bulkSkyMat, 'uTime', visualTime);
-    setNumU(this.distantBubblesMat, 'uTime', visualTime);
-    setNumU(this.entanglementMat, 'uTime', visualTime);
-    setNumU(this.splitBridgeMat, 'uTime', visualTime);
-    setNumU(this.interiorDomeMat, 'uTime', visualTime);
-    setNumU(this.interiorParticlesMat, 'uTime', visualTime);
+    setNumU(this.starsMat, 'uTime', visualTime);
+    setNumU(this.starsMat, 'uBetweenBranesDim', this.betweenBranes ? 1.0 : 0.0);
+    setNumU(this.shockwaveMat, 'uTime', visualTime);
+    setNumU(this.phaseRiftMat, 'uTime', visualTime);
+    setNumU(this.coherenceMat, 'uTime', visualTime);
 
-    // Gentle de Sitter floating bob on all hero bubbles (overridden during active collision/split)
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i]!;
-      const bobY = Math.sin(visualTime * 0.42 + b.bobPhase) * 0.38;
-      const bobX = Math.cos(visualTime * 0.28 + b.bobPhase * 1.3) * 0.22;
-      b.currentPos.set(b.basePos.x + bobX, b.basePos.y + bobY, b.basePos.z);
+    // Subtle organic 5D brane breathing
+    let yUpper = BRANE_Y_UPPER + Math.sin(visualTime * 0.28) * 0.28;
+    let yCenter = BRANE_Y_CENTER;
+    let yLower = BRANE_Y_LOWER - Math.sin(visualTime * 0.24 + 1.1) * 0.28;
 
-      const targetHover = this.hoveredBubbleId === b.spec.id ? 1.0 : 0.0;
-      b.hoverAmount += (targetHover - b.hoverAmount) * Math.min(1, dt * 8.0);
-    }
+    let collisionRipple = 0;
+    let collisionTime = 0;
+    let shockRadius = 0;
+    let shockAlpha = 0;
+    let burstAlpha = 0;
+    let burstTime = 0;
 
-    // --- Event 1: Coleman-De Luccia Bubble Collision Choreography ---
-    if (this.collisionAnim?.active) {
+    // --- Event 2: Ekpyrotic Big Bang Collision ---
+    if (this.collisionAnim) {
       const anim = this.collisionAnim;
       anim.elapsed += dt;
-      const bA = this.bubbles[anim.idxA]!;
-      const bB = this.bubbles[anim.idxB]!;
+      collisionTime = anim.elapsed;
 
-      const midX = 3.6;
-      const midY = -0.3;
-      const midZ = 2.6;
-      const sumR = bA.radius + bB.radius;
-      const minSep = sumR * 0.66; // deep physical overlap so the analytical intersection ring shines brightly
-
-      let sepFrac: number;
-      if (anim.elapsed < 2.2) {
-        // Approach onto collision course
-        const u = smoothstep(0, 2.2, anim.elapsed);
-        sepFrac = 1.0 - u;
-      } else if (anim.elapsed < 4.5) {
-        // Slow-motion physical phase-transition intersection hold
-        const holdU = (anim.elapsed - 2.2) / 2.3;
-        sepFrac = Math.sin(holdU * Math.PI) * -0.06;
-      } else if (anim.elapsed < 6.8) {
-        // Gentle recoil separation
-        const u = smoothstep(4.5, 6.8, anim.elapsed);
-        sepFrac = u * 0.85;
+      if (anim.elapsed < 3.5) {
+        // Draw Brane +1 & Brane 0 toward y = 0 with rising gravitational-wave ripples
+        const u = smoothstep(0, 3.5, anim.elapsed);
+        const accel = u * u * (2.2 - 1.2 * u);
+        yUpper = BRANE_Y_UPPER * (1 - accel) + 0.35 * accel;
+        yCenter = -0.35 * accel;
+        yLower = BRANE_Y_LOWER - 1.8 * u;
+        collisionRipple = Math.pow(u, 1.35) * 0.95;
       } else {
-        sepFrac = 0.85;
-        anim.active = false;
-      }
-
-      const startDist = anim.startPosA.distanceTo(anim.startPosB);
-      const curDist = minSep + (startDist - minSep) * clamp(sepFrac, -0.08, 1.0);
-      const half = curDist * 0.5;
-      bA.currentPos.set(midX - half, midY + 0.15, midZ - 0.35);
-      bB.currentPos.set(midX + half, midY - 0.15, midZ + 0.35);
-
-      const actualDist = bA.currentPos.distanceTo(bB.currentPos);
-      const touching = actualDist < sumR * 1.02;
-
-      if (touching && !anim.impactFired) {
-        anim.impactFired = true;
-        anim.shockTime = 0.0;
-        feedback.triggerCameraShock = true;
-        this.onAudioEvent({ type: 'collision-impact' });
-
-        // Imprint lasting CMB Cosmic Bruise directions facing contact normal
-        bA.bruiseDir.copy(bB.currentPos).sub(bA.currentPos).normalize();
-        bB.bruiseDir.copy(bA.currentPos).sub(bB.currentPos).normalize();
-      }
-
-      if (anim.impactFired) {
-        anim.shockTime += dt;
-        const bruiseTarget = smoothstep(0.0, 1.4, anim.shockTime);
-        bA.bruiseStrength = Math.max(bA.bruiseStrength, bruiseTarget * 0.92);
-        bB.bruiseStrength = Math.max(bB.bruiseStrength, bruiseTarget * 0.92);
-        if (anim.shockTime < 0.75) {
-          feedback.chromaticPulse = Math.max(
-            feedback.chromaticPulse,
-            Math.exp(-anim.shockTime / 0.22) * 0.95
-          );
-        }
-      }
-
-      const overlapGlow = touching
-        ? smoothstep(sumR * 1.04, sumR * 0.82, actualDist)
-        : 0.0;
-      setVec3U(bA.mat, 'uColliderCenter', bB.currentPos);
-      setNumU(bA.mat, 'uColliderRadius', bB.radius);
-      setNumU(bA.mat, 'uCollisionActive', overlapGlow);
-      setNumU(bA.mat, 'uCollisionShockTime', anim.shockTime);
-
-      setVec3U(bB.mat, 'uColliderCenter', bA.currentPos);
-      setNumU(bB.mat, 'uColliderRadius', bA.radius);
-      setNumU(bB.mat, 'uCollisionActive', overlapGlow);
-      setNumU(bB.mat, 'uCollisionShockTime', anim.shockTime);
-
-      if (!anim.active) {
-        bA.basePos.copy(bA.currentPos);
-        bB.basePos.copy(bB.currentPos);
-        this.clearCollisionUniforms();
-      }
-    }
-
-    // --- Event 3: Everett Many-Worlds 4.5s Quantum Split ---
-    if (this.splitAnim) {
-      const sp = this.splitAnim;
-      sp.elapsed += dt;
-      const t = clamp(sp.elapsed / sp.duration, 0, 1);
-      const alpha = this.bubbles[0]!;
-
-      if (t < 0.31) {
-        // Phase 1: Liquid-spacetime elongation & quantum shimmer
-        const u = smoothstep(0, 0.31, t);
-        setVec3U(alpha.mat, 'uSplitAxis', sp.axis);
-        setNumU(alpha.mat, 'uSplitStretch', u);
-        setNumU(alpha.mat, 'uSplitShimmer', u);
-        this.splitBridgeLine.visible = false;
-      } else {
-        // Spawn Everett Branch B on crossing bifurcation threshold
-        if (!this.splitBranchBubble) {
-          const branchSpec: HeroUniverseSpec = {
-            id: 'alpha-branch-b',
-            symbol: 'α′',
-            name: 'Everett Branch B',
-            constantsLabel: 'G 1.0× · Λ 1.08× · α 1/136 · Decohered',
-            shortConstants: 'G 1.0× · Λ 1.08×',
-            universeType: 0,
-            seed: 1.93,
-            basePos: [sp.originPos.x, sp.originPos.y, sp.originPos.z],
-            radius: alpha.radius * 0.84,
-            rimTint: [0.96, 0.44, 0.88],
-            pitchFactor: 1.12,
-            expansionRate: 1.08,
-          };
-          this.splitBranchBubble = this.createHeroBubble(branchSpec, 2.4);
-          this.splitBranchBubble.isSplitBranch = true;
-          this.bubbles.push(this.splitBranchBubble);
-          this.group.add(this.splitBranchBubble.mesh);
-        }
-
-        const branchB = this.splitBranchBubble;
-        const divU = smoothstep(0.31, 0.88, t);
-        const settleU = 1.0 - smoothstep(0.31, 0.72, t);
-        const sepDist = divU * 6.8;
-
-        alpha.currentPos.copy(sp.originPos).addScaledVector(sp.axis, -sepDist * 0.52);
-        branchB.currentPos.copy(sp.originPos).addScaledVector(sp.axis, sepDist * 0.68);
-        alpha.radius = HERO_UNIVERSE_SPECS[0]!.radius * (1.0 - 0.10 * divU);
-        branchB.radius = HERO_UNIVERSE_SPECS[0]!.radius * (0.62 + 0.24 * divU);
-
-        // Diverging probability tints: Branch A warm sapphire-gold, Branch B crimson-violet
-        alpha.branchShift = -0.82 * divU;
-        branchB.branchShift = 0.92 * divU;
-        setNumU(alpha.mat, 'uSplitStretch', settleU * 0.85);
-        setNumU(branchB.mat, 'uSplitStretch', settleU * 0.95);
-
-        const snapPeak = Math.exp(-Math.pow((t - 0.80) / 0.055, 2.0));
-        const bridgeVisible = t < 0.87;
-        setNumU(alpha.mat, 'uSplitShimmer', Math.max(settleU, snapPeak));
-        setNumU(branchB.mat, 'uSplitShimmer', Math.max(settleU, snapPeak));
-
-        if (t >= 0.80 && !sp.snapFired) {
-          sp.snapFired = true;
+        if (!anim.impactFired) {
+          anim.impactFired = true;
+          anim.contactTime = 0;
           feedback.triggerCameraShock = true;
-          feedback.chromaticPulse = Math.max(feedback.chromaticPulse, 0.85);
+          this.onAudioEvent({ type: 'collision-impact' });
+          this.shockwaveRing.visible = true;
+          feedback.stateChanged = true;
+        }
+        anim.contactTime += dt;
+        const ct = anim.contactTime;
+        burstTime = ct;
+
+        // Blazing shockwave ring & newborn star burst
+        shockRadius = 1.2 + ct * 24.5;
+        shockAlpha = Math.exp(-ct * 0.85) * smoothstep(0, 0.08, ct);
+        burstAlpha = Math.exp(-ct * 0.44) * smoothstep(0, 0.06, ct);
+        collisionRipple = Math.exp(-ct * 0.62) * 0.85;
+
+        if (ct < 0.85) {
+          feedback.chromaticPulse = Math.max(feedback.chromaticPulse, Math.exp(-ct / 0.22) * 1.05);
         }
 
-        this.splitBridgeLine.visible = bridgeVisible;
-        if (bridgeVisible) {
-          setNumU(
-            this.splitBridgeMat,
-            'uEnergy',
-            (0.75 + 1.85 * snapPeak) * (1.0 - smoothstep(0.80, 0.87, t))
-          );
-          const bAttr = this.splitBridgeLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-          const bArr = bAttr.array as Float32Array;
-          const nPts = bAttr.count;
-          for (let i = 0; i < nPts; i++) {
-            const frac = i / (nPts - 1);
-            this.tmpVecA.lerpVectors(alpha.currentPos, branchB.currentPos, frac);
-            const crackle = Math.sin(frac * Math.PI) * (0.45 + 0.65 * snapPeak);
-            this.tmpVecA.y += Math.sin(frac * 18.0 - visualTime * 22.0) * crackle * 0.42;
-            this.tmpVecA.z += Math.cos(frac * 14.0 + visualTime * 19.0) * crackle * 0.35;
-            bArr[i * 3] = this.tmpVecA.x;
-            bArr[i * 3 + 1] = this.tmpVecA.y;
-            bArr[i * 3 + 2] = this.tmpVecA.z;
-          }
-          bAttr.needsUpdate = true;
-        }
-      }
+        // Slow elastic rebound across the 5D bulk
+        const reboundU = smoothstep(0.18, 4.2, ct);
+        const easeBack = 1 - Math.pow(1 - reboundU, 2.4);
+        yUpper = 0.35 + (BRANE_Y_UPPER - 0.35) * easeBack;
+        yCenter = -0.35 * (1 - easeBack);
+        yLower = BRANE_Y_LOWER - 1.8 * (1 - easeBack);
 
-      if (t >= 1.0) {
-        alpha.basePos.copy(alpha.currentPos);
-        if (this.splitBranchBubble) {
-          this.splitBranchBubble.basePos.copy(this.splitBranchBubble.currentPos);
-          setNumU(this.splitBranchBubble.mat, 'uSplitStretch', 0);
-          setNumU(this.splitBranchBubble.mat, 'uSplitShimmer', 0);
+        setNumU(this.shockwaveMat, 'uRadius', shockRadius);
+        setNumU(this.shockwaveMat, 'uAlpha', shockAlpha);
+
+        if (ct >= 4.4) {
+          this.collisionAnim = null;
+          this.shockwaveRing.visible = false;
+          feedback.stateChanged = true;
         }
-        setNumU(alpha.mat, 'uSplitStretch', 0);
-        setNumU(alpha.mat, 'uSplitShimmer', 0);
-        this.splitBridgeLine.visible = false;
-        this.splitAnim = null;
       }
     }
 
-    // --- Event 2: Membrane Breach Dive In / Exit to Bulk ---
-    if (this.breachAnim) {
-      const ba = this.breachAnim;
-      ba.elapsed += dt;
-      const t = clamp(ba.elapsed / ba.duration, 0, 1);
+    this.braneYUpper = yUpper;
+    this.braneYCenter = yCenter;
+    this.braneYLower = yLower;
 
-      if (ba.entering) {
-        const ease = t < 0.56 ? Math.pow(t / 0.56, 2.6) : 1.0;
-        if (t < 0.56) {
-          // Fly straight into the bubble membrane
-          const camPos = this.tmpVecA.lerpVectors(ba.startCamPos, ba.targetBubble.currentPos, ease);
-          feedback.cameraOverridePos = camPos.clone();
-          feedback.cameraOverrideTarget = ba.targetBubble.currentPos.clone();
-          feedback.fovPulse = Math.pow(t / 0.56, 2.0) * 18.0;
-        } else {
-          if (!ba.swapped) {
-            ba.swapped = true;
-            this.insideBubble = ba.targetBubble;
-            this.breachFlashTimer = 0.38;
-            this.recolorInteriorParticles(ba.targetBubble);
-            this.interiorGroup.visible = true;
-            this.bulkSkyDome.visible = false;
-            this.distantBubbles.visible = false;
-            this.entanglementLines.visible = false;
-            this.splitBridgeLine.visible = false;
-            for (const b of this.bubbles) b.mesh.visible = false;
-            this.onAudioEvent({
-              type: 'breach-in',
-              pitchFactor: ba.targetBubble.spec.pitchFactor,
-            });
-            feedback.insideUniverseChanged = true;
-          }
-          const emergeU = smoothstep(0.56, 1.0, t);
-          setNumU(this.interiorDomeMat, 'uOpacity', emergeU);
-          setNumU(this.interiorParticlesMat, 'uOpacity', emergeU);
-          feedback.cameraOverridePos = new THREE.Vector3(0, 1.8 * emergeU, 18.0 * (0.25 + 0.75 * emergeU));
-          feedback.cameraOverrideTarget = new THREE.Vector3(0, 0, 0);
-          feedback.fovPulse = (1.0 - emergeU) * 18.0;
+    // Update brane heights on star shader & metric grid sheets
+    setNumU(this.starsMat, 'uBraneYPos', this.braneYUpper);
+    setNumU(this.starsMat, 'uBraneYZero', this.braneYCenter);
+    setNumU(this.starsMat, 'uBraneYNeg', this.braneYLower);
+
+    if (this.gridMats[0]) setNumU(this.gridMats[0], 'uBraneY', this.braneYUpper);
+    if (this.gridMats[1]) setNumU(this.gridMats[1], 'uBraneY', this.braneYCenter);
+    if (this.gridMats[2]) setNumU(this.gridMats[2], 'uBraneY', this.braneYLower);
+    for (const gm of this.gridMats) setNumU(gm, 'uTime', visualTime);
+
+    // Stretch/compress vertical Einstein–Rosen bridges cleanly between moving branes
+    for (const b of this.bridges) {
+      setNumU(b.mat, 'uTime', visualTime);
+      if (b.connectsUpper) {
+        setNumU(b.mat, 'uBottomY', this.braneYCenter - 0.75);
+        setNumU(b.mat, 'uTopY', this.braneYUpper - 0.4);
+        const gap = Math.max(0.1, this.braneYUpper - this.braneYCenter);
+        setNumU(b.mat, 'uOpacity', smoothstep(0.9, 4.2, gap));
+      } else {
+        setNumU(b.mat, 'uBottomY', this.braneYLower - 0.75);
+        setNumU(b.mat, 'uTopY', this.braneYCenter - 0.6);
+      }
+    }
+
+    // --- Event 3: Everett Timeline Fracture (4 cascading quantum probability echoes) ---
+    if (this.fractureAnim) {
+      const fa = this.fractureAnim;
+      if (fa.active) {
+        fa.elapsed += dt;
+        const t = clamp(fa.elapsed / fa.duration, 0, 1);
+        const fanEase = 1 - Math.pow(1 - t, 3.0);
+        const echoOpacity = smoothstep(0.0, 0.22, t) * (0.76 - 0.16 * smoothstep(0.75, 1.0, t));
+        const cohOpacity = smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.58, 1.0, t));
+
+        for (let i = 0; i < this.echoMeshes.length; i++) {
+          const mesh = this.echoMeshes[i]!;
+          const mat = this.echoMats[i]!;
+          const targetY = mesh.userData.targetY as number;
+          setNumU(mat, 'uTime', visualTime);
+          setNumU(mat, 'uEchoOffsetY', targetY * fanEase + this.braneYCenter);
+          setNumU(mat, 'uEchoOpacity', echoOpacity);
+        }
+        setNumU(this.coherenceMat, 'uOpacity', cohOpacity);
+
+        if (t >= 1.0) {
+          fa.active = false;
+          fa.settled = true;
+          this.coherenceLines.visible = false;
+          feedback.stateChanged = true;
         }
       } else {
-        // Exit back out into the Quantum Bulk
-        if (t < 0.44) {
-          const outU = smoothstep(0, 0.44, t);
-          setNumU(this.interiorDomeMat, 'uOpacity', 1.0 - outU);
-          setNumU(this.interiorParticlesMat, 'uOpacity', 1.0 - outU);
-          feedback.fovPulse = outU * 16.0;
+        for (let i = 0; i < this.echoMeshes.length; i++) {
+          const mesh = this.echoMeshes[i]!;
+          const mat = this.echoMats[i]!;
+          const targetY = mesh.userData.targetY as number;
+          setNumU(mat, 'uTime', visualTime);
+          setNumU(mat, 'uEchoOffsetY', targetY + this.braneYCenter + Math.sin(visualTime * 0.4 + i) * 0.12);
+          setNumU(mat, 'uEchoOpacity', 0.58);
+        }
+      }
+    }
+
+    // --- Event 4: Phase Split Chromatic Dimensional Rift Sweep ---
+    let riftX = 0;
+    let riftActive = 0;
+    if (this.phaseSplitAnim.active) {
+      const ps = this.phaseSplitAnim;
+      if (ps.sweeping) {
+        ps.sweepElapsed += dt;
+        const u = clamp(ps.sweepElapsed / 2.6, 0, 1);
+        // Sweep dramatically across -40 -> +40, then glide back cleanly to x = 0 center split
+        if (u < 0.65) {
+          const s = smoothstep(0, 0.65, u);
+          ps.riftX = -40.0 + 80.0 * s;
         } else {
-          if (!ba.swapped) {
-            ba.swapped = true;
-            this.insideBubble = null;
-            this.breachFlashTimer = 0.35;
-            this.interiorGroup.visible = false;
-            this.bulkSkyDome.visible = true;
-            this.distantBubbles.visible = true;
-            this.entanglementLines.visible = true;
-            for (const b of this.bubbles) {
-              b.mesh.visible = true;
-              setNumU(b.mat, 'uOpacity', 1.0);
-            }
-            this.onAudioEvent({ type: 'breach-out' });
-            feedback.insideUniverseChanged = true;
-          }
-          const pullU = 1.0 - Math.pow(1.0 - smoothstep(0.44, 1.0, t), 3.0);
-          const camPos = this.tmpVecA.lerpVectors(ba.targetBubble.currentPos, ba.returnCamPos, pullU);
-          feedback.cameraOverridePos = camPos.clone();
-          feedback.cameraOverrideTarget = new THREE.Vector3(0, 0, 0);
-          feedback.fovPulse = (1.0 - pullU) * 16.0;
+          const s = smoothstep(0.65, 1.0, u);
+          ps.riftX = 40.0 * (1 - s);
+        }
+        if (u >= 1.0) {
+          ps.sweeping = false;
+          ps.riftX = 0.0;
         }
       }
-
-      if (t >= 1.0) {
-        if (this.insideBubble) {
-          setNumU(this.interiorDomeMat, 'uOpacity', 1.0);
-          setNumU(this.interiorParticlesMat, 'uOpacity', 1.0);
-        }
-        this.breachAnim = null;
-      }
+      riftX = ps.riftX;
+      riftActive = ps.opacity;
+      this.phaseRiftPlane.position.x = riftX;
+      setNumU(this.phaseRiftMat, 'uOpacity', riftActive);
     }
 
-    if (this.breachFlashTimer > 0) {
-      this.breachFlashTimer = Math.max(0, this.breachFlashTimer - dt);
-      feedback.chromaticPulse = Math.max(
-        feedback.chromaticPulse,
-        (this.breachFlashTimer / 0.38) * 1.15
-      );
-    }
-
-    // Sync all hero bubble uniforms & transforms
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i]!;
-      b.mesh.position.copy(b.currentPos);
-      b.mesh.scale.setScalar(b.radius);
-      setNumU(b.mat, 'uTime', visualTime);
-      setVec3U(b.mat, 'uCenter', b.currentPos);
-      setNumU(b.mat, 'uRadius', b.radius);
-      setNumU(b.mat, 'uHover', b.hoverAmount);
-      setNumU(b.mat, 'uBranchShift', b.branchShift);
-      setVec3U(b.mat, 'uBruiseDir', b.bruiseDir);
-      setNumU(b.mat, 'uBruiseStrength', b.bruiseStrength);
-    }
-
-    if (!this.insideBubble) {
-      this.updateEntanglementGeometry(visualTime);
-    }
+    this.syncSharedEventUniforms(
+      collisionRipple,
+      collisionTime,
+      shockRadius,
+      shockAlpha,
+      burstAlpha,
+      burstTime,
+      riftX,
+      riftActive
+    );
 
     return feedback;
   }
 
   public dispose(): void {
-    this.sharedBubbleGeo.dispose();
     this.bulkSkyDome.geometry.dispose();
     this.bulkSkyMat.dispose();
-    this.distantBubbles.geometry.dispose();
-    this.distantBubblesMat.dispose();
-    this.entanglementLines.geometry.dispose();
-    this.entanglementMat.dispose();
-    this.splitBridgeLine.geometry.dispose();
-    this.splitBridgeMat.dispose();
-    this.interiorDome.geometry.dispose();
-    this.interiorDomeMat.dispose();
-    this.interiorParticles.geometry.dispose();
-    this.interiorParticlesMat.dispose();
-    for (const b of this.bubbles) {
-      b.mat.dispose();
+    this.starsMesh.geometry.dispose();
+    this.starsMat.dispose();
+    if (this.gridMeshes[0]) {
+      this.gridMeshes[0].geometry.dispose();
     }
-    this.bubbles.length = 0;
+    for (const m of this.gridMats) m.dispose();
+    this.bridgeGeo.dispose();
+    for (const b of this.bridges) b.mat.dispose();
+    this.shockwaveRing.geometry.dispose();
+    this.shockwaveMat.dispose();
+    this.phaseRiftPlane.geometry.dispose();
+    this.phaseRiftMat.dispose();
+    this.echoGeo.dispose();
+    for (const m of this.echoMats) m.dispose();
+    this.coherenceLines.geometry.dispose();
+    this.coherenceMat.dispose();
   }
 }
