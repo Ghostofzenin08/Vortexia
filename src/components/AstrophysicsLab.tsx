@@ -54,9 +54,10 @@ interface AstrophysicsLabProps {
   onRestartBhMerger: (jumpToPlunge?: boolean) => void;
   onToggleVoidFlight: () => void;
   onRestartTde: (jumpToTear?: boolean) => void;
+  onBetweenBranes: () => void;
   onCollideMultiverse: () => void;
-  onSplitMultiverse: () => void;
-  onToggleMultiverseDive: () => void;
+  onFractureMultiverse: () => void;
+  onTogglePhaseSplit: () => void;
   onResetMultiverse: () => void;
   onSetAutoQuality: (enabled: boolean) => void;
   onSelectQualityTier: (tier: QualityTier) => void;
@@ -132,9 +133,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onRestartBhMerger,
   onToggleVoidFlight,
   onRestartTde,
+  onBetweenBranes,
   onCollideMultiverse,
-  onSplitMultiverse,
-  onToggleMultiverseDive,
+  onFractureMultiverse,
+  onTogglePhaseSplit,
   onResetMultiverse,
   onSetAutoQuality,
   onSelectQualityTier,
@@ -262,7 +264,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 onClick={() => onSelectCosmosScenario('multiverse')}
                 style={{ gridColumn: '1 / -1' }}
               >
-                Multiverse · Parallel Universes
+                Multiverse · 5D M-Theory Branes
               </button>
             </div>
 
@@ -453,38 +455,45 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 <div className="btn-row-2">
                   <button
                     type="button"
-                    className="seg-btn active"
+                    className={`seg-btn ${telemetry.multiverseEvent === 'between-branes' ? 'active' : ''}`}
+                    onClick={onBetweenBranes}
+                  >
+                    Between Branes
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${telemetry.multiverseEvent === 'colliding' ? 'active' : ''}`}
                     onClick={onCollideMultiverse}
                   >
-                    Collide Bubbles
+                    Collide Branes
                   </button>
                   <button
                     type="button"
-                    className="seg-btn"
-                    onClick={onSplitMultiverse}
+                    className={`seg-btn ${telemetry.multiverseEvent === 'fracturing' ? 'active' : ''}`}
+                    onClick={onFractureMultiverse}
                   >
-                    Quantum Split
+                    Timeline Fracture
                   </button>
                   <button
                     type="button"
-                    className="seg-btn"
-                    onClick={onToggleMultiverseDive}
+                    className={`seg-btn ${telemetry.multiverseEvent === 'phase-split' ? 'active' : ''}`}
+                    onClick={onTogglePhaseSplit}
                   >
-                    {telemetry.multiverseInsideId ? 'Exit to Bulk' : 'Dive In'}
-                  </button>
-                  <button
-                    type="button"
-                    className="seg-btn"
-                    onClick={onResetMultiverse}
-                  >
-                    Reset Multiverse
+                    Phase Split
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className="seg-btn"
+                  onClick={onResetMultiverse}
+                  style={{ width: '100%' }}
+                >
+                  Reset 5D Branes
+                </button>
                 <p className="lab-note">
-                  Eternal inflation de Sitter bulk holding {telemetry.multiverseBubbleCount} pocket
-                  universes with distinct physical constants (G, Λ, α). Click any bubble to breach
-                  its horizon, trigger a Coleman–De Luccia phase collision, or run an Everett
-                  Many-Worlds decoherence split.
+                  Three stacked M-Theory universe branes (α 1/118 antimatter · Home G 1.0× ·
+                  Ancient high-G 2.6×) deformed by Lorentzian gravity wells &amp; linked via
+                  Einstein–Rosen hourglass flux bridges across the 5D bulk.
                 </p>
               </>
             )}
