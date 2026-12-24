@@ -96,12 +96,15 @@ import {
   GALAXY_VOLUME_FRAGMENT_SHADER,
   GALAXY_VOLUME_VERTEX_SHADER,
 } from '../shaders/galaxyVolumeShaders';
+import { MultiverseScene } from '../scene/MultiverseScene';
 import type {
   CameraMode,
   CosmosScenarioId,
   DirectorRailId,
   GalaxyConfig,
   GalaxyMorphology,
+  MultiverseAudioEvent,
+  MultiverseHoverInfo,
   ProjectedLandmark,
   QualityTier,
   SimTelemetry,
@@ -139,6 +142,8 @@ export interface EngineCallbacks {
   onTelemetry: (telemetry: SimTelemetry) => void;
   onAudioTick?: (telemetry: SimTelemetry) => void;
   onLandmarks?: (landmarks: ProjectedLandmark[]) => void;
+  onMultiverseHover?: (hover: MultiverseHoverInfo | null) => void;
+  onMultiverseEvent?: (event: MultiverseAudioEvent) => void;
   onError: (message: string) => void;
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
   onDirectorFinished: () => void;
@@ -307,6 +312,10 @@ export class VortexiaEngine {
   private tdeBhMass = 1.0;
   private tdeImpact = 0.62;
   private tdeSpeed = 1.0;
+  private multiverseScene: MultiverseScene | null = null;
+  private multiverseClickStart: { x: number; y: number } | null = null;
+  private multiverseChromaticPulse = 0;
+  private multiverseFovPulse = 0;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
   private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
   private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
@@ -1299,12 +1308,15 @@ export class VortexiaEngine {
 
   private syncCosmosSkyDome(): void {
     if (!this.deepSpaceMat) return;
+    const isMultiverse =
+      this.mode === 'cosmos' && this.cosmosScenario === 'multiverse';
     const showUniverseB =
       this.mode === 'cosmos' &&
       this.cosmosScenario === 'wormhole' &&
       this.wormholeSide === -1 &&
       Boolean(this.wormholeSkyCubeRT);
     const hideObsBg =
+      isMultiverse ||
       showUniverseB ||
       (this.mode === 'cosmos' && this.cosmosScenario === 'cosmic-void');
 
@@ -1313,8 +1325,21 @@ export class VortexiaEngine {
       : this.skyCubeRT?.texture ?? null;
     setUniform(this.deepSpaceMat, 'uSkyCube', targetCube);
 
+    if (this.deepSpaceDome) this.deepSpaceDome.visible = !isMultiverse;
     if (this.bgPoints) this.bgPoints.visible = !hideObsBg;
     if (this.distantGalaxyPoints) this.distantGalaxyPoints.visible = !hideObsBg;
+  }
+
+  private ensureMultiverseScene(): void {
+    if (this.multiverseScene || !this.cosmosGroup) return;
+    this.multiverseScene = new MultiverseScene(
+      this.capabilities.isMobileOrLowEnd,
+      this.renderer.getPixelRatio(),
+      (event) => {
+        this.callbacks.onMultiverseEvent?.(event);
+      }
+    );
+    this.cosmosGroup.add(this.multiverseScene.group);
   }
 
   private ensureCosmicVoidScene(): void {
@@ -1543,6 +1568,8 @@ export class VortexiaEngine {
   public setCosmosScenario(scenario: CosmosScenarioId): void {
     this.cosmosScenario = scenario;
     this.wormholePortalAnim = null;
+    this.multiverseScene?.clearHover();
+    this.callbacks.onMultiverseHover?.(null);
 
     if (this.wormholeSphere) this.wormholeSphere.visible = scenario === 'wormhole';
     if (this.binaryBhSphere) this.binaryBhSphere.visible = scenario === 'bh-merger';
@@ -1551,6 +1578,7 @@ export class VortexiaEngine {
     if (this.tdePoints) this.tdePoints.visible = scenario === 'tde';
     if (this.tdeBhSphere) this.tdeBhSphere.visible = scenario === 'tde';
     if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = scenario === 'tde';
+    if (this.multiverseScene) this.multiverseScene.group.visible = scenario === 'multiverse';
 
     if (scenario === 'wormhole') {
       this.ensureWormholeSkyCube();
@@ -1570,6 +1598,12 @@ export class VortexiaEngine {
       if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = true;
       this.restartTdeSimulation(false);
       this.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
+    } else if (scenario === 'multiverse') {
+      this.ensureMultiverseScene();
+      if (this.multiverseScene) {
+        this.multiverseScene.group.visible = true;
+      }
+      this.flyTo([2.4, 7.6, 30.5], [0, 0, 0], 1050);
     }
 
     if (this.controls) {
@@ -1580,10 +1614,55 @@ export class VortexiaEngine {
             ? 2.2
             : scenario === 'tde'
               ? 8.5
-              : 5.6;
+              : scenario === 'multiverse'
+                ? 4.2
+                : 5.6;
     }
     this.syncCosmosSkyDome();
     this.handleResize();
+    this.emitTelemetryNow();
+  }
+
+  public triggerMultiverseCollision(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'multiverse') return;
+    this.ensureMultiverseScene();
+    if (!this.multiverseScene || !this.camera || !this.controls) return;
+    this.directorTrack = null;
+    this.flight = null;
+    this.multiverseScene.triggerCollision(this.camera, this.controls.target);
+    this.flyTo([3.6, 4.4, 24.5], [3.6, -0.2, 2.6], 900);
+    this.emitTelemetryNow();
+  }
+
+  public triggerMultiverseSplit(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'multiverse') return;
+    this.ensureMultiverseScene();
+    if (!this.multiverseScene) return;
+    this.directorTrack = null;
+    this.flight = null;
+    this.multiverseScene.triggerQuantumSplit();
+    this.flyTo([0.4, 3.4, 19.5], [-0.4, 0.4, 1.2], 850);
+    this.emitTelemetryNow();
+  }
+
+  public toggleMultiverseDive(bubbleId: string | null = null): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'multiverse') return;
+    this.ensureMultiverseScene();
+    if (!this.multiverseScene || !this.camera || !this.controls) return;
+    this.directorTrack = null;
+    this.flight = null;
+    this.callbacks.onMultiverseHover?.(null);
+    this.multiverseScene.diveIntoBubble(bubbleId, this.camera, this.controls.target);
+    this.emitTelemetryNow();
+  }
+
+  public resetMultiverse(): void {
+    if (!this.multiverseScene) return;
+    this.directorTrack = null;
+    this.flight = null;
+    this.multiverseScene.reset();
+    this.callbacks.onMultiverseHover?.(null);
+    this.flyTo([2.4, 7.6, 30.5], [0, 0, 0], 950);
     this.emitTelemetryNow();
   }
 
@@ -1782,6 +1861,8 @@ export class VortexiaEngine {
     this.cosmosGroup.visible = mode === 'cosmos';
     this.setRogueLaunchArmed(false);
     this.wormholePortalAnim = null;
+    this.multiverseScene?.clearHover();
+    this.callbacks.onMultiverseHover?.(null);
 
     if (mode === 'merger') {
       if (this.controls) this.controls.minDistance = 1.8;
@@ -2119,6 +2200,15 @@ export class VortexiaEngine {
   // --- Event Binding & Context Loss Resilience (Milestone 4) ---
 
   private readonly onPointerDown = (e: PointerEvent): void => {
+    if (
+      this.mode === 'cosmos' &&
+      this.cosmosScenario === 'multiverse' &&
+      this.multiverseScene &&
+      e.button === 0
+    ) {
+      this.multiverseClickStart = { x: e.clientX, y: e.clientY };
+      return;
+    }
     if (!this.rogueLaunchArmed || e.button !== 0) return;
     const hit = this.getGalacticPlaneHit(e.clientX, e.clientY);
     if (!hit) return;
@@ -2130,6 +2220,38 @@ export class VortexiaEngine {
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (
+      this.mode === 'cosmos' &&
+      this.cosmosScenario === 'multiverse' &&
+      this.multiverseScene &&
+      this.camera
+    ) {
+      if (this.isDragging) {
+        this.multiverseScene.clearHover();
+        this.callbacks.onMultiverseHover?.(null);
+        return;
+      }
+      const rect = this.canvas.getBoundingClientRect();
+      if (
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom &&
+        rect.width > 0 &&
+        rect.height > 0
+      ) {
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+        const hit = this.multiverseScene.pickBubble(this.raycaster, this.camera);
+        this.canvas.style.cursor = hit ? 'pointer' : 'grab';
+        this.callbacks.onMultiverseHover?.(hit);
+      } else {
+        this.multiverseScene.clearHover();
+        this.callbacks.onMultiverseHover?.(null);
+      }
+      return;
+    }
     if (!this.rogueLaunchArmed || !this.rogueDragStart || !this.rogueLaunchLine) return;
     const hit = this.getGalacticPlaneHit(e.clientX, e.clientY);
     if (!hit) return;
@@ -2137,6 +2259,30 @@ export class VortexiaEngine {
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
+    if (this.multiverseClickStart) {
+      const dx = e.clientX - this.multiverseClickStart.x;
+      const dy = e.clientY - this.multiverseClickStart.y;
+      this.multiverseClickStart = null;
+      if (
+        Math.hypot(dx, dy) < 6 &&
+        this.mode === 'cosmos' &&
+        this.cosmosScenario === 'multiverse' &&
+        this.multiverseScene &&
+        this.camera
+      ) {
+        const rect = this.canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+          const hit = this.multiverseScene.pickBubble(this.raycaster, this.camera);
+          if (hit) {
+            this.toggleMultiverseDive(hit.id);
+          }
+        }
+      }
+      return;
+    }
     if (!this.rogueLaunchArmed || !this.rogueDragStart) return;
     const hit = this.getGalacticPlaneHit(e.clientX, e.clientY) ?? this.rogueDragStart.clone();
     this.spawnRogueVector(this.rogueDragStart, hit);
@@ -2245,7 +2391,7 @@ export class VortexiaEngine {
 
   private isHeavyRaymarchActive(coreReveal = this.lastCoreReveal): boolean {
     if (this.mode === 'cosmos') {
-      return this.cosmosScenario !== 'cosmic-void';
+      return this.cosmosScenario !== 'cosmic-void' && this.cosmosScenario !== 'multiverse';
     }
     return (
       this.mode === 'observatory' &&
@@ -2646,6 +2792,7 @@ export class VortexiaEngine {
       setUniform(mat, 'uPixelRatio', pixelRatio);
       setUniform(mat, 'uViewportWidth', vpWidth);
     }
+    this.multiverseScene?.setPixelRatio(pixelRatio);
     if (this.activeShakeOffset.lengthSq() > 0) {
       this.camera.position.add(this.activeShakeOffset);
       this.composer.render();
@@ -2678,12 +2825,20 @@ export class VortexiaEngine {
     const nebulaParticles = isMerger || isCosmos ? 0 : this.generatedData?.nebulae.count ?? 0;
     const dustParticles = isMerger || isCosmos ? 0 : this.generatedData?.dust.count ?? 0;
     const backgroundParticles =
-      isCosmos && this.cosmosScenario === 'cosmic-void'
+      isCosmos &&
+      (this.cosmosScenario === 'cosmic-void' || this.cosmosScenario === 'multiverse')
         ? 0
         : (this.generatedData?.background.count ?? 0) +
           (this.generatedData?.distantGalaxies.count ?? 0);
     const totalParticles =
       starParticles + nebulaParticles + dustParticles + backgroundParticles;
+    const mvSlice = this.multiverseScene?.getTelemetrySlice() ?? {
+      bubbleCount: 8,
+      insideId: null,
+      insideName: null,
+      constantsLabel: 'de Sitter Vacuum · Eternal Inflation',
+      eventMode: 'idle' as const,
+    };
 
     const currentTimeMyr = isCosmos
       ? this.cosmosScenario === 'bh-merger'
@@ -2719,6 +2874,11 @@ export class VortexiaEngine {
       voidGalaxyCount: this.cosmicVoidData?.voidGalaxyCount ?? 140,
       tdePhase: this.tdeState?.phase ?? 'approach',
       tdeStretchRatio: this.tdeState?.stretchRatio ?? 1.0,
+      multiverseBubbleCount: mvSlice.bubbleCount,
+      multiverseInsideId: mvSlice.insideId,
+      multiverseInsideName: mvSlice.insideName,
+      multiverseConstantsLabel: mvSlice.constantsLabel,
+      multiverseEvent: mvSlice.eventMode,
       rogueCount: this.sandboxRogueCount,
       contextLost: this.contextLost,
     };
@@ -2942,8 +3102,34 @@ export class VortexiaEngine {
       }
     }
 
+    // Step Multiverse scene (analytical 3D pocket universes, collisions, splits & membrane breach)
+    let multiverseOverridingCam = false;
+    if (this.mode === 'cosmos' && this.cosmosScenario === 'multiverse' && this.multiverseScene) {
+      const mvDt = this.paused ? 0 : rawDt;
+      const fb = this.multiverseScene.update(mvDt, this.visualTime);
+      this.multiverseChromaticPulse = fb.chromaticPulse;
+      this.multiverseFovPulse = fb.fovPulse;
+      if (fb.triggerCameraShock) {
+        this.bhShockStartMs = nowMs;
+      }
+      if (fb.cameraOverridePos && fb.cameraOverrideTarget) {
+        this.camera.position.copy(fb.cameraOverridePos);
+        this.controls.target.copy(fb.cameraOverrideTarget);
+        multiverseOverridingCam = true;
+      }
+      if (fb.insideUniverseChanged) {
+        this.callbacks.onMultiverseHover?.(null);
+        this.emitTelemetryNow();
+      }
+    } else {
+      this.multiverseChromaticPulse = 0;
+      this.multiverseFovPulse = 0;
+    }
+
     // Camera Flight / Catmull-Rom Director Spline / Gentle Orbit
-    if (this.directorTrack) {
+    if (multiverseOverridingCam) {
+      // Camera driven by Multiverse membrane breach transition
+    } else if (this.directorTrack) {
       this.directorTrack.elapsedSec += rawDt;
       const tRaw = this.directorTrack.elapsedSec / this.directorTrack.durationSec;
       const t = easeRailProgress(tRaw);
@@ -3047,10 +3233,14 @@ export class VortexiaEngine {
       this.handleResize();
     }
 
-    // Damped elastic FOV pulse + tremor on Binary BH Horizon Contact
+    // Damped elastic FOV pulse + tremor on Binary BH Horizon Contact & Multiverse Phase Events
     let shockFovPulse = 0.0;
     this.activeShakeOffset.set(0, 0, 0);
-    if (this.bhShockStartMs !== null && this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger') {
+    if (
+      this.bhShockStartMs !== null &&
+      this.mode === 'cosmos' &&
+      (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'multiverse')
+    ) {
       const shockT = (nowMs - this.bhShockStartMs) / 1000;
       if (shockT < 0.95) {
         const env = Math.exp(-shockT * 4.5);
@@ -3073,7 +3263,8 @@ export class VortexiaEngine {
       this.camera.aspect < 0.85
         ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.25), 48, 58)
         : 48;
-    const targetFov = baseFov - 10 * zoomReveal + warpPulse + shockFovPulse;
+    const targetFov =
+      baseFov - 10 * zoomReveal + warpPulse + shockFovPulse + this.multiverseFovPulse;
     const targetNear = 0.2 - 0.16 * zoomReveal;
     if (
       Math.abs(this.camera.fov - targetFov) > 0.05 ||
@@ -3086,27 +3277,37 @@ export class VortexiaEngine {
 
     this.renderer.toneMappingExposure = 1.08 - 0.16 * coreReveal;
     if (this.bloomPass) {
-      this.bloomPass.threshold = heavyNow ? 1.04 : 0.86;
+      this.bloomPass.threshold = heavyNow
+        ? 1.04
+        : this.mode === 'cosmos' && this.cosmosScenario === 'multiverse'
+          ? 0.94
+          : 0.86;
       const baseBloom = this.glowEnabled
         ? this.mode === 'cosmos'
           ? this.cosmosScenario === 'bh-merger'
             ? Math.min(this.config.bloomStrength, 0.52)
             : this.cosmosScenario === 'tde'
               ? Math.min(this.config.bloomStrength, 0.48)
-              : Math.min(this.config.bloomStrength, 0.58)
+              : this.cosmosScenario === 'multiverse'
+                ? Math.min(this.config.bloomStrength, 0.56)
+                : Math.min(this.config.bloomStrength, 0.58)
           : this.config.bloomStrength
         : 0.0;
       this.bloomPass.strength = baseBloom * (1.0 - 0.44 * coreReveal);
     }
     const coreExposure = 1.0 - 0.92 * coreReveal;
 
-    // Drive filmic chromatic shock pulse during Binary BH Horizon Contact & Wormhole Traversal
+    // Drive filmic chromatic shock pulse during Binary BH Horizon Contact, Wormhole & Multiverse Breach
     const contactChromatic =
       this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger'
         ? this.binaryBhState.contactFlash
         : 0.0;
     const wormholeChromatic = this.wormholePortalAnim ? (warpPulse / 26.0) * 0.85 : 0.0;
-    this.chromaticPulseUniform.value = Math.max(contactChromatic, wormholeChromatic);
+    this.chromaticPulseUniform.value = Math.max(
+      contactChromatic,
+      wormholeChromatic,
+      this.multiverseChromaticPulse
+    );
 
     if (this.blackHoleSphere) {
       this.blackHoleSphere.visible = coreReveal > 0.005;
@@ -3253,6 +3454,8 @@ export class VortexiaEngine {
       }
     }
 
+    this.multiverseScene?.dispose();
+    this.multiverseScene = null;
     this.composer?.dispose();
     this.renderer?.dispose();
   }
