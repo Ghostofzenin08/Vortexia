@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Code2, Globe, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Code2, Globe, X } from 'lucide-react';
 import type { AboutBackdropPreset } from '../engine/VortexiaEngine';
 
 interface GitHubProfile {
@@ -52,6 +52,23 @@ function readCachedProfile(): GitHubProfile | null {
   }
 }
 
+/**
+ * Renders the GitHub bio cleanly, highlighting any @handle mentions in warm champagne-gold.
+ */
+function renderFormattedBio(bio: string): React.ReactNode {
+  const parts = bio.split(/(@[A-Za-z0-9_-]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('@') && part.length > 1) {
+      return (
+        <span key={idx} className="about-bio-handle">
+          {part}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 interface AboutOverlayProps {
   backdrop: AboutBackdropPreset;
   onSelectBackdrop: (preset: AboutBackdropPreset) => void;
@@ -68,6 +85,8 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
   const [profile, setProfile] = useState<GitHubProfile>(
     () => readCachedProfile() ?? INITIAL_PROFILE
   );
+  const [switching, setSwitching] = useState(false);
+  const switchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +139,29 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (switchTimerRef.current !== null) {
+        window.clearTimeout(switchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleBackdropClick = (preset: AboutBackdropPreset) => {
+    if (preset === backdrop) return;
+    if (switchTimerRef.current !== null) {
+      window.clearTimeout(switchTimerRef.current);
+    }
+    setSwitching(true);
+    switchTimerRef.current = window.setTimeout(() => {
+      onSelectBackdrop(preset);
+      switchTimerRef.current = window.setTimeout(() => {
+        setSwitching(false);
+        switchTimerRef.current = null;
+      }, 120);
+    }, 150);
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const w = Math.max(window.innerWidth, 1);
     const h = Math.max(window.innerHeight, 1);
@@ -133,10 +175,10 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
   };
 
   const blogUrl = normalizeExternalUrl(profile.blog);
-  const githubStats =
-    profile.public_repos > 0 || profile.followers > 0
-      ? `${profile.public_repos} Repos · ${profile.followers} Followers`
-      : 'Open Source · MIT';
+  const openSourcePrimary =
+    profile.public_repos > 0 ? `${profile.public_repos} Repos` : 'Open Source';
+  const openSourceMeta =
+    profile.followers >= 50 ? `${profile.followers} Followers` : 'MIT · Zero Assets';
 
   return (
     <div
@@ -147,32 +189,42 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
+      {/* Smooth backdrop crossfade curtain */}
+      <div
+        className={`about-backdrop-fade ${switching ? 'active' : ''}`}
+        aria-hidden="true"
+      />
+
       {/* Directional obsidian scrim preserving crystal-clear live space on the right */}
       <div className="about-scrim" aria-hidden="true" />
-      <div className="about-frame" aria-hidden="true" />
 
-      {/* Top Navigation Row */}
+      {/* Architectural 2.39:1 thin cinema edge lines + corner telescope hairlines */}
+      <div className="about-frame" aria-hidden="true">
+        <span className="about-corner tl" />
+        <span className="about-corner tr" />
+        <span className="about-corner bl" />
+        <span className="about-corner br" />
+      </div>
+
+      {/* Top Navigation Row: quiet edition mark left, single return pill right */}
       <div className="about-topbar">
-        <button
-          type="button"
-          className="about-back-link"
-          onClick={onClose}
-          title="Return to simulation (Esc)"
-        >
-          <ArrowLeft size={13} />
-          <span>Back to Simulation</span>
-        </button>
+        <div className="about-edition-mark" aria-hidden="true">
+          <span className="about-live-dot" />
+          <span>VORTEXIA</span>
+          <span className="about-edition-sep">//</span>
+          <span>REAL-TIME GPU ENGINE</span>
+        </div>
 
         <button
           type="button"
           className="about-close-pill"
           onClick={onClose}
-          title="Close About view (Esc)"
-          aria-label="Close About view"
+          title="Return to simulation (Esc)"
+          aria-label="Return to simulation"
         >
           <span className="about-close-key">ESC</span>
           <span className="about-close-sep">·</span>
-          <span>Close</span>
+          <span>RETURN</span>
           <X size={13} />
         </button>
       </div>
@@ -208,7 +260,7 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
         <div className="about-hairline about-reveal-line" aria-hidden="true" />
 
         <p className="about-bio about-reveal" style={{ animationDelay: '240ms' }}>
-          {profile.bio ?? INITIAL_PROFILE.bio}
+          {renderFormattedBio(profile.bio ?? INITIAL_PROFILE.bio ?? '')}
         </p>
 
         <div
@@ -218,15 +270,18 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
         >
           <div className="about-stat-col">
             <span className="about-stat-label">ENGINE</span>
-            <span className="about-stat-value">WebGL2 · Custom GLSL · AgX HDR</span>
+            <span className="about-stat-value">WebGL2 · GLSL</span>
+            <span className="about-stat-sub">Linear AgX HDR</span>
           </div>
           <div className="about-stat-col">
             <span className="about-stat-label">SIMULATION</span>
-            <span className="about-stat-value">340K Stars · RK4 GR · 5D Branes</span>
+            <span className="about-stat-value">340K GPU</span>
+            <span className="about-stat-sub">RK4 GR · 5D Branes</span>
           </div>
           <div className="about-stat-col">
-            <span className="about-stat-label">GITHUB</span>
-            <span className="about-stat-value">{githubStats}</span>
+            <span className="about-stat-label">OPEN SOURCE</span>
+            <span className="about-stat-value">{openSourcePrimary}</span>
+            <span className="about-stat-sub">{openSourceMeta}</span>
           </div>
         </div>
 
@@ -293,7 +348,7 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
             key={item.id}
             type="button"
             className={`about-backdrop-btn ${backdrop === item.id ? 'active' : ''}`}
-            onClick={() => onSelectBackdrop(item.id)}
+            onClick={() => handleBackdropClick(item.id)}
           >
             {item.label}
           </button>
