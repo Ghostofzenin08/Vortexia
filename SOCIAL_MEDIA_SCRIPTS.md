@@ -434,7 +434,7 @@ Reddit rewards humility, technical honesty, and zero marketing fluff. Post links
 
 ### A. `r/threejs` & `r/webgl`
 
-**Title:** `Vortexia — real-time WebGL2 astrophysics & RK4 geodesic raymarching (up to 340K stars, AgX HDR, Web Workers, live Web Audio LIGO chirp)`
+**Title:** `ELI5: I made a live 3D universe in a browser tab — no videos, just math drawing 340,000 stars, bending light around black holes, and making the sound of two black holes crashing`
 
 **Body:**
 ```text
@@ -458,7 +458,7 @@ Happy to share shader/worker details or answer questions!
 
 ### B. `r/space` / `r/astrophysics` / `r/Astronomy`
 
-**Title:** `I built an interactive browser observatory with Optical ↔ JWST dust wipe, RK4 black hole lensing, a binary merger with live LIGO chirp, and a restricted N-body merger sandbox`
+**Title:** `ELI5: I built a website where you can see through space dust with infrared vision, dive into a black hole, hear two black holes crash, and throw a rogue black hole at a galaxy`
 
 **Body:**
 ```text
@@ -483,7 +483,7 @@ Would genuinely appreciate critique from anyone studying galactic dynamics or GR
 
 ### C. `r/InternetIsBeautiful` / `r/webdev`
 
-**Title:** `Vortexia — Interactive 3D galaxy, black hole dive, wormhole, and LIGO binary merger running live in your browser`
+**Title:** `ELI5: A free website that turns your browser into a toy universe — zoom through a 340,000-star galaxy, dive into a black hole, fly through a wormhole, and crash whole galaxies together`
 
 **Body:**
 ```text
