@@ -57,7 +57,29 @@ export interface GalaxyPreset {
 
 export type SimulationMode = 'observatory' | 'merger' | 'cosmos';
 
-export type CosmosScenarioId = 'wormhole' | 'bh-merger' | 'cosmic-void' | 'tde';
+export type CosmosScenarioId =
+  | 'wormhole'
+  | 'bh-merger'
+  | 'cosmic-void'
+  | 'tde'
+  | 'multiverse';
+
+export type MultiverseEventMode = 'idle' | 'colliding' | 'splitting' | 'inside';
+
+export interface MultiverseHoverInfo {
+  id: string;
+  symbol: string;
+  name: string;
+  constantsLabel: string;
+  xPct: number;
+  yPct: number;
+}
+
+export type MultiverseAudioEvent =
+  | { type: 'collision-impact' }
+  | { type: 'breach-in'; pitchFactor: number }
+  | { type: 'breach-out' }
+  | { type: 'quantum-split' };
 
 export type BhMergerPhaseId = 'inspiral' | 'coalescence' | 'ringdown';
 
@@ -93,6 +115,11 @@ export interface SimTelemetry {
   voidGalaxyCount: number;
   tdePhase: TdePhaseId;
   tdeStretchRatio: number;
+  multiverseBubbleCount: number;
+  multiverseInsideId: string | null;
+  multiverseInsideName: string | null;
+  multiverseConstantsLabel: string;
+  multiverseEvent: MultiverseEventMode;
   rogueCount: number;
   contextLost: boolean;
 }
