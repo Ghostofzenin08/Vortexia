@@ -64,84 +64,89 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float v = 0.0;
     float amp = 0.52;
     mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
       v += amp * noise2D(p);
-      p = rot * p * 2.04 + vec2(17.1, 31.7);
-      amp *= 0.48;
+      p = rot * p * 2.07 + vec2(17.1, 31.7);
+      amp *= 0.46;
     }
     return v;
   }
 
-  // Incandescent linear-light thermal plasma ramp (deep molten crimson -> orange -> gold -> blue-white)
+  // Incandescent linear-light thermal plasma ramp (deep molten crimson -> amber -> blazing gold -> white-gold)
   vec3 blackbodyLinearRGB(float kelvin) {
     float t = clamp((kelvin - 1500.0) / 19500.0, 0.0, 1.0);
-    vec3 deepCrimson = vec3(0.45, 0.012, 0.002);
-    vec3 moltenOrange = vec3(1.0, 0.16, 0.012);
-    vec3 blazingGold = vec3(1.0, 0.58, 0.16);
-    vec3 hotWhiteGold = vec3(1.0, 0.92, 0.82);
-    vec3 dopplerBlue = vec3(0.76, 0.90, 1.0);
+    vec3 deepCrimson = vec3(0.42, 0.014, 0.003);
+    vec3 moltenAmber = vec3(1.0, 0.19, 0.016);
+    vec3 blazingGold = vec3(1.0, 0.62, 0.18);
+    vec3 hotWhiteGold = vec3(1.0, 0.94, 0.84);
+    vec3 dopplerBlue = vec3(0.88, 0.94, 1.0);
     if (t < 0.24) {
-      return mix(deepCrimson, moltenOrange, t / 0.24);
+      return mix(deepCrimson, moltenAmber, t / 0.24);
     } else if (t < 0.52) {
-      return mix(moltenOrange, blazingGold, (t - 0.24) / 0.28);
-    } else if (t < 0.80) {
-      return mix(blazingGold, hotWhiteGold, (t - 0.52) / 0.28);
+      return mix(moltenAmber, blazingGold, (t - 0.24) / 0.28);
+    } else if (t < 0.82) {
+      return mix(blazingGold, hotWhiteGold, (t - 0.52) / 0.30);
     }
-    return mix(hotWhiteGold, dopplerBlue, (t - 0.80) / 0.20);
+    return mix(hotWhiteGold, dopplerBlue, (t - 0.82) / 0.18);
   }
 
   // Evaluate thin equatorial accretion disk emission & opacity at crossing hitPos (in R_s units)
-  vec4 sampleAccretionDisk(vec3 hitPos, vec3 rayDirAtHit) {
+  vec4 sampleAccretionDisk(vec3 hitPos, vec3 rayDirAtHit, float dither) {
     float r = length(hitPos.xz);
-    float rIsco = 3.0;
-    float rOut = 11.2;
+    float rIsco = 2.95;
+    float rOut = 10.6;
     if (r < rIsco || r > rOut) return vec4(0.0);
 
     float tRad = clamp((r - rIsco) / (rOut - rIsco), 0.0, 1.0);
     float phi = atan(hitPos.z, hitPos.x);
 
-    // Band-limited 2D azimuthally sheared FBM plasma streaks (zero concentric vinyl-record stripes)
+    // Silky azimuthally sheared domain-warped FBM turbulence (zero matte horizontal banding)
     float omegaK = 14.0 / pow(r, 1.5);
-    float shearAngle = phi + uTime * omegaK - 6.6 * log(r);
+    float shearAngle = phi + uTime * omegaK - 7.4 * log(r) + (dither - 0.5) * 0.08;
     vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
+    vec2 warp = vec2(
+      fbm(ringCoord * 1.9 + vec2(tRad * 2.1, -uTime * 0.18)),
+      fbm(ringCoord * 1.9 + vec2(-tRad * 1.7 + 4.3, uTime * 0.21))
+    ) - 0.5;
 
-    float plasmaA = fbm(ringCoord * (2.15 + tRad * 2.4) + vec2(tRad * 2.6, -uTime * 0.24));
-    float plasmaB = fbm(ringCoord * (4.10 + tRad * 3.8) + vec2(-tRad * 3.4, uTime * 0.36));
-    float density = pow(clamp(mix(plasmaA, plasmaB, 0.44) * 1.18, 0.0, 1.0), 1.25);
+    float plasmaA = fbm(ringCoord * (2.25 + tRad * 2.1) + warp * 1.15 + vec2(tRad * 2.4, -uTime * 0.22));
+    float plasmaB = fbm(ringCoord * (4.35 + tRad * 3.4) - warp * 0.85 + vec2(-tRad * 3.1, uTime * 0.34));
+    float filaments = mix(plasmaA, plasmaB, 0.46);
+    float density = pow(clamp(filaments * 1.24, 0.0, 1.0), 1.32);
 
-    // Blazing hot ISCO core tapering cleanly into a darker dusty outer rim
-    float innerRamp = smoothstep(rIsco, rIsco + 0.30, r);
-    float outerFade = pow(1.0 - tRad, 2.05) * smoothstep(rOut, rOut - 1.9, r);
-    float dustyOuterRim = smoothstep(8.2, 11.0, r);
-    float ssFactor = pow(rIsco / r, 0.75) * pow(max(1.0 - sqrt(rIsco / r) * 0.90, 0.06), 0.25);
-    float T_emit = 11600.0 * ssFactor * (1.0 - 0.28 * dustyOuterRim);
+    // Blazing hot ISCO core tapering cleanly into a darker velvety outer rim
+    float innerRamp = smoothstep(rIsco, rIsco + 0.34, r);
+    float outerFade = pow(1.0 - tRad, 1.95) * smoothstep(rOut, rOut - 2.3, r);
+    float dustyOuterRim = smoothstep(7.8, 10.4, r);
+    float ssFactor = pow(rIsco / r, 0.72) * pow(max(1.0 - sqrt(rIsco / r) * 0.90, 0.06), 0.25);
+    float T_emit = 12200.0 * ssFactor * (1.0 - 0.30 * dustyOuterRim);
 
-    // Strong relativistic Doppler beaming via dot(orbitalVelocity, viewRay)
-    float beta = clamp(sqrt(0.54 / max(r - 1.0, 0.5)), 0.0, 0.65);
-    vec3 velTangent = normalize(vec3(-hitPos.z, 0.0, hitPos.x));
+    // Prograde clockwise swirl so approaching side blazes incandescent white-gold on the LEFT
+    float beta = clamp(sqrt(0.56 / max(r - 1.0, 0.5)), 0.0, 0.66);
+    vec3 velTangent = normalize(vec3(hitPos.z, 0.0, -hitPos.x));
     vec3 photonToObs = -normalize(rayDirAtHit);
     float betaDotN = dot(velTangent * beta, photonToObs);
 
     float gamma = inversesqrt(max(1.0 - beta * beta, 0.05));
     float gravRedshift = sqrt(max(1.0 - 1.0 / r, 0.05));
-    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.20)), 0.24, 2.50);
+    float gFactor = clamp(gravRedshift / (gamma * max(1.0 - betaDotN, 0.19)), 0.22, 2.55);
 
-    float T_obs = clamp(T_emit * gFactor, 1500.0, 22500.0);
+    float T_obs = clamp(T_emit * gFactor, 1500.0, 22800.0);
     vec3 emissionColor = blackbodyLinearRGB(T_obs);
 
-    float rawBeaming = pow(gFactor, 3.65);
-    float beaming = rawBeaming / (1.0 + 0.048 * rawBeaming);
+    float rawBeaming = pow(gFactor, 3.75);
+    float beaming = rawBeaming / (1.0 + 0.046 * rawBeaming);
 
     float profile = innerRamp * outerFade;
-    float alpha = clamp(profile * (0.42 + 0.58 * density) * clamp(rawBeaming * 0.64, 0.28, 0.96), 0.0, 0.95);
+    float alpha = clamp(profile * (0.38 + 0.62 * density) * clamp(rawBeaming * 0.66, 0.26, 0.96), 0.0, 0.96);
     vec3 radiance =
       emissionColor *
       profile *
-      (0.36 + 1.38 * density) *
+      (0.32 + 1.52 * density) *
       beaming *
       uDiskIntensity *
-      1.60 *
-      (1.0 - 0.38 * dustyOuterRim);
+      1.68 *
+      (1.0 - 0.36 * dustyOuterRim);
 
     return vec4(radiance, alpha);
   }
@@ -220,8 +225,9 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float v = -u * (rdDotE1 / tangLen);
     float phi = 0.0;
 
-    // Subtle IGN dithering on the initial step breaks concentric RK4 ringing
-    float firstJitter = 0.55 + 0.45 * ign(gl_FragCoord.xy);
+    // Per-pixel IGN dithering eliminates concentric RK4 ringing & lower-disk matte banding
+    float pixelDither = ign(gl_FragCoord.xy);
+    float firstJitter = 0.45 + 0.55 * pixelDither;
     vec3 prevPos = p0;
     vec3 accumDisk = vec3(0.0);
     float transmittance = 1.0;
@@ -264,7 +270,7 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
         float frac = denom > 1e-6 ? abs(prevPos.y) / denom : 0.5;
         vec3 hitPos = mix(prevPos, currPos, frac);
         vec3 localDir = normalize(currPos - prevPos);
-        vec4 diskSample = sampleAccretionDisk(hitPos, localDir);
+        vec4 diskSample = sampleAccretionDisk(hitPos, localDir, pixelDither);
 
         // Secondary & higher-order lensed disk crossings (n >= 1) form the razor-sharp photon ring
         float ringBoost = (diskCrossings >= 1) ? 1.45 : 1.0;
@@ -313,15 +319,17 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
       bgLensed = rawEnv / (1.0 + 0.72 * rawEnv);
     }
 
-    float edgeFeather = smoothstep(0.86, 0.44, boundRatio);
+    // Smooth radial outer fade eliminates ANY visible bounding-sphere outline seam against deep space
+    float outerSphereFade = smoothstep(0.99, 0.76, boundRatio);
+    float edgeFeather = smoothstep(0.84, 0.42, boundRatio);
     float lensingWeight = smoothstep(0.11, 0.45, deflection) * edgeFeather * uLensingOpacity * 0.46;
 
     float diskOpacity = 1.0 - transmittance;
     float rawAlpha = clamp(max(diskOpacity, max(lensingWeight, photonRim * 0.65)), 0.0, 1.0);
     vec3 rawColor = accumDisk + photonRingGlow + transmittance * bgLensed * lensingWeight;
 
-    float finalAlpha = rawAlpha * uCoreReveal;
-    vec3 finalColor = rawColor * uCoreReveal;
+    float finalAlpha = rawAlpha * uCoreReveal * outerSphereFade;
+    vec3 finalColor = rawColor * uCoreReveal * outerSphereFade;
 
     if (finalAlpha < 0.004) discard;
     gl_FragColor = vec4(finalColor, finalAlpha);
