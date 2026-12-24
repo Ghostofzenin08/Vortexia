@@ -54,6 +54,10 @@ interface AstrophysicsLabProps {
   onRestartBhMerger: (jumpToPlunge?: boolean) => void;
   onToggleVoidFlight: () => void;
   onRestartTde: (jumpToTear?: boolean) => void;
+  onCollideMultiverse: () => void;
+  onSplitMultiverse: () => void;
+  onToggleMultiverseDive: () => void;
+  onResetMultiverse: () => void;
   onSetAutoQuality: (enabled: boolean) => void;
   onSelectQualityTier: (tier: QualityTier) => void;
   onToggleGlow: () => void;
@@ -128,6 +132,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onRestartBhMerger,
   onToggleVoidFlight,
   onRestartTde,
+  onCollideMultiverse,
+  onSplitMultiverse,
+  onToggleMultiverseDive,
+  onResetMultiverse,
   onSetAutoQuality,
   onSelectQualityTier,
   onToggleGlow,
@@ -247,6 +255,14 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 onClick={() => onSelectCosmosScenario('tde')}
               >
                 Spaghettification
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'multiverse' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('multiverse')}
+                style={{ gridColumn: '1 / -1' }}
+              >
+                Multiverse · Parallel Universes
               </button>
             </div>
 
@@ -381,7 +397,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   isolated void galaxies vs {telemetry.totalParticles.toLocaleString()} total.
                 </p>
               </>
-            ) : (
+            ) : cosmosScenario === 'tde' ? (
               <>
                 <SliderControl
                   label="SMBH Mass Scale"
@@ -430,6 +446,45 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   Paczyński–Wiita SMBH potential (3 R_s ISCO + apsidal precession) tears a
                   polytrope star crossing Hills radius R_t into a {telemetry.tdeStretchRatio.toFixed(1)}×{' '}
                   stretched tidal ribbon &amp; circularizing Eddington flare.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={onCollideMultiverse}
+                  >
+                    Collide Bubbles
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={onSplitMultiverse}
+                  >
+                    Quantum Split
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={onToggleMultiverseDive}
+                  >
+                    {telemetry.multiverseInsideId ? 'Exit to Bulk' : 'Dive In'}
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={onResetMultiverse}
+                  >
+                    Reset Multiverse
+                  </button>
+                </div>
+                <p className="lab-note">
+                  Eternal inflation de Sitter bulk holding {telemetry.multiverseBubbleCount} pocket
+                  universes with distinct physical constants (G, Λ, α). Click any bubble to breach
+                  its horizon, trigger a Coleman–De Luccia phase collision, or run an Everett
+                  Many-Worlds decoherence split.
                 </p>
               </>
             )}
