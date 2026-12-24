@@ -191,6 +191,16 @@ export class SpaceAudioEngine {
         fifthAmp = telemetry.voidInside ? 0.012 : 0.024;
         windFreq = telemetry.voidInside ? 170 : 250;
         windAmp = telemetry.voidInside ? 0.008 : 0.018;
+      } else if (telemetry.cosmosScenario === 'multiverse') {
+        // Serene crystalline de Sitter fifths + faint sub-bass vacuum hum
+        const inside = Boolean(telemetry.multiverseInsideId);
+        const basePitch = inside ? 73.4 : 58.3;
+        droneFreq = basePitch;
+        fifthFreq = basePitch * 1.498;
+        droneAmp = inside ? 0.075 : 0.062;
+        fifthAmp = inside ? 0.052 : 0.042;
+        windFreq = inside ? 420 : 310;
+        windAmp = 0.014;
       }
     } else if (telemetry.mode === 'merger') {
       const sepKpc = Math.max(1.5, telemetry.coreSeparationKpc || 20);
@@ -262,6 +272,136 @@ export class SpaceAudioEngine {
     osc2.start(now);
     osc.stop(now + 3.4);
     osc2.stop(now + 3.4);
+  }
+
+  public playBubbleCollision(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Deep resonant sub-bass impact
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(92, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 1.35);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 1.6);
+
+    // Shimmering high-frequency harmonic phase-transition swell
+    const freqs = [440, 659.25, 987.77];
+    for (const f of freqs) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f * 0.92, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.18, now + 0.9);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.055, now + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.85);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 1.9);
+    }
+  }
+
+  public playHorizonBreach(entering: boolean, pitchFactor = 1.0): void {
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const pf = Math.max(0.6, Math.min(1.6, pitchFactor));
+
+    // Smooth sweeping low-pass filter whoosh + ethereal chord shift
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    oscA.type = 'sawtooth';
+    oscB.type = 'sine';
+    const fStart = entering ? 110 * pf : 260 * pf;
+    const fEnd = entering ? 246 * pf : 124 * pf;
+    oscA.frequency.setValueAtTime(fStart, now);
+    oscA.frequency.exponentialRampToValueAtTime(fEnd, now + 1.15);
+    oscB.frequency.setValueAtTime(fStart * 1.498, now);
+    oscB.frequency.exponentialRampToValueAtTime(fEnd * 1.498, now + 1.15);
+
+    filt.type = 'lowpass';
+    filt.Q.setValueAtTime(2.6, now);
+    filt.frequency.setValueAtTime(entering ? 160 : 980, now);
+    filt.frequency.exponentialRampToValueAtTime(entering ? 1450 : 210, now + 0.55);
+    filt.frequency.exponentialRampToValueAtTime(entering ? 380 : 140, now + 1.25);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.28);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+
+    oscA.connect(filt);
+    oscB.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.masterGain);
+
+    oscA.start(now);
+    oscB.start(now);
+    oscA.stop(now + 1.4);
+    oscB.stop(now + 1.4);
+  }
+
+  public playQuantumSplit(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Rising crystalline harmonic shimmer splitting into dual detuned stereo tones
+    const oscL = this.ctx.createOscillator();
+    const oscR = this.ctx.createOscillator();
+    const gainL = this.ctx.createGain();
+    const gainR = this.ctx.createGain();
+    oscL.type = 'sine';
+    oscR.type = 'triangle';
+
+    oscL.frequency.setValueAtTime(293.66, now);
+    oscL.frequency.exponentialRampToValueAtTime(523.25, now + 1.4);
+    oscL.frequency.exponentialRampToValueAtTime(440.0, now + 3.8);
+
+    oscR.frequency.setValueAtTime(293.66, now);
+    oscR.frequency.exponentialRampToValueAtTime(532.0, now + 1.4);
+    oscR.frequency.exponentialRampToValueAtTime(659.25, now + 3.8);
+
+    for (const g of [gainL, gainR]) {
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.085, now + 1.2);
+      g.gain.linearRampToValueAtTime(0.11, now + 3.3);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 4.3);
+    }
+
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panL = this.ctx.createStereoPanner();
+      const panR = this.ctx.createStereoPanner();
+      panL.pan.setValueAtTime(0, now);
+      panL.pan.linearRampToValueAtTime(-0.78, now + 3.4);
+      panR.pan.setValueAtTime(0, now);
+      panR.pan.linearRampToValueAtTime(0.78, now + 3.4);
+      oscL.connect(gainL);
+      gainL.connect(panL);
+      panL.connect(this.masterGain);
+      oscR.connect(gainR);
+      gainR.connect(panR);
+      panR.connect(this.masterGain);
+    } else {
+      oscL.connect(gainL);
+      gainL.connect(this.masterGain);
+      oscR.connect(gainR);
+      gainR.connect(this.masterGain);
+    }
+
+    oscL.start(now);
+    oscR.start(now);
+    oscL.stop(now + 4.4);
+    oscR.stop(now + 4.4);
   }
 
   public dispose(): void {
