@@ -22,26 +22,26 @@ export const BULK_5D_SKY_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec3 dir = normalize(vWorldDir);
 
-    // Pure deep velvety obsidian 5D hyperspace (#010205 base, zero purple fog)
-    vec3 obsidian = vec3(0.0012, 0.0018, 0.0046);
+    // Pure deep velvety obsidian 5D hyperspace (#010205 base, maximum IMAX contrast)
+    vec3 obsidian = vec3(0.0008, 0.0012, 0.0034);
     float zenith = abs(dir.y);
-    vec3 col = mix(vec3(0.0028, 0.0045, 0.0110), obsidian, smoothstep(0.0, 0.55, zenith));
+    vec3 col = mix(vec3(0.0018, 0.0030, 0.0076), obsidian, smoothstep(0.0, 0.50, zenith));
 
-    // Ultra-faint 5D equatorial horizon haze so stacked branes float in monumental depth
-    float equator = exp(-pow(dir.y * 5.8, 2.0));
+    // Ultra-faint 5D equatorial horizon haze so stacked branes pop sharply in depth
+    float equator = exp(-pow(dir.y * 6.8, 2.0));
     float azWave = 0.55 + 0.45 * sin(atan(dir.z, dir.x) * 3.0 + uTime * 0.04);
-    col += mix(vec3(0.004, 0.010, 0.022), vec3(0.014, 0.009, 0.004), azWave) * equator * 0.55;
+    col += mix(vec3(0.003, 0.007, 0.015), vec3(0.009, 0.006, 0.003), azWave) * equator * 0.38;
 
-    // Whisper-fine distant hyperspace pinpoint specks (high-frequency, sharp)
-    vec3 cell = floor(dir * 135.0);
-    vec3 local = fract(dir * 135.0) - 0.5;
+    // Crisp subtle depth star specks
+    vec3 cell = floor(dir * 165.0);
+    vec3 local = fract(dir * 165.0) - 0.5;
     float h = bHash31(cell);
-    if (h > 0.992) {
-      vec3 jit = (vec3(bHash31(cell + 17.3), bHash31(cell + 43.1), bHash31(cell + 91.7)) - 0.5) * 0.5;
+    if (h > 0.991) {
+      vec3 jit = (vec3(bHash31(cell + 17.3), bHash31(cell + 43.1), bHash31(cell + 91.7)) - 0.5) * 0.52;
       float d2 = dot(local - jit, local - jit);
-      float mag = (h - 0.992) / 0.008;
-      vec3 starTint = mix(vec3(0.55, 0.72, 1.0), vec3(1.0, 0.84, 0.62), bHash31(cell + 11.7));
-      col += starTint * exp(-d2 * 48.0) * pow(mag, 1.6) * 0.36;
+      float mag = (h - 0.991) / 0.009;
+      vec3 starTint = mix(vec3(0.58, 0.76, 1.0), vec3(1.0, 0.86, 0.64), bHash31(cell + 11.7));
+      col += starTint * exp(-d2 * 56.0) * pow(mag, 1.65) * 0.44;
     }
 
     gl_FragColor = vec4(col, 1.0);
@@ -212,20 +212,20 @@ export const BRANE_STARS_VERTEX_SHADER = /* glsl */ `
         ptSize *= 1.0 + seam * 0.45;
       }
 
-      // Soft outer brane horizon taper so edges dissolve gracefully into 5D obsidian
+      // Soft outer brane horizon taper (~20% wider edge-to-edge sweep)
       float rBrane = length(wxz);
-      float edgeFade = smoothstep(45.5, 34.0, rBrane);
+      float edgeFade = smoothstep(54.0, 39.0, rBrane);
       // Slight scintillation
       float twinkle = 0.88 + 0.12 * sin(uTime * 2.1 + aSpinRate * 31.7 + rLocal * 3.1);
-      alpha = edgeFade * twinkle * (aStarKind < 0.5 ? 0.94 : 0.68);
+      alpha = edgeFade * twinkle * (aStarKind < 0.5 ? 0.96 : 0.72);
     }
 
     vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
     float dist = max(-mvPos.z, 1.0);
 
-    // Strict star sharpness: razor-sharp pinpoints, clamped <= 5.5 px at DPR 1 (zero bokeh snowballs!)
+    // Strict star sharpness: razor-sharp Hubble jewels, clamped <= 5.0 px at DPR 1
     float computedSize = ptSize * (56.0 / dist);
-    gl_PointSize = clamp(computedSize, 0.9, 5.5) * uPixelRatio;
+    gl_PointSize = clamp(computedSize, 0.85, 5.0) * uPixelRatio;
 
     // Gentle close-range radiance attenuation so flying between galaxies stays crisp
     float closeFade = smoothstep(0.6, 3.2, dist);
@@ -309,7 +309,7 @@ export const BRANE_FRACTURE_ECHO_VERTEX_SHADER = /* glsl */ `
     gl_PointSize = clamp(aSize * (50.0 / dist), 0.8, 4.8) * uPixelRatio;
 
     float rBrane = length(wxz);
-    float edgeFade = smoothstep(44.5, 32.0, rBrane);
+    float edgeFade = smoothstep(53.0, 38.0, rBrane);
     vColor = mix(aColor, uEchoTint * (0.45 + 0.85 * length(aColor)), 0.72);
     vAlpha = uEchoOpacity * edgeFade * (aStarKind < 0.5 ? 0.86 : 0.52);
     gl_Position = projectionMatrix * mvPos;
@@ -371,6 +371,7 @@ export const BRANE_GRID_FRAGMENT_SHADER = /* glsl */ `
   uniform float uOpacity;
   uniform float uRiftActive;
   uniform float uCollisionRipple;
+  uniform vec4 uMouths[4]; // xy = bridge (x, z), z = +1 (upper 0<->+1) or -1 (lower -1<->0), w = mouth radius
 
   varying vec2 vXZ;
   varying float vWellDisp;
@@ -378,51 +379,129 @@ export const BRANE_GRID_FRAGMENT_SHADER = /* glsl */ `
   varying float vRiftDist;
   varying float vShockWave;
 
+  float gHash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float gNoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = gHash21(i);
+    float b = gHash21(i + vec2(1.0, 0.0));
+    float c = gHash21(i + vec2(0.0, 1.0));
+    float d = gHash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float gFbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 3; i++) {
+      v += a * gNoise2(p);
+      p = rot * p * 2.05 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return v;
+  }
+
   float antiAliasedGrid(vec2 coord, float spacing, float lineWidth) {
     vec2 g = coord / spacing;
     vec2 grid = abs(fract(g - 0.5) - 0.5) / max(fwidth(g), vec2(1e-4));
     float line = min(grid.x, grid.y);
-    return 1.0 - smoothstep(lineWidth, lineWidth + 1.05, line);
+    return 1.0 - smoothstep(lineWidth, lineWidth + 0.9, line);
   }
 
   void main() {
     float r = length(vXZ);
-    if (r > 43.0) discard;
+    if (r > 52.5) discard;
 
-    // Circular brane horizon dissolve
-    float edgeMask = smoothstep(43.0, 29.5, r);
+    // Wide circular brane horizon dissolve (~20% wider edge-to-edge sweep)
+    float edgeMask = smoothstep(52.5, 34.5, r);
 
-    // Fine architectural geodesic lattice (major + subtle minor)
-    float majorLine = antiAliasedGrid(vXZ, 3.0, 0.35);
-    float minorLine = antiAliasedGrid(vXZ, 1.0, 0.25) * 0.32;
+    // Hair-thin architectural geodesic lattice (strongly dialed back in flat voids)
+    float majorLine = antiAliasedGrid(vXZ, 3.6, 0.14);
+    float minorLine = antiAliasedGrid(vXZ, 1.2, 0.09) * 0.18;
     float lattice = max(majorLine, minorLine);
 
-    // Subtle concentric gravitational metric rings near massive wells
-    float wellNorm = smoothstep(0.35, 3.6, vWellDisp);
-    float waveGlow = uCollisionRipple * (0.45 + 0.55 * sin(r * 0.72 - uTime * 5.8)) * exp(-r * 0.032);
+    // Illuminate grid smoothly ONLY along steep gravity wells, wave crests & shockwaves
+    float wellNorm = smoothstep(0.55, 4.1, vWellDisp);
+    float waveGlow = uCollisionRipple * (0.45 + 0.55 * sin(r * 0.68 - uTime * 5.8)) * exp(-r * 0.026);
+    float baseAlpha = 0.011; // ~70% quieter in flat voids
+    float alpha = (baseAlpha + pow(wellNorm, 1.35) * 0.36 + waveGlow * 0.24 + vShockWave * 0.82) * lattice * edgeMask * uOpacity;
 
-    // Almost invisible in flat empty voids (~0.04), luminous strictly in gravity wells & waves!
-    float baseAlpha = 0.038;
-    float alpha = (baseAlpha + wellNorm * 0.42 + waveGlow * 0.28 + vShockWave * 0.85) * lattice * edgeMask * uOpacity;
+    // Velvety low-opacity procedural spiral / nebular gas continuum beneath the galaxies
+    float ang = atan(vXZ.y, vXZ.x);
+    float spinSign = (uBraneId > 0.5) ? -1.0 : 1.0;
+    float logR = log(max(r, 1.2));
+    vec2 swirlUv = vXZ * 0.068 + vec2(cos(ang + logR * 2.1 * spinSign), sin(ang + logR * 2.1 * spinSign)) * 0.35;
+    float nebBase = gFbm2(swirlUv + vec2(uTime * 0.012 * spinSign, -uTime * 0.008));
+    float nebDetail = gFbm2(vXZ * 0.145 - vec2(uBraneId * 3.1, uTime * 0.016));
+    float spiralRibbon = pow(0.5 + 0.5 * sin(ang * 3.0 - logR * 3.4 * spinSign + nebDetail * 2.8), 1.75);
+    float nebMask = (0.35 + 0.65 * spiralRibbon) * smoothstep(0.28, 0.82, nebBase) * smoothstep(49.0, 12.0, r) * edgeMask;
 
-    // Delicate membrane sheen inside deep wells so curvature reads in 3D silhouettes
-    float wellSheen = pow(wellNorm, 1.6) * 0.085 * edgeMask * uOpacity;
+    // Core warm glow beneath the grand central galaxy + translucent nebular sheen
+    float centralNeb = exp(-r * r * 0.0075);
+    vec3 nebTintA;
+    vec3 nebTintB;
+    if (uBraneId > 0.5) {
+      // Brane +1: deep cyan-violet
+      nebTintA = vec3(0.03, 0.14, 0.28);
+      nebTintB = vec3(0.11, 0.06, 0.26);
+    } else if (uBraneId < -0.5) {
+      // Brane -1: molten copper-crimson
+      nebTintA = vec3(0.24, 0.08, 0.02);
+      nebTintB = vec3(0.20, 0.03, 0.04);
+    } else {
+      // Brane 0: sapphire-cream-gold
+      nebTintA = vec3(0.03, 0.10, 0.26);
+      nebTintB = vec3(0.24, 0.17, 0.07);
+    }
+    vec3 nebCol = mix(nebTintA, nebTintB, smoothstep(0.32, 0.78, nebDetail) * 0.65 + centralNeb * 0.35);
+    vec3 phaseAltNeb = mix(vec3(0.02, 0.18, 0.18), vec3(0.18, 0.05, 0.22), centralNeb);
+    nebCol = mix(nebCol, phaseAltNeb, vPhaseMix * 0.72) * (nebMask * 0.28 + centralNeb * 0.16) * uOpacity;
+
+    // Circular gravitational vortex glow directly around each wormhole bridge mouth on this brane
+    vec3 mouthGlow = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec4 m = uMouths[i];
+      // Match bridge mouths belonging to this brane:
+      // Brane +1 gets upper (m.z > 0), Brane -1 gets lower (m.z < 0), Brane 0 gets all 4
+      bool attached = (uBraneId > 0.5 && m.z > 0.0) || (uBraneId < -0.5 && m.z < 0.0) || (abs(uBraneId) < 0.5);
+      if (attached) {
+        vec2 dv = vXZ - m.xy;
+        float md = length(dv);
+        float mr = m.w;
+        float swirl = 0.76 + 0.24 * sin(atan(dv.y, dv.x) * 5.0 - md * 1.4 - uTime * 2.2 * m.z);
+        float ring = exp(-pow((md - mr * 0.92) / (mr * 0.52), 2.0));
+        float innerCore = exp(-(md * md) / (mr * mr * 1.15));
+        vec3 mTint = (m.z > 0.0)
+          ? mix(vec3(0.32, 0.95, 1.35), vec3(1.25, 0.95, 0.45), uBraneId < 0.5 ? 0.48 : 0.15)
+          : mix(vec3(1.35, 0.62, 0.22), vec3(1.25, 0.92, 0.42), abs(uBraneId) < 0.5 ? 0.42 : 0.18);
+        mouthGlow += mTint * (ring * 0.34 * swirl + innerCore * 0.22) * uOpacity;
+      }
+    }
+
+    // Subtle membrane sheen strictly inside deep gravity wells
+    float wellSheen = pow(wellNorm, 1.75) * 0.065 * edgeMask * uOpacity;
 
     vec3 gridCol = mix(uGridColor, uAltGridColor, vPhaseMix);
-
-    // Blazing Ekpyrotic shockwave ring sweeping across the grid
-    vec3 shockCol = vec3(1.45, 1.25, 0.92);
-    vec3 finalCol = gridCol * (alpha * 1.35 + wellSheen) + shockCol * vShockWave * (0.18 + lattice * 0.65) * edgeMask;
+    vec3 shockCol = vec3(1.5, 1.28, 0.95);
+    vec3 finalCol = nebCol + mouthGlow + gridCol * (alpha * 1.35 + wellSheen) + shockCol * vShockWave * (0.18 + lattice * 0.65) * edgeMask;
 
     // Razor-sharp iridescent vertical Phase Split seam right on the metric sheet
     if (uRiftActive > 0.001) {
       float seam = exp(-pow(vRiftDist * 2.1, 2.0)) * uRiftActive * edgeMask;
-      finalCol += mix(vec3(0.85, 1.55, 2.0), vec3(1.85, 1.35, 0.72), 0.5 + 0.5 * sin(vXZ.y * 0.4 + uTime * 2.5)) * seam * 0.95;
+      finalCol += mix(vec3(0.85, 1.55, 2.0), vec3(1.85, 1.35, 0.72), 0.5 + 0.5 * sin(vXZ.y * 0.35 + uTime * 2.5)) * seam * 0.95;
       alpha = max(alpha, seam * 0.85);
     }
 
-    if (alpha <= 0.002 && length(finalCol) <= 0.002) discard;
-    gl_FragColor = vec4(finalCol, clamp(alpha + wellSheen, 0.0, 1.0));
+    float outAlpha = clamp(alpha + wellSheen + nebMask * 0.22 + length(mouthGlow) * 0.45, 0.0, 1.0);
+    if (outAlpha <= 0.002 && length(finalCol) <= 0.002) discard;
+    gl_FragColor = vec4(finalCol, outAlpha);
   }
 `;
 
@@ -483,21 +562,29 @@ export const FLUX_BRIDGE_FRAGMENT_SHADER = /* glsl */ `
     float fresnel = pow(1.0 - ndv, 2.35);
 
     // Vertically streaming incandescent gravitational flux filaments
-    float ang = vTheta * 9.0 + sin(vNormY * 3.8 + uTime * 0.55 + uSeed) * 1.15;
-    float strandA = pow(max(0.0, sin(ang + uTime * 0.65 * uFlowDir)), 8.0);
-    float strandB = pow(max(0.0, sin(vTheta * 15.0 - vNormY * 5.2 - uTime * 1.25 * uFlowDir + uSeed * 2.1)), 12.0);
+    float ang = vTheta * 8.0 + sin(vNormY * 3.6 + uTime * 0.55 + uSeed) * 1.25;
+    float strandA = pow(max(0.0, sin(ang + uTime * 0.68 * uFlowDir)), 9.0);
+    float strandB = pow(max(0.0, sin(vTheta * 14.0 - vNormY * 5.0 - uTime * 1.25 * uFlowDir + uSeed * 2.1)), 13.0);
     float pulseWave = 0.55 + 0.45 * sin(vNormY * 14.0 - uTime * 2.8 * uFlowDir + uSeed * 3.7);
-    float throatGlow = exp(-vNormY * vNormY * 5.0);
+    float throatGlow = exp(-vNormY * vNormY * 4.5);
 
-    // Soft mouth fade where the hyperboloid meets both brane gravity wells
-    float mouthFade = smoothstep(1.0, 0.72, abs(vNormY));
+    // Animated incandescent energy motes & bright vertical streaks travelling between realities
+    float moteTrackA = pow(max(0.0, sin(vTheta * 12.0 + uSeed * 3.1)), 16.0);
+    float moteRunA = pow(max(0.0, sin(vNormY * 19.0 - uTime * 3.6 * uFlowDir + vTheta * 3.0 + uSeed)), 18.0);
+    float moteTrackB = pow(max(0.0, sin(vTheta * 17.0 - uSeed * 4.3)), 18.0);
+    float moteRunB = pow(max(0.0, sin(vNormY * 24.0 + uTime * 2.9 * uFlowDir - vTheta * 2.0 + uSeed * 1.9)), 20.0);
+    float motes = moteTrackA * moteRunA * 1.45 + moteTrackB * moteRunB * 1.15;
+
+    // Deep smooth vertical fade to alpha=0 at top & bottom mouths (zero blunt strand tips!)
+    float mouthFade = smoothstep(1.0, 0.54, abs(vNormY));
+    mouthFade = mouthFade * mouthFade;
     vec3 baseTint = mix(uColorBottom, uColorTop, smoothstep(-0.85, 0.85, vNormY));
 
-    float energy = (fresnel * 0.72 + strandA * 0.48 * pulseWave + strandB * 0.65 + throatGlow * 0.28) * mouthFade;
-    vec3 col = mix(baseTint, vec3(1.55, 1.48, 1.28), throatGlow * 0.35 + strandB * 0.55) * energy;
+    float energy = (fresnel * 0.68 + strandA * 0.44 * pulseWave + strandB * 0.56 + throatGlow * 0.24 + motes * 0.85) * mouthFade;
+    vec3 col = mix(baseTint, vec3(1.65, 1.55, 1.32), throatGlow * 0.35 + strandB * 0.48 + clamp(motes, 0.0, 1.0) * 0.72) * energy;
 
-    // Fine rim edge highlight
-    col += baseTint * pow(1.0 - ndv, 4.2) * mouthFade * 1.1;
+    // Crisp rim edge highlight tapering cleanly to 0 at mouths
+    col += baseTint * pow(1.0 - ndv, 4.0) * mouthFade * 0.95;
 
     gl_FragColor = vec4(col * uOpacity, clamp(energy * uOpacity, 0.0, 1.0));
   }
