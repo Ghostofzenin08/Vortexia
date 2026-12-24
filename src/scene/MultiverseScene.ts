@@ -57,28 +57,32 @@ export interface MultiverseTelemetrySlice {
   eventMode: MultiverseEventMode;
 }
 
-const BRANE_Y_UPPER = 11.0;
+const BRANE_Y_UPPER = 11.4;
 const BRANE_Y_CENTER = 0.0;
-const BRANE_Y_LOWER = -11.0;
-const BRANE_RADIUS = 42.0;
+const BRANE_Y_LOWER = -11.4;
+const BRANE_RADIUS = 52.0;
 
-// Aligned anchor coordinates so vertical Einstein–Rosen bridges rise cleanly from massive cores
-const BRIDGE_ANCHORS: Array<{ x: number; z: number; upper: boolean; seed: number }> = [
-  { x: -10.5, z: -4.5, upper: true, seed: 1.1 },
-  { x: 11.8, z: -7.2, upper: true, seed: 2.7 },
-  { x: 6.2, z: 9.8, upper: false, seed: 4.3 },
-  { x: -14.2, z: 8.6, upper: false, seed: 5.9 },
+// Asymmetrically staggered upper & lower hourglass throats so they never stack like table legs
+const BRIDGE_ANCHORS: Array<{ x: number; z: number; upper: boolean; seed: number; mouthR: number }> = [
+  { x: -16.5, z: -7.2, upper: true, seed: 1.1, mouthR: 3.1 },
+  { x: 17.8, z: -10.4, upper: true, seed: 2.7, mouthR: 2.85 },
+  { x: 9.4, z: 13.8, upper: false, seed: 4.3, mouthR: 2.95 },
+  { x: -20.2, z: 12.6, upper: false, seed: 5.9, mouthR: 2.8 },
 ];
 
-// 6 shared Lorentzian gravity well descriptors passed to both stars and metric grid shaders
+// 6 shared Lorentzian gravity well descriptors aligned with staggered bridges & grand galaxies
 const GRAVITY_WELLS: THREE.Vector4[] = [
-  new THREE.Vector4(-10.5, -4.5, 11.5, 3.8),
-  new THREE.Vector4(11.8, -7.2, 10.8, 3.6),
-  new THREE.Vector4(6.2, 9.8, 10.2, 3.7),
-  new THREE.Vector4(-14.2, 8.6, 9.6, 3.6),
-  new THREE.Vector4(0.4, -0.8, 13.0, 4.4),
-  new THREE.Vector4(22.4, 5.4, 7.6, 3.4),
+  new THREE.Vector4(-16.5, -7.2, 12.2, 4.4),
+  new THREE.Vector4(17.8, -10.4, 11.4, 4.2),
+  new THREE.Vector4(9.4, 13.8, 11.0, 4.2),
+  new THREE.Vector4(-20.2, 12.6, 10.6, 4.1),
+  new THREE.Vector4(0.6, -1.2, 15.2, 5.6),
+  new THREE.Vector4(26.5, 9.2, 8.8, 4.0),
 ];
+
+const BRIDGE_MOUTHS: THREE.Vector4[] = BRIDGE_ANCHORS.map(
+  (a) => new THREE.Vector4(a.x, a.z, a.upper ? 1.0 : -1.0, a.mouthR)
+);
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / Math.max(edge1 - edge0, 1e-6), 0, 1);
@@ -134,101 +138,81 @@ function makeBridgeGeometry(radialSegs: number, heightSegs: number): THREE.Buffe
 }
 
 function getBraneGalaxyLayout(braneId: -1 | 0 | 1): GalaxyTemplate[] {
+  // Monumental ~3.5-4x richer Hubble-scale spiral & barred galaxies spanning each 52-unit brane
   const layout: GalaxyTemplate[] = [
-    // Primary central massive galaxy on each brane
+    // Sweeping central grand-design galaxy anchoring the heart of each reality
     {
-      cx: 0.4,
-      cz: -0.8,
-      radius: braneId === 0 ? 10.6 : braneId === -1 ? 9.8 : 9.4,
+      cx: 0.6,
+      cz: -1.2,
+      radius: braneId === 0 ? 23.5 : braneId === -1 ? 21.5 : 22.0,
       arms: braneId === 0 ? 4 : braneId === 1 ? 3 : 2,
       kind: braneId === -1 ? 'barred' : 'spiral',
-      tiltX: braneId === 0 ? 0.04 : braneId * -0.06,
-      tiltZ: braneId * 0.05,
-      spin: braneId === 1 ? -0.34 : 0.28,
-      massWeight: 1.35,
+      tiltX: braneId === 0 ? 0.03 : braneId * -0.05,
+      tiltZ: braneId * 0.04,
+      spin: braneId === 1 ? -0.28 : 0.24,
+      massWeight: 1.85,
     },
-    // 4 bridge-anchor massive galaxies aligned across all 3 branes
+    // Upper-bridge anchor galaxies (Brane 0 & +1 share exact mouth, Brane -1 staggered naturally)
     {
-      cx: -10.5,
-      cz: -4.5,
-      radius: 7.4,
-      arms: 3,
-      kind: 'spiral',
-      tiltX: 0.08,
-      tiltZ: -0.06,
-      spin: 0.36,
-      massWeight: 1.1,
-      isBridgeAnchor: true,
-    },
-    {
-      cx: 11.8,
-      cz: -7.2,
-      radius: 7.0,
-      arms: 2,
-      kind: 'barred',
-      tiltX: -0.05,
-      tiltZ: 0.09,
-      spin: -0.32,
-      massWeight: 1.05,
-      isBridgeAnchor: true,
-    },
-    {
-      cx: 6.2,
-      cz: 9.8,
-      radius: 6.8,
+      cx: braneId >= 0 ? -16.5 : -24.5,
+      cz: braneId >= 0 ? -7.2 : -15.5,
+      radius: braneId >= 0 ? 15.8 : 13.5,
       arms: 3,
       kind: 'spiral',
       tiltX: 0.06,
-      tiltZ: 0.05,
-      spin: 0.38,
-      massWeight: 1.0,
-      isBridgeAnchor: true,
+      tiltZ: -0.05,
+      spin: 0.31,
+      massWeight: 1.25,
+      isBridgeAnchor: braneId >= 0,
     },
     {
-      cx: -14.2,
-      cz: 8.6,
-      radius: 6.5,
+      cx: braneId >= 0 ? 17.8 : 26.2,
+      cz: braneId >= 0 ? -10.4 : -14.8,
+      radius: braneId >= 0 ? 15.2 : 12.8,
+      arms: 2,
+      kind: 'barred',
+      tiltX: -0.04,
+      tiltZ: 0.06,
+      spin: -0.28,
+      massWeight: 1.18,
+      isBridgeAnchor: braneId >= 0,
+    },
+    // Lower-bridge anchor galaxies (Brane 0 & -1 share exact mouth, Brane +1 staggered naturally)
+    {
+      cx: braneId <= 0 ? 9.4 : 21.5,
+      cz: braneId <= 0 ? 13.8 : 16.5,
+      radius: braneId <= 0 ? 15.4 : 13.2,
+      arms: 3,
+      kind: 'spiral',
+      tiltX: 0.05,
+      tiltZ: 0.04,
+      spin: 0.33,
+      massWeight: 1.20,
+      isBridgeAnchor: braneId <= 0,
+    },
+    {
+      cx: braneId <= 0 ? -20.2 : -27.4,
+      cz: braneId <= 0 ? 12.6 : 16.8,
+      radius: braneId <= 0 ? 14.4 : 12.2,
       arms: 2,
       kind: 'elliptical',
       tiltX: -0.04,
-      tiltZ: -0.05,
-      spin: -0.24,
-      massWeight: 0.95,
-      isBridgeAnchor: true,
+      tiltZ: -0.04,
+      spin: -0.22,
+      massWeight: 1.05,
+      isBridgeAnchor: braneId <= 0,
     },
-    // Outer companion galaxies for monumental edge-to-edge density
+    // Outer sweeping companion galaxy for edge-to-edge density
     {
-      cx: 22.4,
-      cz: 5.4,
-      radius: 7.2,
+      cx: 26.5 + braneId * 1.4,
+      cz: 9.2 - braneId * 2.2,
+      radius: 13.8,
       arms: 3,
       kind: 'spiral',
-      tiltX: 0.09,
-      tiltZ: -0.08,
-      spin: 0.31,
-      massWeight: 0.9,
-    },
-    {
-      cx: -23.8 + braneId * 2.1,
-      cz: -11.4 + braneId * 1.4,
-      radius: 6.1,
-      arms: 2,
-      kind: 'spiral',
-      tiltX: -0.07,
-      tiltZ: 0.06,
-      spin: -0.37,
-      massWeight: 0.72,
-    },
-    {
-      cx: 18.2 - braneId * 1.8,
-      cz: -21.2 + braneId * 1.1,
-      radius: 5.4,
-      arms: 2,
-      kind: 'elliptical',
-      tiltX: 0.05,
-      tiltZ: 0.04,
-      spin: 0.29,
-      massWeight: 0.65,
+      tiltX: 0.07,
+      tiltZ: -0.06,
+      spin: 0.27,
+      massWeight: 0.95,
     },
   ];
   return layout;
@@ -350,6 +334,7 @@ export class MultiverseScene {
   };
 
   private readonly sharedWells: THREE.Vector4[] = GRAVITY_WELLS.map((v) => v.clone());
+  private readonly sharedMouths: THREE.Vector4[] = BRIDGE_MOUTHS.map((v) => v.clone());
   private readonly onAudioEvent: (ev: MultiverseAudioEvent) => void;
 
   constructor(
@@ -462,6 +447,7 @@ export class MultiverseScene {
           uGridColor: { value: new THREE.Vector3(...srgbToLinearColor(def.color)) },
           uAltGridColor: { value: new THREE.Vector3(...srgbToLinearColor(def.altColor)) },
           uWells: { value: this.sharedWells },
+          uMouths: { value: this.sharedMouths },
           uCollisionRipple: { value: 0 },
           uCollisionTime: { value: 0 },
           uShockwaveRadius: { value: 0 },
@@ -499,10 +485,10 @@ export class MultiverseScene {
         fragmentShader: FLUX_BRIDGE_FRAGMENT_SHADER,
         uniforms: {
           uTime: { value: 0 },
-          uBottomY: { value: anchor.upper ? BRANE_Y_CENTER - 0.8 : BRANE_Y_LOWER - 0.8 },
-          uTopY: { value: anchor.upper ? BRANE_Y_UPPER - 0.4 : BRANE_Y_CENTER - 0.6 },
-          uMinRadius: { value: anchor.upper ? 1.15 : 1.05 },
-          uFlareK: { value: 1.72 },
+          uBottomY: { value: anchor.upper ? BRANE_Y_CENTER - 0.85 : BRANE_Y_LOWER - 0.85 },
+          uTopY: { value: anchor.upper ? BRANE_Y_UPPER - 0.35 : BRANE_Y_CENTER - 0.65 },
+          uMinRadius: { value: anchor.upper ? 1.05 : 0.98 },
+          uFlareK: { value: 1.86 },
           uColorBottom: { value: new THREE.Vector3(...bottomCol) },
           uColorTop: { value: new THREE.Vector3(...topCol) },
           uOpacity: { value: 1.0 },
@@ -554,7 +540,7 @@ export class MultiverseScene {
     this.group.add(this.shockwaveRing);
 
     // 6. Razor-Sharp Vertical Chromatic Phase Split Dimensional Rift Plane
-    const riftGeo = new THREE.PlaneGeometry(92, 34, 1, 1);
+    const riftGeo = new THREE.PlaneGeometry(108, 36, 1, 1);
     riftGeo.rotateY(Math.PI / 2); // spans Z and Y at fixed X
     this.phaseRiftMat = new THREE.ShaderMaterial({
       vertexShader: PHASE_RIFT_VERTEX_SHADER,
@@ -597,6 +583,7 @@ export class MultiverseScene {
           uEchoTint: { value: new THREE.Vector3(...srgbToLinearColor(spec.tint)) },
           uEchoOpacity: { value: 0 },
           uWells: { value: this.sharedWells },
+          uMouths: { value: this.sharedMouths },
           uCollisionRipple: { value: 0 },
           uCollisionTime: { value: 0 },
           uShockwaveRadius: { value: 0 },
@@ -702,7 +689,7 @@ export class MultiverseScene {
       const galaxyStarBudget = Math.floor(perBraneCount * 0.80);
       const fieldStarBudget = perBraneCount - galaxyStarBudget;
 
-      // 1. Rich miniature spiral / barred / elliptical galaxies
+    // 1. Rich miniature spiral / barred / elliptical galaxies
       let assigned = 0;
       for (let gIdx = 0; gIdx < galaxies.length; gIdx++) {
         const g = galaxies[gIdx]!;
@@ -717,8 +704,22 @@ export class MultiverseScene {
         const ctZ = Math.cos(g.tiltZ);
         const stZ = Math.sin(g.tiltZ);
 
+        // Pre-seed distinct H-II star-forming knot clusters along spiral arms
+        const knotCount = g.kind === 'elliptical' ? 0 : g.arms * 4;
+        const knotX = new Float32Array(knotCount);
+        const knotZ = new Float32Array(knotCount);
+        for (let k = 0; k < knotCount; k++) {
+          const ka = k % g.arms;
+          const kf = rng.range(0.24, 0.86);
+          const kr = (0.09 + 0.91 * kf) * g.radius;
+          const kAng = (ka / g.arms) * Math.PI * 2 + kf * (g.kind === 'barred' ? 3.25 : 4.55) + rng.range(-0.14, 0.14);
+          knotX[k] = Math.cos(kAng) * kr;
+          knotZ[k] = Math.sin(kAng) * kr;
+        }
+
         for (let i = 0; i < count; i++) {
-          const isBulge = i < count * 0.22;
+          const isBulge = i < count * 0.24;
+          const isClusteredKnot = !isBulge && knotCount > 0 && rng.next() < 0.095;
           let lx = 0;
           let ly = 0;
           let lz = 0;
@@ -726,34 +727,43 @@ export class MultiverseScene {
           let isKnot = false;
 
           if (isBulge) {
-            const br = g.radius * 0.22 * Math.pow(rng.next(), 1.45);
+            const br = g.radius * 0.20 * Math.pow(rng.next(), 1.6);
             const th = rng.range(0, Math.PI * 2);
             const phi = Math.acos(rng.range(-1, 1));
             lx = br * Math.sin(phi) * Math.cos(th);
-            ly = br * Math.cos(phi) * 0.42;
+            ly = br * Math.cos(phi) * 0.36;
             lz = br * Math.sin(phi) * Math.sin(th);
             radNorm = br / g.radius;
+          } else if (isClusteredKnot) {
+            const kIdx = Math.floor(rng.next() * knotCount);
+            const krScatter = g.radius * rng.range(0.008, 0.036);
+            const kTh = rng.range(0, Math.PI * 2);
+            lx = knotX[kIdx]! + Math.cos(kTh) * krScatter;
+            lz = knotZ[kIdx]! + Math.sin(kTh) * krScatter;
+            ly = rng.range(-0.18, 0.18);
+            radNorm = Math.hypot(lx, lz) / g.radius;
+            isKnot = true;
           } else if (g.kind === 'elliptical') {
-            const r = g.radius * Math.pow(rng.next(), 1.25);
+            const r = g.radius * Math.pow(rng.next(), 1.32);
             const th = rng.range(0, Math.PI * 2);
             lx = r * Math.cos(th);
             lz = r * Math.sin(th) * 0.68;
-            ly = rng.range(-1, 1) * (0.65 * (1 - (r / g.radius) * 0.72));
+            ly = rng.range(-1, 1) * (0.72 * (1 - (r / g.radius) * 0.72));
             radNorm = r / g.radius;
           } else {
             const armIdx = i % g.arms;
-            const rFrac = Math.pow(rng.next(), 0.78);
-            const r = (0.09 + 0.91 * rFrac) * g.radius;
+            const rFrac = Math.pow(rng.next(), 0.74);
+            const r = (0.08 + 0.92 * rFrac) * g.radius;
             const baseArm = (armIdx / g.arms) * Math.PI * 2;
-            const twist = rFrac * (g.kind === 'barred' ? 3.15 : 4.25);
-            const spread = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.26 * (0.35 + rFrac * 0.85);
+            const twist = rFrac * (g.kind === 'barred' ? 3.25 : 4.55);
+            const spread = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.21 * (0.30 + rFrac * 0.92);
             const angle = baseArm + twist + spread;
 
             lx = Math.cos(angle) * r;
             lz = Math.sin(angle) * r;
-            ly = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.16 * (1 - rFrac * 0.45);
+            ly = (rng.range(-1, 1) + rng.range(-1, 1)) * 0.18 * (1 - rFrac * 0.42);
             radNorm = rFrac;
-            isKnot = rFrac > 0.24 && rFrac < 0.86 && rng.next() < 0.085;
+            isKnot = rFrac > 0.26 && rFrac < 0.88 && rng.next() < 0.045;
           }
 
           // Apply subtle micro-disk tilt
@@ -764,15 +774,15 @@ export class MultiverseScene {
 
           const col = sampleBranePalette(bId, radNorm, isKnot, rng);
           const bright = isBulge
-            ? rng.range(0.95, 1.55)
+            ? rng.range(1.15, 1.85)
             : isKnot
-              ? rng.range(1.15, 1.85)
-              : rng.range(0.55, 1.25);
+              ? rng.range(1.25, 1.95)
+              : rng.range(0.58, 1.32);
           const sz = isBulge
-            ? rng.range(1.25, 2.55)
+            ? rng.range(1.25, 2.45)
             : isKnot
-              ? rng.range(1.65, 2.8)
-              : rng.range(0.9, 2.05);
+              ? rng.range(1.55, 2.65)
+              : rng.range(0.85, 1.95);
 
           galaxyCenter[cursor * 3] = g.cx;
           galaxyCenter[cursor * 3 + 1] = 0;
@@ -812,17 +822,17 @@ export class MultiverseScene {
         let fx = 0;
         let fy = 0;
         let fz = 0;
-        if (i < fieldStarBudget * 0.45) {
-          // Filament stream between two galaxies on the same brane
+        if (i < fieldStarBudget * 0.62) {
+          // Luminous cosmic-web star filaments linking neighboring galaxies across the brane
           const ga = galaxies[i % galaxies.length]!;
           const gb = galaxies[(i + 1 + (i % 3)) % galaxies.length]!;
           const t = rng.next();
-          const scatter = 1.6 + Math.sin(t * Math.PI) * 2.4;
+          const scatter = 1.1 + Math.sin(t * Math.PI) * 2.1;
           fx = ga.cx + (gb.cx - ga.cx) * t + rng.range(-scatter, scatter);
           fz = ga.cz + (gb.cz - ga.cz) * t + rng.range(-scatter, scatter);
-          fy = rng.range(-0.45, 0.45);
+          fy = rng.range(-0.35, 0.35);
         } else {
-          // Uniform disc scatter across radius 41
+          // Uniform disc scatter across wider radius 51
           const r = BRANE_RADIUS * 0.96 * Math.sqrt(rng.next());
           const th = rng.range(0, Math.PI * 2);
           fx = Math.cos(th) * r;
