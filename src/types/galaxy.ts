@@ -64,22 +64,19 @@ export type CosmosScenarioId =
   | 'tde'
   | 'multiverse';
 
-export type MultiverseEventMode = 'idle' | 'colliding' | 'splitting' | 'inside';
-
-export interface MultiverseHoverInfo {
-  id: string;
-  symbol: string;
-  name: string;
-  constantsLabel: string;
-  xPct: number;
-  yPct: number;
-}
+export type MultiverseEventMode =
+  | 'idle'
+  | 'between-branes'
+  | 'colliding'
+  | 'fracturing'
+  | 'phase-split';
 
 export type MultiverseAudioEvent =
+  | { type: 'between-branes'; entering: boolean }
+  | { type: 'collision-approach' }
   | { type: 'collision-impact' }
-  | { type: 'breach-in'; pitchFactor: number }
-  | { type: 'breach-out' }
-  | { type: 'quantum-split' };
+  | { type: 'timeline-fracture' }
+  | { type: 'phase-split' };
 
 export type BhMergerPhaseId = 'inspiral' | 'coalescence' | 'ringdown';
 
