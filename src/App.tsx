@@ -50,7 +50,6 @@ import type {
   GalaxyConfig,
   MergerPhaseId,
   MultiverseAudioEvent,
-  MultiverseHoverInfo,
   ProjectedLandmark,
   QualityTier,
   RecordAspectRatio,
@@ -105,10 +104,10 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   voidGalaxyCount: 140,
   tdePhase: 'approach',
   tdeStretchRatio: 1.0,
-  multiverseBubbleCount: 8,
+  multiverseBubbleCount: 3,
   multiverseInsideId: null,
   multiverseInsideName: null,
-  multiverseConstantsLabel: 'de Sitter Vacuum · Eternal Inflation',
+  multiverseConstantsLabel: '5D Bulk',
   multiverseEvent: 'idle',
   rogueCount: 0,
   contextLost: false,
@@ -238,18 +237,14 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
           ) : (
             <>
               <span>
-                <strong>{telemetry.multiverseBubbleCount}</strong> Pocket Universes
+                <strong>{telemetry.multiverseBubbleCount}</strong> Parallel Branes
               </span>
               <span className="telemetry-secondary">
-                {telemetry.multiverseInsideName
-                  ? `Inside ${telemetry.multiverseInsideName.split('·')[0]?.trim()}`
-                  : 'Quantum Bulk'}
+                <strong>{formatParticleCount(telemetry.starParticles)}</strong> Galaxies/Stars
               </span>
-              {telemetry.multiverseInsideId && (
-                <span className="telemetry-secondary telemetry-dim">
-                  {telemetry.multiverseConstantsLabel}
-                </span>
-              )}
+              <span className="telemetry-secondary telemetry-dim">
+                {telemetry.multiverseConstantsLabel}
+              </span>
             </>
           )}
         </div>
@@ -427,8 +422,11 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
       | 'void-web'
       | 'void-in'
       | 'tde'
-      | 'multiverse-bulk'
-      | 'multiverse-in'
+      | 'multiverse-idle'
+      | 'multiverse-between-branes'
+      | 'multiverse-colliding'
+      | 'multiverse-fracturing'
+      | 'multiverse-phase-split'
       | 'split'
       | 'jwst'
       | null = null;
@@ -501,27 +499,33 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
                   body: 'A self-bound star plunges toward the Paczyński–Wiita event horizon before tidal forces tear it apart.',
                 };
       } else {
-        const inside = Boolean(telemetry.multiverseInsideId);
-        momentKey = inside ? 'multiverse-in' : 'multiverse-bulk';
-        caption = inside
-          ? {
-              title: `${telemetry.multiverseInsideName ?? 'Pocket Universe'}`,
-              body: `${telemetry.multiverseConstantsLabel} — Ghostly neighboring parallel universes shimmer beyond the cosmic horizon.`,
-            }
-          : telemetry.multiverseEvent === 'colliding'
+        const mv = telemetry.multiverseEvent;
+        momentKey = `multiverse-${mv}`;
+        caption =
+          mv === 'between-branes'
             ? {
-                title: 'Coleman–De Luccia Phase Collision',
-                body: 'Two pocket-universe membranes intersect in a blazing phase-transition seam, imprinting a lasting CMB Cosmic Bruise.',
+                title: 'Between Branes · 5D Hyperspace Corridor',
+                body: 'Above stretches the cyan-violet antimatter reality; below glows our sapphire-gold galaxy ocean linked by hourglass flux bridges.',
               }
-            : telemetry.multiverseEvent === 'splitting'
+            : mv === 'colliding'
               ? {
-                  title: 'Everett Many-Worlds Decoherence',
-                  body: 'Wavefunction branching elongates spacetime and snaps the decoherence bridge into two independent universes.',
+                  title: 'Ekpyrotic Big Bang Collision',
+                  body: 'Upper & central branes converge across the 5th dimension, igniting an expanding shockwave ring and newborn HDR stars.',
                 }
-              : {
-                  title: `Eternal Inflation Bulk · ${telemetry.multiverseBubbleCount} Pocket Universes`,
-                  body: 'Click any luminous bubble to breach its horizon, trigger a phase collision, or run a Quantum Split.',
-                };
+              : mv === 'fracturing'
+                ? {
+                    title: 'Timeline Fracture · Everett Decoherence',
+                    body: 'Brane 0 branches into 4 diverging quantum probability echoes linked by fading golden coherence filaments.',
+                  }
+                : mv === 'phase-split'
+                  ? {
+                      title: 'Phase Split · Dimensional Rift Crosscut',
+                      body: 'Left side shows our physics (G 1.0×); right side shifts gravity-well depth, spin velocity & spectrum into an alternate reality.',
+                    }
+                  : {
+                      title: '5D M-Theory Parallel Branes',
+                      body: 'Three stacked universe membranes connected by Einstein–Rosen gravitational flux bridges. Try Between Branes or Collide Branes.',
+                    };
       }
     } else if (mode === 'merger') {
       momentKey = 'merger';
@@ -706,12 +710,6 @@ export function App(): React.ReactElement {
   const [labelsEnabled, setLabelsEnabled] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [selectedLandmarkId, setSelectedLandmarkId] = useState<string | null>(null);
-  const [multiverseHover, setMultiverseHover] = useState<MultiverseHoverInfo | null>(null);
-  const [multiverseInside, setMultiverseInside] = useState<{
-    id: string;
-    name: string;
-    constants: string;
-  } | null>(null);
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [splitPosition, setSplitPosition] = useState(0.5);
   const [labOpen, setLabOpen] = useState(false);
@@ -825,15 +823,6 @@ export function App(): React.ReactElement {
           setContextLost((prev) =>
             prev === nextTelemetry.contextLost ? prev : nextTelemetry.contextLost
           );
-          setMultiverseInside((prev) => {
-            if (!nextTelemetry.multiverseInsideId) return prev ? null : prev;
-            if (prev && prev.id === nextTelemetry.multiverseInsideId) return prev;
-            return {
-              id: nextTelemetry.multiverseInsideId,
-              name: nextTelemetry.multiverseInsideName ?? 'Pocket Universe',
-              constants: nextTelemetry.multiverseConstantsLabel,
-            };
-          });
           telemetryListenersRef.current.forEach((listener) => listener());
         },
         onAudioTick: (nextTelemetry: SimTelemetry) => {
@@ -843,31 +832,19 @@ export function App(): React.ReactElement {
           latestLandmarksRef.current = nextLandmarks;
           landmarkListenersRef.current.forEach((listener) => listener());
         },
-        onMultiverseHover: (nextHover: MultiverseHoverInfo | null) => {
-          setMultiverseHover((prev) => {
-            if (!nextHover) return prev ? null : prev;
-            if (
-              prev &&
-              prev.id === nextHover.id &&
-              Math.abs(prev.xPct - nextHover.xPct) < 0.4 &&
-              Math.abs(prev.yPct - nextHover.yPct) < 0.4
-            ) {
-              return prev;
-            }
-            return nextHover;
-          });
-        },
         onMultiverseEvent: (ev: MultiverseAudioEvent) => {
           const audio = spaceAudioRef.current;
           if (!audio) return;
-          if (ev.type === 'collision-impact') {
-            audio.playBubbleCollision();
-          } else if (ev.type === 'breach-in') {
-            audio.playHorizonBreach(true, ev.pitchFactor);
-          } else if (ev.type === 'breach-out') {
-            audio.playHorizonBreach(false, 1.0);
-          } else if (ev.type === 'quantum-split') {
-            audio.playQuantumSplit();
+          if (ev.type === 'between-branes') {
+            audio.playBetweenBranesSwoop(ev.entering);
+          } else if (ev.type === 'collision-approach') {
+            audio.playBraneCollisionApproach();
+          } else if (ev.type === 'collision-impact') {
+            audio.playBraneCollisionImpact();
+          } else if (ev.type === 'timeline-fracture') {
+            audio.playTimelineFracture();
+          } else if (ev.type === 'phase-split') {
+            audio.playPhaseSplitSweep();
           }
         },
         onError: setWebglError,
@@ -1038,19 +1015,24 @@ export function App(): React.ReactElement {
     engineRef.current?.restartTdeSimulation(jumpToTear);
   }, []);
 
+  const handleBetweenBranes = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.toggleMultiverseBetweenBranes();
+  }, [dismissFirstVisitHint]);
+
   const handleCollideMultiverse = useCallback(() => {
     dismissFirstVisitHint();
     engineRef.current?.triggerMultiverseCollision();
   }, [dismissFirstVisitHint]);
 
-  const handleSplitMultiverse = useCallback(() => {
+  const handleFractureMultiverse = useCallback(() => {
     dismissFirstVisitHint();
-    engineRef.current?.triggerMultiverseSplit();
+    engineRef.current?.triggerMultiverseFracture();
   }, [dismissFirstVisitHint]);
 
-  const handleToggleMultiverseDive = useCallback(() => {
+  const handleTogglePhaseSplit = useCallback(() => {
     dismissFirstVisitHint();
-    engineRef.current?.toggleMultiverseDive(null);
+    engineRef.current?.toggleMultiversePhaseSplit();
   }, [dismissFirstVisitHint]);
 
   const handleResetMultiverse = useCallback(() => {
@@ -1145,7 +1127,7 @@ export function App(): React.ReactElement {
       } else if (cosmosScenario === 'cosmic-void') {
         engineRef.current?.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
       } else if (cosmosScenario === 'multiverse') {
-        engineRef.current?.flyTo([2.4, 7.6, 30.5], [0, 0, 0], 1050);
+        engineRef.current?.flyTo([4.0, 14.8, 56.5], [0, 0, 0], 1050);
       } else {
         engineRef.current?.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
       }
@@ -1701,56 +1683,6 @@ export function App(): React.ReactElement {
           />
         )}
 
-        {mode === 'cosmos' &&
-          cosmosScenario === 'multiverse' &&
-          multiverseHover &&
-          !multiverseInside &&
-          !hudHidden &&
-          !isRecording &&
-          !cinemaMode &&
-          !labOpen && (
-            <div
-              className="multiverse-reticle"
-              style={{
-                left: `${multiverseHover.xPct}%`,
-                top: `${multiverseHover.yPct}%`,
-              }}
-              aria-hidden="true"
-            >
-              <span className="multiverse-reticle-title">
-                UNIVERSE {multiverseHover.symbol} · {multiverseHover.name.toUpperCase()}
-              </span>
-              <span className="multiverse-reticle-meta">
-                {multiverseHover.constantsLabel} · CLICK TO BREACH HORIZON
-              </span>
-            </div>
-          )}
-
-        {mode === 'cosmos' &&
-          cosmosScenario === 'multiverse' &&
-          multiverseInside &&
-          !hudHidden &&
-          !isRecording &&
-          !cinemaMode && (
-            <div className="multiverse-interior-card hud-interactive">
-              <div className="multiverse-interior-head">
-                <span className="multiverse-interior-title">
-                  {multiverseInside.name.toUpperCase()}
-                </span>
-                <button
-                  type="button"
-                  className="dock-btn active"
-                  onClick={handleToggleMultiverseDive}
-                >
-                  Exit to Bulk
-                </button>
-              </div>
-              <div className="multiverse-interior-consts">
-                {multiverseInside.constants}
-              </div>
-            </div>
-          )}
-
         {/* Minimal Corner Top Bar */}
         {!cinemaMode && (
         <div className="hud-topbar hud-idle-fade">
@@ -1916,9 +1848,10 @@ export function App(): React.ReactElement {
             onRestartBhMerger={handleRestartBhMerger}
             onToggleVoidFlight={handleToggleVoidFlight}
             onRestartTde={handleRestartTde}
+            onBetweenBranes={handleBetweenBranes}
             onCollideMultiverse={handleCollideMultiverse}
-            onSplitMultiverse={handleSplitMultiverse}
-            onToggleMultiverseDive={handleToggleMultiverseDive}
+            onFractureMultiverse={handleFractureMultiverse}
+            onTogglePhaseSplit={handleTogglePhaseSplit}
             onResetMultiverse={handleResetMultiverse}
             onSetAutoQuality={handleSetAutoQuality}
             onSelectQualityTier={handleSelectQualityTier}
@@ -2119,30 +2052,37 @@ export function App(): React.ReactElement {
                     <button
                       type="button"
                       className="dock-btn"
+                      onClick={handleBetweenBranes}
+                    >
+                      Between Branes
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
                       onClick={handleCollideMultiverse}
                     >
-                      Collide Bubbles
+                      Collide Branes
                     </button>
                     <button
                       type="button"
                       className="dock-btn"
-                      onClick={handleSplitMultiverse}
+                      onClick={handleFractureMultiverse}
                     >
-                      Quantum Split
+                      Timeline Fracture
                     </button>
                     <button
                       type="button"
                       className="dock-btn"
-                      onClick={handleToggleMultiverseDive}
+                      onClick={handleTogglePhaseSplit}
                     >
-                      {multiverseInside ? 'Exit to Bulk' : 'Dive In'}
+                      Phase Split
                     </button>
                     <button
                       type="button"
                       className="dock-btn"
                       onClick={handleResetMultiverse}
                     >
-                      Reset Multiverse
+                      Reset
                     </button>
                   </>
                 )}
