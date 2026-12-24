@@ -128,6 +128,11 @@ describe('Cosmos Phenomena Physics & URL Serialization', () => {
       voidGalaxyCount: 140,
       tdePhase: 'approach' as const,
       tdeStretchRatio: 1.0,
+      multiverseBubbleCount: 8,
+      multiverseInsideId: null,
+      multiverseInsideName: null,
+      multiverseConstantsLabel: 'de Sitter Vacuum · Eternal Inflation',
+      multiverseEvent: 'idle' as const,
       rogueCount: 0,
       contextLost: false,
     };
