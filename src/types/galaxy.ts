@@ -10,6 +10,10 @@ export type QualityTier = 'eco' | 'balanced' | 'performance' | 'ultra' | 'extrem
 
 export type MergerPhaseId = 'approach' | 'pericenter' | 'tidal-tails' | 'coalescence';
 
+export type RogueBodyKind = 'black-hole' | 'rogue-star';
+
+export type SandboxToolId = 'black-hole' | 'rogue-star' | 'galaxy';
+
 export interface GalaxyConfig {
   presetId: string;
   morphology: GalaxyMorphology;
@@ -134,6 +138,11 @@ export interface SimTelemetry {
   multiverseConstantsLabel: string;
   multiverseEvent: MultiverseEventMode;
   rogueCount: number;
+  timeScale: number;
+  sandboxGalaxyCount: number;
+  sandboxHistoryMinMyr: number;
+  sandboxHistoryMaxMyr: number;
+  sandboxCanRewind: boolean;
   contextLost: boolean;
 }
 
