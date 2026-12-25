@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Code2, Globe, X } from 'lucide-react';
+import { ArrowUpRight, Code2, Globe, Play, X } from 'lucide-react';
 import type { AboutBackdropPreset } from '../engine/VortexiaEngine';
 
 interface GitHubProfile {
@@ -73,6 +73,7 @@ interface AboutOverlayProps {
   backdrop: AboutBackdropPreset;
   onSelectBackdrop: (preset: AboutBackdropPreset) => void;
   onClose: () => void;
+  onReplayIntro: () => void;
   onParallaxMove: (nx: number, ny: number) => void;
 }
 
@@ -80,6 +81,7 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
   backdrop,
   onSelectBackdrop,
   onClose,
+  onReplayIntro,
   onParallaxMove,
 }) => {
   const [profile, setProfile] = useState<GitHubProfile>(
@@ -331,7 +333,18 @@ export const AboutOverlay: React.FC<AboutOverlayProps> = ({
         </div>
 
         <footer className="about-footer about-reveal" style={{ animationDelay: '420ms' }}>
-          Real-time GPU astrophysics &amp; procedural Web Audio — zero pre-rendered video.
+          <span>
+            Real-time GPU astrophysics &amp; procedural Web Audio — zero pre-rendered video.
+          </span>
+          <button
+            type="button"
+            className="about-replay-btn"
+            onClick={onReplayIntro}
+            title="Replay the OLDEST DREAM 08 opening sequence"
+          >
+            <Play size={10} />
+            <span>Replay Intro</span>
+          </button>
         </footer>
       </main>
 
