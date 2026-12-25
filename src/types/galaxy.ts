@@ -62,7 +62,18 @@ export type CosmosScenarioId =
   | 'bh-merger'
   | 'cosmic-void'
   | 'tde'
+  | 'supernova'
   | 'multiverse';
+
+export type SupernovaPhaseId =
+  | 'red-supergiant'
+  | 'core-collapse'
+  | 'nebula-expansion'
+  | 'pulsar-remnant';
+
+export type SupernovaAudioEvent =
+  | { type: 'implosion' }
+  | { type: 'detonation' };
 
 export type MultiverseEventMode =
   | 'idle'
@@ -112,6 +123,11 @@ export interface SimTelemetry {
   voidGalaxyCount: number;
   tdePhase: TdePhaseId;
   tdeStretchRatio: number;
+  supernovaPhase: SupernovaPhaseId;
+  supernovaShockRadiusPc: number;
+  supernovaExpansionKms: number;
+  supernovaPulsarHz: number;
+  supernovaPulsarPower: number;
   multiverseBubbleCount: number;
   multiverseInsideId: string | null;
   multiverseInsideName: string | null;
