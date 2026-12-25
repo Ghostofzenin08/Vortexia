@@ -38,7 +38,7 @@ import { IntroSequence } from './components/IntroSequence';
 import { LigoStrainHud } from './components/LigoStrainHud';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine, type AboutBackdropPreset } from './engine/VortexiaEngine';
-import type { MergerScenarioId } from './physics/nbodySolver';
+import { MAX_SANDBOX_CORES, type MergerScenarioId } from './physics/nbodySolver';
 import {
   GALAXY_PRESETS,
   getPresetById,
@@ -55,6 +55,7 @@ import type {
   ProjectedLandmark,
   QualityTier,
   RecordAspectRatio,
+  SandboxToolId,
   SimTelemetry,
   SimulationMode,
   SupernovaAudioEvent,
@@ -125,8 +126,15 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   multiverseConstantsLabel: '5D Bulk',
   multiverseEvent: 'idle',
   rogueCount: 0,
+  timeScale: 1.0,
+  sandboxGalaxyCount: 2,
+  sandboxHistoryMinMyr: 0,
+  sandboxHistoryMaxMyr: 0,
+  sandboxCanRewind: false,
   contextLost: false,
 };
+
+const TIME_SCALE_STEPS = [-2, -1, -0.5, 0, 0.5, 1, 2, 4] as const;
 
 const POSTCARD_STAMP_STORAGE_KEY = 'vortexia_postcard_stamp';
 
@@ -205,6 +213,77 @@ function formatParticleCount(n: number): string {
   if (n >= 1000) return `${Math.round(n / 1000)}K`;
   return String(n);
 }
+
+interface TimeScrubberBarProps {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => SimTelemetry;
+  timeScale: number;
+  onSetTimeScale: (scale: number) => void;
+  onScrubMyr: (targetMyr: number) => void;
+}
+
+const TimeScrubberBar: React.FC<TimeScrubberBarProps> = React.memo(
+  ({ subscribe, getSnapshot, timeScale, onSetTimeScale, onScrubMyr }) => {
+    const telemetry = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const minMyr = telemetry.sandboxHistoryMinMyr;
+    const maxMyr = Math.max(telemetry.sandboxHistoryMaxMyr, minMyr + 0.1);
+    const curMyr = Math.max(minMyr, Math.min(maxMyr, telemetry.simTimeMyr));
+    const speedPresets = [-2, -1, 0, 1, 2, 4];
+
+    return (
+      <div
+        className="time-scrubber-bar hud-interactive"
+        role="group"
+        aria-label="Sandbox Time Reversal and Speed Scrubber"
+      >
+        <div className="time-speed-group">
+          {speedPresets.map((speed) => {
+            const isActive = Math.abs(timeScale - speed) < 0.06;
+            const toneClass = speed < 0 ? 'reverse' : speed === 0 ? 'frozen' : '';
+            return (
+              <button
+                key={speed}
+                type="button"
+                className={`time-speed-btn ${isActive ? `active ${toneClass}` : ''}`}
+                onClick={() => onSetTimeScale(speed)}
+                title={
+                  speed < 0
+                    ? `Reverse ${speed}×`
+                    : speed === 0
+                      ? 'Bullet-Time Freeze (Space)'
+                      : `Play ${speed}×`
+                }
+              >
+                {speed === 0 ? '0×' : `${speed > 0 ? '+' : ''}${speed}×`}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="time-scrubber-track">
+          <input
+            type="range"
+            className="time-range-slider"
+            aria-label="Scrub collision timeline"
+            min={minMyr}
+            max={maxMyr}
+            step={0.1}
+            value={curMyr}
+            disabled={!telemetry.sandboxCanRewind}
+            onChange={(e) => onScrubMyr(parseFloat(e.target.value))}
+          />
+        </div>
+
+        <div className="time-scrubber-meta">
+          <strong>{`T +${telemetry.simTimeMyr.toFixed(1)}`}</strong> Myr ·{' '}
+          <strong>{telemetry.sandboxGalaxyCount}</strong>{' '}
+          {telemetry.sandboxGalaxyCount === 1 ? 'gal' : 'gals'}
+          {telemetry.rogueCount > 0 ? ` · ${telemetry.rogueCount} rogue` : ''}
+        </div>
+      </div>
+    );
+  }
+);
 
 interface TelemetryReadoutProps {
   subscribe: (listener: () => void) => () => void;
@@ -790,6 +869,8 @@ export function App(): React.ReactElement {
   const getLandmarksSnapshot = useCallback(() => latestLandmarksRef.current, []);
 
   const [paused, setPaused] = useState(false);
+  const [timeScale, setTimeScale] = useState(1.0);
+  const lastNonZeroTimeScaleRef = useRef(1.0);
   const [postcardStampEnabled, setPostcardStampEnabled] = useState<boolean>(
     readInitialPostcardStampState
   );
@@ -817,7 +898,8 @@ export function App(): React.ReactElement {
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
   const idleTimerRef = useRef<number | null>(null);
   const [showFirstVisitHint, setShowFirstVisitHint] = useState<boolean>(readInitialHintState);
-  const [rogueArmed, setRogueArmed] = useState(false);
+  const [sandboxTool, setSandboxTool] = useState<SandboxToolId | null>(null);
+  const rogueArmed = sandboxTool !== null;
   const [activeRail, setActiveRail] = useState<DirectorRailId | null>(null);
   const [aspectRatio, setAspectRatio] = useState<RecordAspectRatio>('native');
   const [isRecording, setIsRecording] = useState(false);
@@ -979,9 +1061,20 @@ export function App(): React.ReactElement {
             void stopRecordingCleanly();
           }
         },
-        onRogueLaunched: (count: number) => {
-          setRogueArmed(false);
-          showToast(`Rogue Plummer black hole #${count} injected`);
+        onRogueLaunched: () => {
+          // Handled with tool-specific details in onSandboxEntitySpawned
+        },
+        onSandboxEntitySpawned: (tool: SandboxToolId, count: number) => {
+          if (tool === 'galaxy') {
+            if (count >= MAX_SANDBOX_CORES) {
+              setSandboxTool(null);
+            }
+            showToast(`Dropped Spiral Galaxy #${count} (${count}/${MAX_SANDBOX_CORES} active)`);
+          } else if (tool === 'rogue-star') {
+            showToast(`Slung Hypergiant Rogue Star #${count}`);
+          } else {
+            showToast(`Slung Rogue Black Hole #${count}`);
+          }
         },
       }
     );
@@ -1037,7 +1130,7 @@ export function App(): React.ReactElement {
       }
       setMode(nextMode);
       setSelectedLandmarkId(null);
-      setRogueArmed(false);
+      setSandboxTool(null);
       setActiveRail(null);
       engineRef.current?.stopDirectorRail();
       engineRef.current?.setSimulationMode(nextMode, mergerScenario, cosmosScenario);
@@ -1173,18 +1266,56 @@ export function App(): React.ReactElement {
     engineRef.current?.resetMultiverse();
   }, []);
 
-  const handleSelectMergerScenario = useCallback((scenario: MergerScenarioId) => {
-    setMergerScenario(scenario);
-    setRogueArmed(false);
-    engineRef.current?.initMergerSimulation(scenario);
+  const handleSetTimeScale = useCallback((nextScale: number) => {
+    const clamped = Math.max(-2.0, Math.min(4.0, nextScale));
+    const snapped = Math.abs(clamped) < 0.05 ? 0 : Number(clamped.toFixed(2));
+    setTimeScale(snapped);
+    const nextPaused = snapped === 0;
+    setPaused(nextPaused);
+    if (!nextPaused) {
+      lastNonZeroTimeScaleRef.current = snapped;
+    }
+    engineRef.current?.setTimeScale(snapped);
+    spaceAudioRef.current?.setPaused(nextPaused);
   }, []);
 
-  const handleToggleRogueArm = useCallback(() => {
-    setRogueArmed((prev) => {
-      const next = !prev;
-      engineRef.current?.setRogueLaunchArmed(next);
-      return next;
-    });
+  const handleStepTimeScale = useCallback(
+    (delta: -1 | 1) => {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < TIME_SCALE_STEPS.length; i++) {
+        const d = Math.abs(TIME_SCALE_STEPS[i]! - timeScale);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const nextIdx = Math.max(0, Math.min(TIME_SCALE_STEPS.length - 1, bestIdx + delta));
+      handleSetTimeScale(TIME_SCALE_STEPS[nextIdx]!);
+    },
+    [handleSetTimeScale, timeScale]
+  );
+
+  const handleScrubSandboxMyr = useCallback((targetMyr: number) => {
+    engineRef.current?.scrubSandboxHistory(targetMyr);
+  }, []);
+
+  const handleSelectMergerScenario = useCallback(
+    (scenario: MergerScenarioId) => {
+      setMergerScenario(scenario);
+      setSandboxTool(null);
+      engineRef.current?.setSandboxTool(null);
+      if (timeScale <= 0) {
+        handleSetTimeScale(1.0);
+      }
+      engineRef.current?.initMergerSimulation(scenario);
+    },
+    [handleSetTimeScale, timeScale]
+  );
+
+  const handleSelectSandboxTool = useCallback((tool: SandboxToolId | null) => {
+    setSandboxTool(tool);
+    engineRef.current?.setSandboxTool(tool);
   }, []);
 
   const handleUpdateConfig = useCallback(
@@ -1342,6 +1473,8 @@ export function App(): React.ReactElement {
   const handleTogglePause = useCallback(() => {
     setPaused((prev) => {
       const next = !prev;
+      const nextScale = next ? 0 : lastNonZeroTimeScaleRef.current || 1.0;
+      setTimeScale(nextScale);
       engineRef.current?.setPaused(next);
       spaceAudioRef.current?.setPaused(next);
       return next;
@@ -1388,7 +1521,7 @@ export function App(): React.ReactElement {
     dismissFirstVisitHint();
     setMode('observatory');
     setActiveRail(null);
-    setRogueArmed(false);
+    setSandboxTool(null);
     engineRef.current?.diveToCore();
   }, [dismissFirstVisitHint]);
 
@@ -1400,7 +1533,7 @@ export function App(): React.ReactElement {
       } else {
         setMode('observatory');
       }
-      setRogueArmed(false);
+      setSandboxTool(null);
       setActiveRail(railId);
       engineRef.current?.startDirectorRail(railId);
       if (record) {
@@ -1528,8 +1661,8 @@ export function App(): React.ReactElement {
         setShortcutsOpen(false);
         setCinemaMode(false);
         if (rogueArmed) {
-          setRogueArmed(false);
-          engineRef.current?.setRogueLaunchArmed(false);
+          setSandboxTool(null);
+          engineRef.current?.setSandboxTool(null);
         }
         engineRef.current?.setAboutShowcase(true, aboutBackdrop);
       } else {
@@ -1633,6 +1766,10 @@ export function App(): React.ReactElement {
       if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePause();
+      } else if (e.key === '[') {
+        handleStepTimeScale(-1);
+      } else if (e.key === ']') {
+        handleStepTimeScale(1);
       } else if (e.key === 'r' || e.key === 'R') {
         handleResetCamera();
       } else if (e.key === 'c' || e.key === 'C' || e.key === 'b' || e.key === 'B') {
@@ -1670,7 +1807,7 @@ export function App(): React.ReactElement {
         setSelectedLandmarkId(null);
         setHudHidden(false);
         setCinemaMode(false);
-        if (rogueArmed) handleToggleRogueArm();
+        if (rogueArmed) handleSelectSandboxTool(null);
       }
     };
 
@@ -1681,7 +1818,9 @@ export function App(): React.ReactElement {
     handleCloseAbout,
     handleDiveToCore,
     handleResetCamera,
+    handleSelectSandboxTool,
     handleSnapshot,
+    handleStepTimeScale,
     handleToggleAbout,
     handleToggleDust,
     handleToggleGlow,
@@ -1689,7 +1828,6 @@ export function App(): React.ReactElement {
     handleToggleLabels,
     handleTogglePause,
     handleToggleRecording,
-    handleToggleRogueArm,
     introActive,
     rogueArmed,
   ]);
@@ -1940,9 +2078,42 @@ export function App(): React.ReactElement {
           </div>
         )}
 
-        {rogueArmed && (
-          <div className="rogue-hint-banner">
-            Click and drag on the galactic plane to launch a Plummer rogue black hole (Esc to cancel)
+        {!paused && timeScale < 0 && !hudHidden && !isRecording && !aboutOpen && !introActive && (
+          <div
+            className={`reverse-time-pill hud-interactive ${cinemaMode && hudIdle ? 'idle-dim' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="reverse-time-dot" aria-hidden="true" />
+            <span>{`Rewinding ${timeScale.toFixed(1)}×`}</span>
+            <button
+              type="button"
+              className="bullet-time-action"
+              onClick={() => handleSetTimeScale(1.0)}
+              title="Resume forward +1×"
+            >
+              <Play size={10} />
+              <span>+1× Forward</span>
+            </button>
+          </div>
+        )}
+
+        {sandboxTool && (
+          <div className="rogue-hint-banner hud-interactive">
+            <span>
+              {sandboxTool === 'galaxy'
+                ? 'Drag on the galactic grid to sling a custom Spiral Galaxy (angle + velocity)'
+                : sandboxTool === 'rogue-star'
+                  ? 'Drag on the galactic grid to launch a Hypergiant Rogue Star'
+                  : 'Drag on the galactic grid to launch a Rogue Black Hole'}
+            </span>
+            <button
+              type="button"
+              className="slingshot-done-btn"
+              onClick={() => handleSelectSandboxTool(null)}
+            >
+              Done (Esc)
+            </button>
           </div>
         )}
 
@@ -2146,7 +2317,8 @@ export function App(): React.ReactElement {
             aspectRatio={aspectRatio}
             isRecording={isRecording}
             postcardStampEnabled={postcardStampEnabled}
-            rogueArmed={rogueArmed}
+            timeScale={timeScale}
+            sandboxTool={sandboxTool}
             autoQuality={autoQuality}
             onUpdateConfig={handleUpdateConfig}
             onUpdateCosmosSettings={handleUpdateCosmosSettings}
@@ -2170,7 +2342,8 @@ export function App(): React.ReactElement {
             onToggleDust={handleToggleDust}
             onToggleNebula={handleToggleNebula}
             onSelectMergerScenario={handleSelectMergerScenario}
-            onToggleRogueArm={handleToggleRogueArm}
+            onSelectSandboxTool={handleSelectSandboxTool}
+            onSetTimeScale={handleSetTimeScale}
             onStartRail={handleStartRail}
             onSetAspectRatio={setAspectRatio}
             onToggleRecording={handleToggleRecording}
@@ -2208,6 +2381,16 @@ export function App(): React.ReactElement {
             onDismissHint={dismissFirstVisitHint}
           />
 
+          {mode === 'merger' && (
+            <TimeScrubberBar
+              subscribe={subscribeTelemetry}
+              getSnapshot={getTelemetrySnapshot}
+              timeScale={timeScale}
+              onSetTimeScale={handleSetTimeScale}
+              onScrubMyr={handleScrubSandboxMyr}
+            />
+          )}
+
           <div className="bottom-dock-wrap hud-interactive">
             {mode === 'observatory' ? (
               <nav className="bottom-dock" aria-label="Galaxy Presets">
@@ -2223,13 +2406,13 @@ export function App(): React.ReactElement {
                 ))}
               </nav>
             ) : mode === 'merger' ? (
-              <div className="bottom-dock" role="toolbar" aria-label="Merger Sandbox Controls">
+              <div className="bottom-dock" role="toolbar" aria-label="Play-God Merger Sandbox Controls">
                 <button
                   type="button"
                   className={`dock-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
                   onClick={() => handleSelectMergerScenario('mw-andromeda')}
                 >
-                  MW × Andromeda
+                  MW × M31
                 </button>
                 <button
                   type="button"
@@ -2240,11 +2423,40 @@ export function App(): React.ReactElement {
                 </button>
                 <button
                   type="button"
-                  className={`dock-btn ${rogueArmed ? 'active' : ''}`}
-                  onClick={handleToggleRogueArm}
+                  className={`dock-btn ${mergerScenario === 'solo-sandbox' ? 'active' : ''}`}
+                  onClick={() => handleSelectMergerScenario('solo-sandbox')}
+                >
+                  Solo Canvas
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn tool-bh ${sandboxTool === 'black-hole' ? 'active' : ''}`}
+                  onClick={() =>
+                    handleSelectSandboxTool(sandboxTool === 'black-hole' ? null : 'black-hole')
+                  }
                 >
                   <Crosshair size={12} />
-                  <span>{rogueArmed ? 'Drag on Disk…' : 'Launch Rogue BH'}</span>
+                  <span>{sandboxTool === 'black-hole' ? 'Sling BH…' : 'Black Hole'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn tool-star ${sandboxTool === 'rogue-star' ? 'active' : ''}`}
+                  onClick={() =>
+                    handleSelectSandboxTool(sandboxTool === 'rogue-star' ? null : 'rogue-star')
+                  }
+                >
+                  <Sparkles size={12} />
+                  <span>{sandboxTool === 'rogue-star' ? 'Sling Star…' : 'Rogue Star'}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`dock-btn tool-galaxy ${sandboxTool === 'galaxy' ? 'active' : ''}`}
+                  onClick={() =>
+                    handleSelectSandboxTool(sandboxTool === 'galaxy' ? null : 'galaxy')
+                  }
+                >
+                  <Orbit size={12} />
+                  <span>{sandboxTool === 'galaxy' ? 'Drop Galaxy…' : '+Galaxy'}</span>
                 </button>
                 <button
                   type="button"
