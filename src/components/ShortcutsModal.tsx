@@ -8,6 +8,7 @@ interface ShortcutsModalProps {
 const SHORTCUTS: Array<[string, string]> = [
   ['Orbit / Pan / Zoom', 'Drag · Right-Drag · Wheel'],
   ['Bullet-Time Freeze / Resume', 'Space'],
+  ['Time Scale Reverse / Fast-Forward', '[ / ]'],
   ['Reset View / Back to Galaxy', 'R'],
   ['Dive to Black Hole Core', 'C'],
   ['Toggle Bloom', 'G'],
