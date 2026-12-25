@@ -47,7 +47,7 @@ import {
   SIM_TIME_TO_MYR,
   WORLD_TO_KPC,
 } from '../physics/potentials';
-import { QUALITY_PARTICLE_COUNTS, tierFromStarCount } from '../physics/presets';
+import { GALAXY_PRESETS, QUALITY_PARTICLE_COUNTS, tierFromStarCount } from '../physics/presets';
 import {
   AGN_JET_FRAGMENT_SHADER,
   AGN_JET_VERTEX_SHADER,
@@ -109,6 +109,10 @@ import type {
   SimTelemetry,
   SimulationMode,
 } from '../types/galaxy';
+import {
+  buildPostcardStampData,
+  composePostcardSnapshot,
+} from '../utils/postcardStamp';
 import {
   probeGraphicsCapabilities,
   type GraphicsCapabilities,
@@ -279,8 +283,10 @@ export class VortexiaEngine {
   private wormholeSide: 1 | -1 = 1;
   private wormholeShowHalo = true;
   private wormholePortalAnim: {
-    startMs: number;
+    elapsedSec: number;
+    durationSec: number;
     switched: boolean;
+    cameraReleased: boolean;
     dirSign: 1 | -1;
     startPos: THREE.Vector3;
     endPos: THREE.Vector3;
@@ -391,7 +397,7 @@ export class VortexiaEngine {
   private wasHeavyRaymarchActive = false;
   private lastCoreReveal = 0;
   private prevBhPhase: string = 'inspiral';
-  private bhShockStartMs: number | null = null;
+  private bhShockElapsedSec: number | null = null;
   private readonly activeShakeOffset = new THREE.Vector3();
   private lastTelemetryTimeMs = 0;
   private lastAudioTimeMs = 0;
@@ -520,7 +526,14 @@ export class VortexiaEngine {
     this.controls.addEventListener('start', () => {
       this.isDragging = true;
       this.flight = null;
-      this.wormholePortalAnim = null;
+      if (this.wormholePortalAnim) {
+        if (this.paused) {
+          // Keep frozen portal warp FOV & chromatic aberration intact while orbiting in Bullet-Time
+          this.wormholePortalAnim.cameraReleased = true;
+        } else {
+          this.wormholePortalAnim = null;
+        }
+      }
       if (this.directorTrack) {
         this.directorTrack = null;
         this.cameraMode = 'orbit';
@@ -1594,6 +1607,7 @@ export class VortexiaEngine {
   public setCosmosScenario(scenario: CosmosScenarioId): void {
     this.cosmosScenario = scenario;
     this.wormholePortalAnim = null;
+    this.bhShockElapsedSec = null;
 
     if (this.wormholeSphere) this.wormholeSphere.visible = scenario === 'wormhole';
     if (this.binaryBhSphere) this.binaryBhSphere.visible = scenario === 'bh-merger';
@@ -1764,8 +1778,10 @@ export class VortexiaEngine {
     );
 
     this.wormholePortalAnim = {
-      startMs: performance.now(),
+      elapsedSec: 0,
+      durationSec: 3.5,
       switched: false,
+      cameraReleased: false,
       dirSign,
       startPos,
       endPos,
@@ -1790,7 +1806,7 @@ export class VortexiaEngine {
       1.0
     );
     this.prevBhPhase = this.binaryBhState.phase;
-    this.bhShockStartMs = null;
+    this.bhShockElapsedSec = null;
     this.syncBinaryBhUniforms();
     this.emitTelemetryNow();
   }
@@ -1896,6 +1912,7 @@ export class VortexiaEngine {
     this.cosmosGroup.visible = mode === 'cosmos';
     this.setRogueLaunchArmed(false);
     this.wormholePortalAnim = null;
+    this.bhShockElapsedSec = null;
 
     if (mode === 'merger') {
       if (this.controls) this.controls.minDistance = 1.8;
@@ -2707,7 +2724,9 @@ export class VortexiaEngine {
     );
   }
 
-  public async captureSnapshot(): Promise<Blob | null> {
+  public async captureSnapshot(options?: {
+    stampEnabled?: boolean;
+  }): Promise<Blob | null> {
     if (!this.composer || !this.renderer || this.contextLost) return null;
     if (this.activeShakeOffset.lengthSq() > 0) {
       this.camera.position.add(this.activeShakeOffset);
@@ -2716,6 +2735,26 @@ export class VortexiaEngine {
     } else {
       this.composer.render();
     }
+
+    if (options?.stampEnabled) {
+      const presetName =
+        GALAXY_PRESETS.find((preset) => preset.id === this.config.presetId)?.name ??
+        'Vortexia';
+      const stamp = buildPostcardStampData({
+        telemetry: this.buildTelemetrySnapshot(),
+        presetName,
+        mergerScenario: this.sandboxScenario,
+        infraredBlend: this.config.infraredBlend,
+        splitEnabled: this.splitX >= 0,
+        alwaysShowCore: this.config.alwaysShowCore,
+        paused: this.paused,
+        wormholeThroatRadius: this.wormholeThroatRadius,
+        voidLambda: this.voidLambda,
+      });
+      const stamped = await composePostcardSnapshot(this.canvas, stamp);
+      if (stamped) return stamped;
+    }
+
     return new Promise((resolve) => {
       this.canvas.toBlob((blob) => resolve(blob), 'image/png', 1.0);
     });
@@ -3191,7 +3230,7 @@ export class VortexiaEngine {
           1.0
         );
         if (this.prevBhPhase !== 'ringdown' && this.binaryBhState.phase === 'ringdown') {
-          this.bhShockStartMs = nowMs;
+          this.bhShockElapsedSec = 0;
         }
         this.prevBhPhase = this.binaryBhState.phase;
         this.syncBinaryBhUniforms();
@@ -3300,7 +3339,7 @@ export class VortexiaEngine {
       this.multiverseChromaticPulse = fb.chromaticPulse;
       this.multiverseFovPulse = fb.fovPulse;
       if (fb.triggerCameraShock) {
-        this.bhShockStartMs = nowMs;
+        this.bhShockElapsedSec = 0;
       }
       if (fb.cameraOverridePos && fb.cameraOverrideTarget) {
         this.camera.position.copy(fb.cameraOverridePos);
@@ -3359,62 +3398,74 @@ export class VortexiaEngine {
     } else if (multiverseOverridingCam) {
       // Camera driven by Multiverse membrane breach transition
     } else if (this.directorTrack) {
-      this.directorTrack.elapsedSec += rawDt;
-      const tRaw = this.directorTrack.elapsedSec / this.directorTrack.durationSec;
-      const t = easeRailProgress(tRaw);
+      if (!this.paused) {
+        this.directorTrack.elapsedSec += rawDt;
+        const tRaw = this.directorTrack.elapsedSec / this.directorTrack.durationSec;
+        const t = easeRailProgress(tRaw);
 
-      const pos = this.directorTrack.positionCurve.getPoint(t);
-      const tgt = this.directorTrack.targetCurve.getPoint(t);
+        const pos = this.directorTrack.positionCurve.getPoint(t);
+        const tgt = this.directorTrack.targetCurve.getPoint(t);
 
-      if (this.directorTrack.trackBarycenter) {
-        pos.add(this.sandboxBarycenter);
-        tgt.add(this.sandboxBarycenter);
-      }
+        if (this.directorTrack.trackBarycenter) {
+          pos.add(this.sandboxBarycenter);
+          tgt.add(this.sandboxBarycenter);
+        }
 
-      this.camera.position.copy(pos);
-      this.controls.target.copy(tgt);
+        this.camera.position.copy(pos);
+        this.controls.target.copy(tgt);
 
-      if (tRaw >= 1.0) {
-        this.directorTrack = null;
-        this.cameraMode = 'orbit';
-        this.callbacks.onDirectorFinished();
+        if (tRaw >= 1.0) {
+          this.directorTrack = null;
+          this.cameraMode = 'orbit';
+          this.callbacks.onDirectorFinished();
+        }
       }
     } else if (this.wormholePortalAnim) {
       const anim = this.wormholePortalAnim;
-      const t = clamp((nowMs - anim.startMs) / 3500, 0, 1);
-      const throatDiveDist = this.wormholeThroatRadius * 1.05;
-      const pLen = Math.max(anim.startPos.length(), throatDiveDist);
-      const entryDirX = anim.startPos.x / pLen;
-      const entryDirY = anim.startPos.y / pLen;
-      const entryDirZ = anim.startPos.z / pLen;
+      if (!this.paused) {
+        anim.elapsedSec += rawDt;
+        const t = clamp(anim.elapsedSec / anim.durationSec, 0, 1);
 
-      if (t < 0.48) {
-        const u = t / 0.48;
-        const ease = u * u * u;
-        const dist = pLen + (throatDiveDist - pLen) * ease;
-        this.camera.position.set(entryDirX * dist, entryDirY * dist, entryDirZ * dist);
-        this.controls.target.set(0, 0, 0);
-      } else {
-        if (!anim.switched) {
-          anim.switched = true;
-          this.wormholeSide = this.wormholeSide === 1 ? -1 : 1;
-          setUniform(this.wormholeMat, 'uCameraSide', this.wormholeSide);
-          this.syncCosmosSkyDome();
-          this.emitTelemetryNow();
-        }
-        const u = (t - 0.48) / 0.52;
-        const ease = 1 - Math.pow(1 - u, 4);
-        const emergeStartX = -entryDirX * throatDiveDist;
-        const emergeStartY = -entryDirY * throatDiveDist;
-        const emergeStartZ = -entryDirZ * throatDiveDist;
-        this.camera.position.set(
-          emergeStartX + (anim.endPos.x - emergeStartX) * ease,
-          emergeStartY + (anim.endPos.y - emergeStartY) * ease,
-          emergeStartZ + (anim.endPos.z - emergeStartZ) * ease
-        );
-        this.controls.target.set(0, 0, 0);
-        if (t >= 1) {
-          this.wormholePortalAnim = null;
+        if (anim.cameraReleased) {
+          if (t >= 1) {
+            this.wormholePortalAnim = null;
+          }
+        } else {
+          const throatDiveDist = this.wormholeThroatRadius * 1.05;
+          const pLen = Math.max(anim.startPos.length(), throatDiveDist);
+          const entryDirX = anim.startPos.x / pLen;
+          const entryDirY = anim.startPos.y / pLen;
+          const entryDirZ = anim.startPos.z / pLen;
+
+          if (t < 0.48) {
+            const u = t / 0.48;
+            const ease = u * u * u;
+            const dist = pLen + (throatDiveDist - pLen) * ease;
+            this.camera.position.set(entryDirX * dist, entryDirY * dist, entryDirZ * dist);
+            this.controls.target.set(0, 0, 0);
+          } else {
+            if (!anim.switched) {
+              anim.switched = true;
+              this.wormholeSide = this.wormholeSide === 1 ? -1 : 1;
+              setUniform(this.wormholeMat, 'uCameraSide', this.wormholeSide);
+              this.syncCosmosSkyDome();
+              this.emitTelemetryNow();
+            }
+            const u = (t - 0.48) / 0.52;
+            const ease = 1 - Math.pow(1 - u, 4);
+            const emergeStartX = -entryDirX * throatDiveDist;
+            const emergeStartY = -entryDirY * throatDiveDist;
+            const emergeStartZ = -entryDirZ * throatDiveDist;
+            this.camera.position.set(
+              emergeStartX + (anim.endPos.x - emergeStartX) * ease,
+              emergeStartY + (anim.endPos.y - emergeStartY) * ease,
+              emergeStartZ + (anim.endPos.z - emergeStartZ) * ease
+            );
+            this.controls.target.set(0, 0, 0);
+            if (t >= 1) {
+              this.wormholePortalAnim = null;
+            }
+          }
         }
       }
     } else if (this.flight) {
@@ -3473,14 +3524,18 @@ export class VortexiaEngine {
     }
 
     // Damped elastic FOV pulse + tremor on Binary BH Horizon Contact & Multiverse Phase Events
+    // Driven by paused-aware elapsed time so Bullet-Time Freeze holds the exact impact frame cleanly
     let shockFovPulse = 0.0;
     this.activeShakeOffset.set(0, 0, 0);
     if (
-      this.bhShockStartMs !== null &&
+      this.bhShockElapsedSec !== null &&
       this.mode === 'cosmos' &&
       (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'multiverse')
     ) {
-      const shockT = (nowMs - this.bhShockStartMs) / 1000;
+      if (!this.paused || this.aboutActive) {
+        this.bhShockElapsedSec += rawDt;
+      }
+      const shockT = this.bhShockElapsedSec;
       if (shockT < 0.95) {
         const env = Math.exp(-shockT * 4.5);
         shockFovPulse = env * Math.sin(shockT * 24.0) * 4.2;
@@ -3491,12 +3546,21 @@ export class VortexiaEngine {
           Math.sin(shockT * 39.0 + 1.1) * amp * 0.55
         );
       } else {
-        this.bhShockStartMs = null;
+        this.bhShockElapsedSec = null;
       }
     }
 
     const warpPulse = this.wormholePortalAnim
-      ? Math.pow(Math.sin(clamp((nowMs - this.wormholePortalAnim.startMs) / 3500, 0, 1) * Math.PI), 1.6) * 26.0
+      ? Math.pow(
+          Math.sin(
+            clamp(
+              this.wormholePortalAnim.elapsedSec / this.wormholePortalAnim.durationSec,
+              0,
+              1
+            ) * Math.PI
+          ),
+          1.6
+        ) * 26.0
       : 0.0;
     const baseFov =
       this.camera.aspect < 0.85
