@@ -44,6 +44,11 @@ function makeTelemetry(overrides: Partial<SimTelemetry> = {}): SimTelemetry {
     multiverseConstantsLabel: '5D Bulk',
     multiverseEvent: 'idle',
     rogueCount: 0,
+    timeScale: 1.0,
+    sandboxGalaxyCount: 2,
+    sandboxHistoryMinMyr: 0,
+    sandboxHistoryMaxMyr: 0,
+    sandboxCanRewind: false,
     contextLost: false,
     ...overrides,
   };
@@ -96,8 +101,26 @@ describe('buildPostcardStampData', () => {
       paused: true,
     });
     expect(merger.subject).toBe('M51 TIDAL FLYBY');
-    expect(merger.telemetryLine).toBe('SEP 11.4 kpc · PERICENTER · T +82.0 Myr · 2 ROGUE BH');
+    expect(merger.telemetryLine).toBe('SEP 11.4 kpc · PERICENTER · T +82.0 Myr · 2 ROGUE');
     expect(merger.bulletTime).toBe(true);
+
+    const playGod = buildPostcardStampData({
+      telemetry: makeTelemetry({
+        mode: 'merger',
+        coreSeparationKpc: 15.6,
+        simTimeMyr: 64.5,
+        sandboxGalaxyCount: 3,
+        rogueCount: 1,
+      }),
+      presetName: 'Vortexia Grand',
+      mergerScenario: 'solo-sandbox',
+      infraredBlend: 0,
+      splitEnabled: false,
+      alwaysShowCore: false,
+      paused: false,
+    });
+    expect(playGod.subject).toBe('PLAY-GOD GALACTIC SANDBOX');
+    expect(playGod.telemetryLine).toBe('SEP 15.6 kpc · 3 GALAXIES · T +64.5 Myr · 1 ROGUE');
   });
 
   it('formats all Cosmos phenomena cleanly', () => {
