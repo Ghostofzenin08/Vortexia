@@ -398,7 +398,10 @@ export class VortexiaEngine {
   private lastLandmarksTimeMs = 0;
   private rafId: number | null = null;
   private firstFrameSignaled = false;
+  private renderedIntroWarmupFrames = 0;
   private introLocked = false;
+  private introCurtainCovered = false;
+  private introPullbackUntilMs = 0;
   private disposed = false;
   private contextLost = false;
   private isDragging = false;
@@ -2720,9 +2723,20 @@ export class VortexiaEngine {
 
   public setIntroLock(locked: boolean): void {
     this.introLocked = locked;
+    if (locked) {
+      // Prevent mid-intro handleResize() FBO reallocation stutters
+      this.introPullbackUntilMs = performance.now() + 3800;
+      this.introCurtainCovered = true;
+    } else {
+      this.introCurtainCovered = false;
+    }
     if (this.controls && !this.aboutActive && !this.rogueLaunchArmed) {
       this.controls.enabled = !locked;
     }
+  }
+
+  public setIntroCurtainCovered(covered: boolean): void {
+    this.introCurtainCovered = covered;
   }
 
   public prepareIntroCoreFraming(): void {
@@ -2740,10 +2754,10 @@ export class VortexiaEngine {
     this.setRogueLaunchArmed(false);
     this.setIntroLock(true);
 
-    // Dead-center Schwarzschild Black Hole framing so the blazing core nests inside the "0" portal
+    // Frame Schwarzschild Black Hole & blazing accretion disk prominently right behind the "0" portal
     const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
     this.camera.clearViewOffset();
-    this.camera.position.set(4.8 * m, 1.8 * m, 7.6 * m);
+    this.camera.position.set(5.8 * m, 1.9 * m, 8.8 * m);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
     this.envCubeDirty = true;
@@ -2755,10 +2769,13 @@ export class VortexiaEngine {
   public startIntroCameraReveal(
     targetPosition: [number, number, number],
     targetLookAt: [number, number, number] = [0, 0, 0],
-    durationMs = 1850
+    durationMs = 2400
   ): void {
+    this.introPullbackUntilMs = performance.now() + durationMs + 300;
     this.setIntroLock(false);
-    this.flyTo(targetPosition, targetLookAt, durationMs, true);
+    // Ease-in-out quintic so the camera lingers smoothly on the blazing black hole as the "0" opens,
+    // then sweeps dramatically backward to unveil the full spiral galaxy
+    this.flyTo(targetPosition, targetLookAt, durationMs, false);
   }
 
   public setAboutParallax(nx: number, ny: number): void {
@@ -3409,7 +3426,12 @@ export class VortexiaEngine {
       if (t >= 1) {
         this.flight = null;
       }
-    } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed && !this.introLocked) {
+    } else if (this.introLocked) {
+      // Subtle serene orbital drift while the glowing black hole shines inside the "0" portal
+      this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
+      this.tmpOffset.applyAxisAngle(this.yAxis, 0.045 * rawDt);
+      this.camera.position.copy(this.controls.target).add(this.tmpOffset);
+    } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed) {
       this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
       this.tmpOffset.applyAxisAngle(this.yAxis, 0.022 * rawDt);
       this.tmpOffset.y += Math.sin(this.visualTime * 0.32) * 0.015 * rawDt * Math.max(this.tmpOffset.length() * 0.04, 0.4);
@@ -3435,8 +3457,9 @@ export class VortexiaEngine {
         : 0.0;
     this.lastCoreReveal = coreReveal;
 
+    const inIntroReveal = this.introLocked || nowMs < this.introPullbackUntilMs;
     const heavyNow = this.isHeavyRaymarchActive(coreReveal);
-    if (heavyNow !== this.wasHeavyRaymarchActive) {
+    if (!inIntroReveal && heavyNow !== this.wasHeavyRaymarchActive) {
       this.wasHeavyRaymarchActive = heavyNow;
       if (!heavyNow) {
         this.raymarchDprScale = 1.0;
@@ -3559,6 +3582,11 @@ export class VortexiaEngine {
     setUniform(this.blackHoleMat, 'uTime', this.visualTime);
     setUniform(this.blackHoleMat, 'uCoreReveal', coreReveal);
     setUniform(this.blackHoleMat, 'uLensingOpacity', 0.65 + 0.35 * coreReveal);
+    setUniform(
+      this.blackHoleMat,
+      'uMaxSteps',
+      inIntroReveal ? 62.0 : this.getBlackHoleMaxSteps()
+    );
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
     // Lazily capture live galaxy cubemap on dirty transitions (avoid periodic frame spikes)
@@ -3569,6 +3597,12 @@ export class VortexiaEngine {
       }
     }
 
+    // While Beat 1 opaque studio curtain fully covers the viewport (after 3 warmup frames compile shaders
+    // & bake cubemaps), skip redundant WebGL2 composer passes so the intro hits locked 60-120 FPS.
+    if (this.introCurtainCovered && this.renderedIntroWarmupFrames >= 3) {
+      return;
+    }
+
     if (this.activeShakeOffset.lengthSq() > 0) {
       this.camera.position.add(this.activeShakeOffset);
       this.composer.render();
@@ -3577,7 +3611,10 @@ export class VortexiaEngine {
       this.composer.render();
     }
 
-    if (!this.firstFrameSignaled) {
+    if (this.renderedIntroWarmupFrames < 4) {
+      this.renderedIntroWarmupFrames++;
+    }
+    if (!this.firstFrameSignaled && this.renderedIntroWarmupFrames >= 2) {
       this.firstFrameSignaled = true;
       this.callbacks.onFirstFrameReady?.();
     }
