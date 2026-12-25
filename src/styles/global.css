@@ -1269,15 +1269,194 @@ body,
 }
 
 .rogue-hint-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   max-width: 100%;
-  padding: 6px 12px;
-  border-radius: 6px;
+  padding: 6px 10px 6px 12px;
+  border-radius: 999px;
   background: var(--surface-panel);
   border: 1px solid var(--border-active);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   text-align: center;
   color: var(--text-primary);
+  backdrop-filter: blur(10px);
+}
+
+.slingshot-done-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+
+.slingshot-done-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.reverse-time-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: rgba(16, 10, 26, 0.86);
+  border: 1px solid rgba(192, 132, 252, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 18px rgba(192, 132, 252, 0.14);
+  backdrop-filter: blur(10px);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f3e8ff;
+}
+
+.reverse-time-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c084fc;
+  box-shadow: 0 0 9px rgba(192, 132, 252, 0.9);
+  flex-shrink: 0;
+}
+
+/* Merger Sandbox Time Machine Scrubber (-2x Reverse <-> +4x Fast-Forward) */
+.time-scrubber-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(720px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.time-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.time-speed-btn {
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.time-speed-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.time-speed-btn.active {
+  background: rgba(248, 250, 252, 0.18);
+  color: #ffffff;
+}
+
+.time-speed-btn.active.reverse {
+  background: rgba(192, 132, 252, 0.28);
+  color: #f3e8ff;
+}
+
+.time-speed-btn.active.frozen {
+  background: rgba(56, 189, 248, 0.24);
+  color: #e0f2fe;
+}
+
+.time-scrubber-track {
+  flex: 1;
+  min-width: 90px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-range-slider {
+  flex: 1;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  outline: none;
+  cursor: pointer;
+}
+
+.time-range-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2px solid #02040a;
+  box-shadow: 0 0 8px rgba(248, 250, 252, 0.65);
+  cursor: ew-resize;
+}
+
+.time-range-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2px solid #02040a;
+  box-shadow: 0 0 8px rgba(248, 250, 252, 0.65);
+  cursor: ew-resize;
+}
+
+.time-scrubber-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.time-scrubber-meta strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.dock-btn.tool-bh.active {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+}
+
+.dock-btn.tool-star.active {
+  border-color: rgba(56, 189, 248, 0.62);
+  color: #bae6fd;
+}
+
+.dock-btn.tool-galaxy.active {
+  border-color: rgba(192, 132, 252, 0.65);
+  color: #e9d5ff;
+}
+
+.dock-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .toast-banner {
@@ -2184,6 +2363,18 @@ body,
 
   .bullet-time-sep {
     display: none;
+  }
+
+  .time-scrubber-bar {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .time-scrubber-track {
+    width: 100%;
+    order: 2;
   }
 
   .landmark-label {
