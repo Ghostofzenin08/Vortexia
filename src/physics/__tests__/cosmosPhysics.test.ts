@@ -139,6 +139,11 @@ describe('Cosmos Phenomena Physics & URL Serialization', () => {
       multiverseConstantsLabel: '5D Bulk',
       multiverseEvent: 'idle' as const,
       rogueCount: 0,
+      timeScale: 1.0,
+      sandboxGalaxyCount: 2,
+      sandboxHistoryMinMyr: 0,
+      sandboxHistoryMaxMyr: 0,
+      sandboxCanRewind: false,
       contextLost: false,
     };
 
