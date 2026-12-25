@@ -122,6 +122,24 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   contextLost: false,
 };
 
+const POSTCARD_STAMP_STORAGE_KEY = 'vortexia_postcard_stamp';
+
+function readInitialPostcardStampState(): boolean {
+  try {
+    return window.localStorage.getItem(POSTCARD_STAMP_STORAGE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function persistPostcardStampState(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(POSTCARD_STAMP_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+}
+
 function readInitialHintState(): boolean {
   try {
     return window.localStorage.getItem(HINT_STORAGE_KEY) !== '1';
@@ -713,6 +731,9 @@ export function App(): React.ReactElement {
   const getLandmarksSnapshot = useCallback(() => latestLandmarksRef.current, []);
 
   const [paused, setPaused] = useState(false);
+  const [postcardStampEnabled, setPostcardStampEnabled] = useState<boolean>(
+    readInitialPostcardStampState
+  );
   const [glowEnabled, setGlowEnabled] = useState(true);
   const [dustEnabled, setDustEnabled] = useState(true);
   const [nebulaEnabled, setNebulaEnabled] = useState(true);
@@ -1324,8 +1345,18 @@ export function App(): React.ReactElement {
     stopRecordingCleanly,
   ]);
 
+  const handleTogglePostcardStamp = useCallback(() => {
+    setPostcardStampEnabled((prev) => {
+      const next = !prev;
+      persistPostcardStampState(next);
+      return next;
+    });
+  }, []);
+
   const handleSnapshot = useCallback(async () => {
-    const blob = await engineRef.current?.captureSnapshot();
+    const blob = await engineRef.current?.captureSnapshot({
+      stampEnabled: postcardStampEnabled,
+    });
     if (!blob) {
       showToast('Snapshot failed');
       return;
@@ -1336,9 +1367,24 @@ export function App(): React.ReactElement {
         : mode === 'merger'
           ? mergerScenario
           : `${config.presetId}-${config.seed}`;
-    downloadBlob(blob, `vortexia-${snapLabel}.png`);
-    showToast('Captured PNG frame');
-  }, [config.presetId, config.seed, cosmosScenario, mergerScenario, mode, showToast]);
+    downloadBlob(blob, `vortexia-${snapLabel}${paused ? '-frozen' : ''}.png`);
+    showToast(
+      postcardStampEnabled
+        ? paused
+          ? 'Saved Bullet-Time Museum Postcard PNG'
+          : 'Saved Museum Postcard PNG'
+        : 'Saved clean PNG frame'
+    );
+  }, [
+    config.presetId,
+    config.seed,
+    cosmosScenario,
+    mergerScenario,
+    mode,
+    paused,
+    postcardStampEnabled,
+    showToast,
+  ]);
 
   const handleShare = useCallback(async () => {
     const query = encodeConfigToQuery(config, {
@@ -1625,8 +1671,8 @@ export function App(): React.ReactElement {
       },
       {
         id: 'snapshot',
-        label: 'PNG Snapshot',
-        title: 'PNG Snapshot (P)',
+        label: postcardStampEnabled ? 'Museum Postcard PNG' : 'PNG Snapshot',
+        title: postcardStampEnabled ? 'Save Museum Postcard PNG (P)' : 'Save Clean PNG Snapshot (P)',
         shortcut: 'P',
         icon: <Camera size={13} />,
         active: false,
@@ -1689,6 +1735,7 @@ export function App(): React.ReactElement {
       cinemaMode,
       isRecording,
       labelsEnabled,
+      postcardStampEnabled,
     ]
   );
 
@@ -1769,15 +1816,53 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {rogueArmed && (
-        <div className="rogue-hint-banner">
-          Click and drag on the galactic plane to launch a Plummer rogue black hole (Esc to cancel)
-        </div>
-      )}
+      <div
+        className={`top-status-stack ${cinemaMode && !aboutOpen && !introActive ? 'cinema-active' : ''}`}
+      >
+        {paused && !hudHidden && !isRecording && !aboutOpen && !introActive && (
+          <div
+            className={`bullet-time-pill hud-interactive ${cinemaMode && hudIdle ? 'idle-dim' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="bullet-time-dot" aria-hidden="true" />
+            <span className="bullet-time-label">Bullet-Time · Orbit 360°</span>
+            <span className="bullet-time-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="bullet-time-action"
+              onClick={() => void handleSnapshot()}
+              title={
+                postcardStampEnabled
+                  ? 'Capture Frozen Museum Postcard (P)'
+                  : 'Capture Frozen PNG Frame (P)'
+              }
+            >
+              <Camera size={11} />
+              <span>Postcard (P)</span>
+            </button>
+            <button
+              type="button"
+              className="bullet-time-action primary"
+              onClick={handleTogglePause}
+              title="Resume Simulation (Space)"
+            >
+              <Play size={10} />
+              <span>Resume</span>
+            </button>
+          </div>
+        )}
 
-      {toast && !hudHidden && !isRecording && !cinemaMode && !aboutOpen && !introActive && (
-        <div className="toast-banner">{toast}</div>
-      )}
+        {rogueArmed && (
+          <div className="rogue-hint-banner">
+            Click and drag on the galactic plane to launch a Plummer rogue black hole (Esc to cancel)
+          </div>
+        )}
+
+        {toast && !hudHidden && !isRecording && !cinemaMode && !aboutOpen && !introActive && (
+          <div className="toast-banner">{toast}</div>
+        )}
+      </div>
 
       <div className={`cinema-letterbox-bar top ${cinemaMode && !aboutOpen && !introActive ? 'active' : ''}`} aria-hidden="true" />
       <div className={`cinema-letterbox-bar bottom ${cinemaMode && !aboutOpen && !introActive ? 'active' : ''}`} aria-hidden="true" />
@@ -1865,8 +1950,8 @@ export function App(): React.ReactElement {
               type="button"
               className={`hud-btn icon-only ${paused ? 'active' : ''}`}
               onClick={handleTogglePause}
-              title="Pause / Resume (Space)"
-              aria-label={paused ? 'Resume simulation' : 'Pause simulation'}
+              title={paused ? 'Resume Simulation (Space)' : 'Bullet-Time Freeze · Orbit 360° (Space)'}
+              aria-label={paused ? 'Resume simulation' : 'Bullet-Time Freeze (orbit 360 degrees)'}
             >
               {paused ? <Play size={13} /> : <Pause size={13} />}
             </button>
@@ -1973,6 +2058,7 @@ export function App(): React.ReactElement {
             activeRail={activeRail}
             aspectRatio={aspectRatio}
             isRecording={isRecording}
+            postcardStampEnabled={postcardStampEnabled}
             rogueArmed={rogueArmed}
             autoQuality={autoQuality}
             onUpdateConfig={handleUpdateConfig}
@@ -1998,6 +2084,7 @@ export function App(): React.ReactElement {
             onStartRail={handleStartRail}
             onSetAspectRatio={setAspectRatio}
             onToggleRecording={handleToggleRecording}
+            onTogglePostcardStamp={handleTogglePostcardStamp}
             onResetPreset={() =>
               mode === 'cosmos'
                 ? handleSelectCosmosScenario(cosmosScenario)
