@@ -144,6 +144,7 @@ export interface EngineCallbacks {
   onAudioTick?: (telemetry: SimTelemetry) => void;
   onLandmarks?: (landmarks: ProjectedLandmark[]) => void;
   onMultiverseEvent?: (event: MultiverseAudioEvent) => void;
+  onFirstFrameReady?: () => void;
   onError: (message: string) => void;
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
   onDirectorFinished: () => void;
@@ -396,6 +397,8 @@ export class VortexiaEngine {
   private lastAudioTimeMs = 0;
   private lastLandmarksTimeMs = 0;
   private rafId: number | null = null;
+  private firstFrameSignaled = false;
+  private introLocked = false;
   private disposed = false;
   private contextLost = false;
   private isDragging = false;
@@ -2715,6 +2718,49 @@ export class VortexiaEngine {
     });
   }
 
+  public setIntroLock(locked: boolean): void {
+    this.introLocked = locked;
+    if (this.controls && !this.aboutActive && !this.rogueLaunchArmed) {
+      this.controls.enabled = !locked;
+    }
+  }
+
+  public prepareIntroCoreFraming(): void {
+    if (!this.camera || !this.controls) return;
+    if (this.aboutActive) {
+      this.setAboutShowcase(false);
+    }
+    this.directorTrack = null;
+    this.flight = null;
+    this.wormholePortalAnim = null;
+    this.mode = 'observatory';
+    this.observatoryGroup.visible = true;
+    this.sandboxGroup.visible = false;
+    this.cosmosGroup.visible = false;
+    this.setRogueLaunchArmed(false);
+    this.setIntroLock(true);
+
+    // Dead-center Schwarzschild Black Hole framing so the blazing core nests inside the "0" portal
+    const m = clamp(this.config.blackHoleMass, 0.3, 3.0);
+    this.camera.clearViewOffset();
+    this.camera.position.set(4.8 * m, 1.8 * m, 7.6 * m);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this.envCubeDirty = true;
+    this.syncCosmosSkyDome();
+    this.handleResize();
+    this.emitTelemetryNow();
+  }
+
+  public startIntroCameraReveal(
+    targetPosition: [number, number, number],
+    targetLookAt: [number, number, number] = [0, 0, 0],
+    durationMs = 1850
+  ): void {
+    this.setIntroLock(false);
+    this.flyTo(targetPosition, targetLookAt, durationMs, true);
+  }
+
   public setAboutParallax(nx: number, ny: number): void {
     this.aboutTargetParallaxX = clamp(nx, -1, 1);
     this.aboutTargetParallaxY = clamp(ny, -1, 1);
@@ -3363,7 +3409,7 @@ export class VortexiaEngine {
       if (t >= 1) {
         this.flight = null;
       }
-    } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed) {
+    } else if (!this.isDragging && !this.paused && !this.rogueLaunchArmed && !this.introLocked) {
       this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
       this.tmpOffset.applyAxisAngle(this.yAxis, 0.022 * rawDt);
       this.tmpOffset.y += Math.sin(this.visualTime * 0.32) * 0.015 * rawDt * Math.max(this.tmpOffset.length() * 0.04, 0.4);
@@ -3529,6 +3575,11 @@ export class VortexiaEngine {
       this.camera.position.sub(this.activeShakeOffset);
     } else {
       this.composer.render();
+    }
+
+    if (!this.firstFrameSignaled) {
+      this.firstFrameSignaled = true;
+      this.callbacks.onFirstFrameReady?.();
     }
 
     if (nowMs - this.lastLandmarksTimeMs >= 33) {
