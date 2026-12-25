@@ -44,6 +44,7 @@ interface AstrophysicsLabProps {
   activeRail: DirectorRailId | null;
   aspectRatio: RecordAspectRatio;
   isRecording: boolean;
+  postcardStampEnabled: boolean;
   rogueArmed: boolean;
   autoQuality: boolean;
   onUpdateConfig: (partial: Partial<GalaxyConfig>, rebuild: boolean) => void;
@@ -69,6 +70,7 @@ interface AstrophysicsLabProps {
   onStartRail: (railId: DirectorRailId, record: boolean) => void;
   onSetAspectRatio: (ratio: RecordAspectRatio) => void;
   onToggleRecording: () => void;
+  onTogglePostcardStamp: () => void;
   onResetPreset: () => void;
   onClose: () => void;
 }
@@ -123,6 +125,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   activeRail,
   aspectRatio,
   isRecording,
+  postcardStampEnabled,
   rogueArmed,
   autoQuality,
   onUpdateConfig,
@@ -148,6 +151,7 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onStartRail,
   onSetAspectRatio,
   onToggleRecording,
+  onTogglePostcardStamp,
   onResetPreset,
   onClose,
 }) => {
@@ -811,6 +815,20 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
           >
             {isRecording ? 'Stop Recording (V)' : 'Record Canvas WebM (V)'}
           </button>
+
+          <button
+            type="button"
+            className={`toggle-pill ${postcardStampEnabled ? 'active' : ''}`}
+            onClick={onTogglePostcardStamp}
+            style={{ width: '100%' }}
+          >
+            <span>Museum Postcard Stamp (P)</span>
+            <span className="toggle-dot" />
+          </button>
+          <p className="lab-note">
+            Adds a bottom-corner observatory telemetry stamp and VORTEXIA · BY OLDEST DREAM
+            watermark to PNG exports (P). Turn off for clean raw frames.
+          </p>
         </section>
       </div>
     </aside>
