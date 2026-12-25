@@ -821,8 +821,8 @@ export function App(): React.ReactElement {
     const m = Math.max(0.3, Math.min(3.0, initialConfig.blackHoleMass));
     const startCamera = playIntro
       ? {
-          // Dead-center Schwarzschild Black Hole framing so the blazing core nests inside the "0" portal
-          position: [4.8 * m, 1.8 * m, 7.6 * m] as [number, number, number],
+          // Frame Schwarzschild Black Hole & blazing accretion disk prominently right behind the "0" portal
+          position: [5.8 * m, 1.9 * m, 8.8 * m] as [number, number, number],
           target: [0, 0, 0] as [number, number, number],
         }
       : !hasCustomQuery && initialMode === 'observatory'
@@ -1420,12 +1420,16 @@ export function App(): React.ReactElement {
     engineRef.current?.setAboutParallax(nx, ny);
   }, []);
 
+  const handleIntroApertureOpen = useCallback(() => {
+    engineRef.current?.setIntroCurtainCovered(false);
+  }, []);
+
   const handleIntroPortalZoomStart = useCallback(() => {
     const preset = getPresetById(config.presetId);
     engineRef.current?.startIntroCameraReveal(
       preset.defaultCamera.position,
       preset.defaultCamera.target,
-      1850
+      2400
     );
     // Only triggers subtle sub-bass swell when user has already enabled audio (e.g., on Replay Intro)
     spaceAudioRef.current?.playIntroPortalSwell();
@@ -2358,6 +2362,7 @@ export function App(): React.ReactElement {
         <IntroSequence
           key={introRunId}
           engineReady={engineFirstFrameReady}
+          onApertureOpen={handleIntroApertureOpen}
           onPortalZoomStart={handleIntroPortalZoomStart}
           onSkip={handleIntroSkip}
           onComplete={handleIntroComplete}
