@@ -3,12 +3,33 @@
 import {
   createMergerSandbox,
   getBarycenter,
-  spawnRogueBlackHole,
+  spawnCustomGalaxy,
+  spawnRogueBody,
   stepVelocityVerlet,
   updateSandboxDarkMatter,
   type MergerScenarioId,
   type NBodySandboxState,
 } from '../physics/nbodySolver';
+import { SandboxHistoryBuffer } from '../physics/sandboxHistory';
+import type { RogueBodyKind } from '../types/galaxy';
+
+export interface SandboxCoreRenderSnapshot {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  massScale: number;
+  tiltX: number;
+  tiltZ: number;
+}
+
+export interface SandboxRogueRenderSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  mass: number;
+  kind: RogueBodyKind;
+}
 
 export type WorkerInboundMessage =
   | {
@@ -18,11 +39,17 @@ export type WorkerInboundMessage =
       darkMatterHalo: number;
       blackHoleMass: number;
       seed: number;
+      maxHistoryFrames?: number;
     }
   | {
       type: 'step';
       steps: number;
       dt: number;
+      buffer?: Float32Array;
+    }
+  | {
+      type: 'rewind';
+      targetTime: number;
       buffer?: Float32Array;
     }
   | {
@@ -39,6 +66,18 @@ export type WorkerInboundMessage =
       vy: number;
       vz: number;
       mass: number;
+      kind: RogueBodyKind;
+    }
+  | {
+      type: 'spawnGalaxy';
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      blackHoleMass: number;
+      seed: number;
     };
 
 export type WorkerOutboundMessage =
@@ -50,21 +89,153 @@ export type WorkerOutboundMessage =
       sizes: Float32Array;
       brightness: Float32Array;
       particleKind: Float32Array;
-      cores: [number, number, number, number, number, number];
+      cores: SandboxCoreRenderSnapshot[];
+      rogues: SandboxRogueRenderSnapshot[];
       barycenter: [number, number, number];
       simTime: number;
+      historyMinTime: number;
+      historyMaxTime: number;
+    }
+  | {
+      type: 'rebuild';
+      starCount: number;
+      positions: Float32Array;
+      colors: Float32Array;
+      sizes: Float32Array;
+      brightness: Float32Array;
+      particleKind: Float32Array;
+      cores: SandboxCoreRenderSnapshot[];
+      rogues: SandboxRogueRenderSnapshot[];
+      barycenter: [number, number, number];
+      simTime: number;
+      historyMinTime: number;
+      historyMaxTime: number;
+      galaxySpawned?: boolean;
     }
   | {
       type: 'frame';
       positions: Float32Array;
-      cores: [number, number, number, number, number, number];
+      cores: SandboxCoreRenderSnapshot[];
+      rogues: SandboxRogueRenderSnapshot[];
       barycenter: [number, number, number];
-      rogues: Array<{ x: number; y: number; z: number; mass: number }>;
       simTime: number;
+      historyMinTime: number;
+      historyMaxTime: number;
     };
 
 let state: NBodySandboxState | null = null;
+let history: SandboxHistoryBuffer | null = null;
 let sparePosBuffer: Float32Array | null = null;
+let stepsSinceRecord = 0;
+
+const RECORD_EVERY_STEPS = 4;
+
+function serializeCores(s: NBodySandboxState): SandboxCoreRenderSnapshot[] {
+  return s.cores.map((c) => ({
+    id: c.id,
+    x: c.x,
+    y: c.y,
+    z: c.z,
+    massScale: c.massScale,
+    tiltX: c.tiltX,
+    tiltZ: c.tiltZ,
+  }));
+}
+
+function serializeRogues(s: NBodySandboxState): SandboxRogueRenderSnapshot[] {
+  return s.rogues.map((r) => ({
+    x: r.x,
+    y: r.y,
+    z: r.z,
+    mass: r.mass,
+    kind: r.kind,
+  }));
+}
+
+function postFullBuffers(
+  type: 'initialized' | 'rebuild',
+  s: NBodySandboxState,
+  galaxySpawned?: boolean
+): void {
+  const posCopy = new Float32Array(s.positions);
+  const colCopy = new Float32Array(s.colors);
+  const sizeCopy = new Float32Array(s.sizes);
+  const brightCopy = new Float32Array(s.brightness);
+  const kindCopy = new Float32Array(s.particleKind);
+  sparePosBuffer = new Float32Array(s.positions.length);
+
+  const range = history?.getTimeRange() ?? { minTime: s.simTime, maxTime: s.simTime };
+  const out: WorkerOutboundMessage =
+    type === 'initialized'
+      ? {
+          type: 'initialized',
+          starCount: s.starCount,
+          positions: posCopy,
+          colors: colCopy,
+          sizes: sizeCopy,
+          brightness: brightCopy,
+          particleKind: kindCopy,
+          cores: serializeCores(s),
+          rogues: serializeRogues(s),
+          barycenter: getBarycenter(s),
+          simTime: s.simTime,
+          historyMinTime: range.minTime,
+          historyMaxTime: range.maxTime,
+        }
+      : {
+          type: 'rebuild',
+          starCount: s.starCount,
+          positions: posCopy,
+          colors: colCopy,
+          sizes: sizeCopy,
+          brightness: brightCopy,
+          particleKind: kindCopy,
+          cores: serializeCores(s),
+          rogues: serializeRogues(s),
+          barycenter: getBarycenter(s),
+          simTime: s.simTime,
+          historyMinTime: range.minTime,
+          historyMaxTime: range.maxTime,
+          galaxySpawned,
+        };
+
+  self.postMessage(out, [
+    posCopy.buffer,
+    colCopy.buffer,
+    sizeCopy.buffer,
+    brightCopy.buffer,
+    kindCopy.buffer,
+  ]);
+}
+
+function postFrame(s: NBodySandboxState, incomingBuffer?: Float32Array): void {
+  const outPos =
+    incomingBuffer && incomingBuffer.length === s.positions.length
+      ? incomingBuffer
+      : sparePosBuffer && sparePosBuffer.length === s.positions.length
+        ? sparePosBuffer
+        : new Float32Array(s.positions.length);
+
+  if (outPos === sparePosBuffer) {
+    sparePosBuffer = null;
+  }
+
+  outPos.set(s.positions);
+  const range = history?.getTimeRange() ?? { minTime: s.simTime, maxTime: s.simTime };
+
+  const out: WorkerOutboundMessage = {
+    type: 'frame',
+    positions: outPos,
+    cores: serializeCores(s),
+    rogues: serializeRogues(s),
+    barycenter: getBarycenter(s),
+    simTime: s.simTime,
+    historyMinTime: range.minTime,
+    historyMaxTime: range.maxTime,
+  };
+
+  self.postMessage(out, [outPos.buffer]);
+}
 
 self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
   const msg = event.data;
@@ -77,40 +248,15 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
       blackHoleMass: msg.blackHoleMass,
       seed: msg.seed,
     });
+    history = new SandboxHistoryBuffer(msg.maxHistoryFrames ?? 140);
+    history.reset(state);
+    stepsSinceRecord = 0;
 
-    const posCopy = new Float32Array(state.positions);
-    const colCopy = new Float32Array(state.colors);
-    const sizeCopy = new Float32Array(state.sizes);
-    const brightCopy = new Float32Array(state.brightness);
-    const kindCopy = new Float32Array(state.particleKind);
-    sparePosBuffer = new Float32Array(state.positions.length);
-
-    const c0 = state.cores[0];
-    const c1 = state.cores[1];
-    const out: WorkerOutboundMessage = {
-      type: 'initialized',
-      starCount: state.starCount,
-      positions: posCopy,
-      colors: colCopy,
-      sizes: sizeCopy,
-      brightness: brightCopy,
-      particleKind: kindCopy,
-      cores: [c0.x, c0.y, c0.z, c1.x, c1.y, c1.z],
-      barycenter: getBarycenter(state),
-      simTime: state.simTime,
-    };
-
-    self.postMessage(out, [
-      posCopy.buffer,
-      colCopy.buffer,
-      sizeCopy.buffer,
-      brightCopy.buffer,
-      kindCopy.buffer,
-    ]);
+    postFullBuffers('initialized', state);
     return;
   }
 
-  if (!state) return;
+  if (!state || !history) return;
 
   if (msg.type === 'setParams') {
     updateSandboxDarkMatter(state, msg.darkMatterHalo, msg.blackHoleMass);
@@ -118,49 +264,64 @@ self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
   }
 
   if (msg.type === 'spawnRogue') {
-    spawnRogueBlackHole(
-      state,
-      msg.x,
-      msg.y,
-      msg.z,
-      msg.vx,
-      msg.vy,
-      msg.vz,
-      msg.mass
-    );
+    history.prepareForwardResume(state);
+    spawnRogueBody(state, {
+      x: msg.x,
+      y: msg.y,
+      z: msg.z,
+      vx: msg.vx,
+      vy: msg.vy,
+      vz: msg.vz,
+      mass: msg.mass,
+      kind: msg.kind,
+    });
+    history.record(state, true);
+    postFrame(state);
+    return;
+  }
+
+  if (msg.type === 'spawnGalaxy') {
+    history.prepareForwardResume(state);
+    const added = spawnCustomGalaxy(state, {
+      x: msg.x,
+      y: msg.y,
+      z: msg.z,
+      vx: msg.vx,
+      vy: msg.vy,
+      vz: msg.vz,
+      blackHoleMass: msg.blackHoleMass,
+      seed: msg.seed,
+    });
+    if (!added) {
+      postFrame(state);
+      return;
+    }
+    history.markTopologyChanged(state);
+    postFullBuffers('rebuild', state, true);
+    return;
+  }
+
+  if (msg.type === 'rewind') {
+    const res = history.restoreAtTime(msg.targetTime, state);
+    if (res.topologyChanged) {
+      postFullBuffers('rebuild', state, false);
+    } else {
+      postFrame(state, msg.buffer);
+    }
     return;
   }
 
   if (msg.type === 'step') {
-    const steps = Math.max(1, Math.min(msg.steps, 6));
+    history.prepareForwardResume(state);
+    const steps = Math.max(1, Math.min(msg.steps, 10));
     for (let i = 0; i < steps; i++) {
       stepVelocityVerlet(state, msg.dt);
+      stepsSinceRecord++;
+      if (stepsSinceRecord >= RECORD_EVERY_STEPS) {
+        stepsSinceRecord = 0;
+        history.record(state);
+      }
     }
-
-    const outPos =
-      msg.buffer && msg.buffer.length === state.positions.length
-        ? msg.buffer
-        : sparePosBuffer && sparePosBuffer.length === state.positions.length
-          ? sparePosBuffer
-          : new Float32Array(state.positions.length);
-
-    if (outPos === sparePosBuffer) {
-      sparePosBuffer = null;
-    }
-
-    outPos.set(state.positions);
-    const c0 = state.cores[0];
-    const c1 = state.cores[1];
-
-    const out: WorkerOutboundMessage = {
-      type: 'frame',
-      positions: outPos,
-      cores: [c0.x, c0.y, c0.z, c1.x, c1.y, c1.z],
-      barycenter: getBarycenter(state),
-      rogues: state.rogues.map((r) => ({ x: r.x, y: r.y, z: r.z, mass: r.mass })),
-      simTime: state.simTime,
-    };
-
-    self.postMessage(out, [outPos.buffer]);
+    postFrame(state, msg.buffer);
   }
 };
