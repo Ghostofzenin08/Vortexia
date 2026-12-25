@@ -63,11 +63,21 @@ export function buildPostcardStampData(input: PostcardStampInput): PostcardStamp
     subject =
       input.mergerScenario === 'm51-flyby'
         ? 'M51 TIDAL FLYBY'
-        : 'MILKY WAY × ANDROMEDA';
-    const phaseLabel = telemetry.mergerPhase.replace(/-/g, ' ').toUpperCase();
+        : input.mergerScenario === 'solo-sandbox'
+          ? 'PLAY-GOD GALACTIC SANDBOX'
+          : 'MILKY WAY × ANDROMEDA';
+    const phaseLabel =
+      telemetry.sandboxGalaxyCount >= 3
+        ? `${telemetry.sandboxGalaxyCount} GALAXIES`
+        : telemetry.sandboxGalaxyCount === 1
+          ? 'SOLO CANVAS'
+          : telemetry.mergerPhase.replace(/-/g, ' ').toUpperCase();
     const rogueSuffix =
-      telemetry.rogueCount > 0 ? ` · ${telemetry.rogueCount} ROGUE BH` : '';
-    telemetryLine = `SEP ${telemetry.coreSeparationKpc.toFixed(1)} kpc · ${phaseLabel} · T +${telemetry.simTimeMyr.toFixed(1)} Myr${rogueSuffix}`;
+      telemetry.rogueCount > 0 ? ` · ${telemetry.rogueCount} ROGUE` : '';
+    telemetryLine =
+      telemetry.sandboxGalaxyCount >= 2
+        ? `SEP ${telemetry.coreSeparationKpc.toFixed(1)} kpc · ${phaseLabel} · T +${telemetry.simTimeMyr.toFixed(1)} Myr${rogueSuffix}`
+        : `${phaseLabel} · T +${telemetry.simTimeMyr.toFixed(1)} Myr${rogueSuffix}`;
   } else if (telemetry.cosmosScenario === 'wormhole') {
     subject = 'MORRIS–THORNE WORMHOLE';
     const side = telemetry.wormholeSide > 0 ? 'UNIVERSE A (l > 0)' : 'UNIVERSE B (l < 0)';
