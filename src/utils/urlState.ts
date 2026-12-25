@@ -134,7 +134,13 @@ export function decodeModeFromQuery(search: string): SimulationMode {
 
 export function decodeCosmosScenarioFromQuery(search: string): CosmosScenarioId {
   const ph = new URLSearchParams(search).get('ph');
-  if (ph === 'bh-merger' || ph === 'cosmic-void' || ph === 'tde' || ph === 'multiverse') {
+  if (
+    ph === 'bh-merger' ||
+    ph === 'cosmic-void' ||
+    ph === 'tde' ||
+    ph === 'supernova' ||
+    ph === 'multiverse'
+  ) {
     return ph;
   }
   return 'wormhole';
