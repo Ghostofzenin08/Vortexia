@@ -57,6 +57,7 @@ import type {
   RecordAspectRatio,
   SimTelemetry,
   SimulationMode,
+  SupernovaAudioEvent,
 } from './types/galaxy';
 import { copyTextToClipboard, downloadBlob } from './utils/snapshot';
 import {
@@ -113,6 +114,11 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   voidGalaxyCount: 140,
   tdePhase: 'approach',
   tdeStretchRatio: 1.0,
+  supernovaPhase: 'red-supergiant',
+  supernovaShockRadiusPc: 0,
+  supernovaExpansionKms: 0,
+  supernovaPulsarHz: 11.2,
+  supernovaPulsarPower: 0,
   multiverseBubbleCount: 3,
   multiverseInsideId: null,
   multiverseInsideName: null,
@@ -259,6 +265,29 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
                   : telemetry.tdePhase === 'spaghettification'
                     ? 'Tidal tear'
                     : 'Infall'}
+              </span>
+            </>
+          ) : telemetry.cosmosScenario === 'supernova' ? (
+            <>
+              <span>
+                {telemetry.supernovaPhase === 'pulsar-remnant' ? (
+                  <>
+                    Pulsar <strong>{telemetry.supernovaPulsarHz.toFixed(1)}</strong> Hz
+                  </>
+                ) : telemetry.supernovaExpansionKms > 0 ? (
+                  <>
+                    Shock <strong>{telemetry.supernovaExpansionKms.toLocaleString()}</strong> km/s
+                  </>
+                ) : (
+                  <>
+                    Stage <strong>Red Supergiant</strong>
+                  </>
+                )}
+              </span>
+              <span className="telemetry-secondary">
+                {telemetry.supernovaShockRadiusPc > 0
+                  ? `Remnant ${telemetry.supernovaShockRadiusPc.toFixed(2)} pc`
+                  : 'Iron-core collapse'}
               </span>
             </>
           ) : (
@@ -449,6 +478,10 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
       | 'void-web'
       | 'void-in'
       | 'tde'
+      | 'supernova-red-supergiant'
+      | 'supernova-core-collapse'
+      | 'supernova-nebula-expansion'
+      | 'supernova-pulsar-remnant'
       | 'multiverse-idle'
       | 'multiverse-between-branes'
       | 'multiverse-colliding'
@@ -525,6 +558,29 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
                   title: 'Tidal Plunge · Approaching Hills Radius R_t',
                   body: 'A self-bound star plunges toward the Paczyński–Wiita event horizon before tidal forces tear it apart.',
                 };
+      } else if (cosmosScenario === 'supernova') {
+        const sn = telemetry.supernovaPhase;
+        momentKey = `supernova-${sn}`;
+        caption =
+          sn === 'red-supergiant'
+            ? {
+                title: 'Act 1 · Boiling Red Supergiant (Betelgeuse Scale)',
+                body: 'Giant convective plasma cells churn across the envelope as the iron core nears Chandrasekhar collapse — or click Detonate Core.',
+              }
+            : sn === 'core-collapse'
+              ? {
+                  title: 'Act 2 · Iron-Core Bounce & Shock Breakout',
+                  body: 'Nuclear core rebound ignites a blinding anamorphic flare and relativistic shockwave — press Space anytime for Bullet-Time Orbit.',
+                }
+              : sn === 'nebula-expansion'
+                ? {
+                    title: `Act 2 · Crab Nebula Shock Shell (${telemetry.supernovaShockRadiusPc.toFixed(2)} pc)`,
+                    body: `Rayleigh–Taylor O III teal and H-α crimson filaments blast outward at ${telemetry.supernovaExpansionKms.toLocaleString()} km/s as a neutron star wakes inside.`,
+                  }
+                : {
+                    title: `Act 3 · Spinning Pulsar (${telemetry.supernovaPulsarHz.toFixed(1)} Hz Radio)`,
+                    body: 'Twin electric-blue relativistic beams and curved dipole field lines sweep inside the glowing Crab wreckage. Enable Sound for real radio-pulsar ticks.',
+                  };
       } else {
         const mv = telemetry.multiverseEvent;
         momentKey = `multiverse-${mv}`;
@@ -703,6 +759,9 @@ export function App(): React.ReactElement {
     tdeBhMass: 1.0,
     tdeImpact: 0.62,
     tdeSpeed: 1.0,
+    supernovaEnergy: 1.0,
+    supernovaPulsarHz: 11.2,
+    supernovaFilaments: 1.0,
   });
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
   const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
@@ -894,6 +953,15 @@ export function App(): React.ReactElement {
             audio.playPhaseSplitSweep();
           }
         },
+        onSupernovaEvent: (ev: SupernovaAudioEvent) => {
+          const audio = spaceAudioRef.current;
+          if (!audio) return;
+          if (ev.type === 'implosion') {
+            audio.playSupernovaImplosion();
+          } else if (ev.type === 'detonation') {
+            audio.playSupernovaDetonation();
+          }
+        },
         onError: setWebglError,
         allowStartupAutoTier: !initialQuery.has('n'),
         onAutoTierChange: (tier: QualityTier, reason: string) => {
@@ -1020,6 +1088,9 @@ export function App(): React.ReactElement {
           tdeBhMass: next.tdeBhMass,
           tdeImpact: next.tdeImpact,
           tdeSpeed: next.tdeSpeed,
+          supernovaEnergy: next.supernovaEnergy,
+          supernovaPulsarHz: next.supernovaPulsarHz,
+          supernovaFilaments: next.supernovaFilaments,
         });
         return next;
       });
@@ -1062,6 +1133,20 @@ export function App(): React.ReactElement {
 
   const handleRestartTde = useCallback((jumpToTear = false) => {
     engineRef.current?.restartTdeSimulation(jumpToTear);
+  }, []);
+
+  const handleTriggerSupernovaDetonation = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.triggerSupernovaDetonation();
+  }, [dismissFirstVisitHint]);
+
+  const handleJumpToSupernovaPulsar = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.jumpToSupernovaPulsar();
+  }, [dismissFirstVisitHint]);
+
+  const handleRestartSupernova = useCallback(() => {
+    engineRef.current?.restartSupernova();
   }, []);
 
   const handleBetweenBranes = useCallback(() => {
@@ -1175,6 +1260,8 @@ export function App(): React.ReactElement {
         engineRef.current?.flyTo([2.6, 8.8, 21.5], [0, 0, 0], 950);
       } else if (cosmosScenario === 'cosmic-void') {
         engineRef.current?.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
+      } else if (cosmosScenario === 'supernova') {
+        engineRef.current?.flyTo([2.2, 5.4, 24.5], [0, 0, 0], 950);
       } else if (cosmosScenario === 'multiverse') {
         engineRef.current?.flyTo([4.0, 14.8, 56.5], [0, 0, 0], 1050);
       } else {
@@ -2069,6 +2156,9 @@ export function App(): React.ReactElement {
             onRestartBhMerger={handleRestartBhMerger}
             onToggleVoidFlight={handleToggleVoidFlight}
             onRestartTde={handleRestartTde}
+            onTriggerSupernovaDetonation={handleTriggerSupernovaDetonation}
+            onJumpToSupernovaPulsar={handleJumpToSupernovaPulsar}
+            onRestartSupernova={handleRestartSupernova}
             onBetweenBranes={handleBetweenBranes}
             onCollideMultiverse={handleCollideMultiverse}
             onFractureMultiverse={handleFractureMultiverse}
@@ -2196,6 +2286,13 @@ export function App(): React.ReactElement {
                 </button>
                 <button
                   type="button"
+                  className={`dock-btn ${cosmosScenario === 'supernova' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('supernova')}
+                >
+                  Supernova
+                </button>
+                <button
+                  type="button"
                   className={`dock-btn ${cosmosScenario === 'multiverse' ? 'active' : ''}`}
                   onClick={() => handleSelectCosmosScenario('multiverse')}
                 >
@@ -2267,6 +2364,30 @@ export function App(): React.ReactElement {
                       onClick={() => handleRestartTde(false)}
                     >
                       Restart Plunge
+                    </button>
+                  </>
+                ) : cosmosScenario === 'supernova' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleTriggerSupernovaDetonation}
+                    >
+                      Detonate Core
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleJumpToSupernovaPulsar}
+                    >
+                      Skip to Pulsar
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleRestartSupernova}
+                    >
+                      Replay Act 1
                     </button>
                   </>
                 ) : (
