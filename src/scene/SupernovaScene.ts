@@ -662,11 +662,12 @@ export class SupernovaScene {
     let triggerCameraShock = false;
     let stateChanged = false;
 
-    if (dt > 0) {
+    if (dt !== 0) {
       this.prevSimTimeSec = this.simTimeSec;
-      this.simTimeSec += dt;
+      this.simTimeSec = Math.max(0, this.simTimeSec + dt);
 
       if (
+        dt > 0 &&
         this.prevSimTimeSec < SUPERNOVA_ACT1_END_SEC &&
         this.simTimeSec >= SUPERNOVA_ACT1_END_SEC
       ) {
@@ -675,6 +676,7 @@ export class SupernovaScene {
       }
 
       if (
+        dt > 0 &&
         this.prevSimTimeSec < SUPERNOVA_BOUNCE_SEC &&
         this.simTimeSec >= SUPERNOVA_BOUNCE_SEC
       ) {
@@ -693,8 +695,8 @@ export class SupernovaScene {
       stateChanged = true;
     }
 
-    // Advance photosensitivity-safe visual lighthouse sweep (pauses cleanly when dt === 0)
-    if (dt > 0 && this.state.pulsarPower > 0.005) {
+    // Advance photosensitivity-safe visual lighthouse sweep (reverses cleanly when dt < 0, freezes when dt === 0)
+    if (dt !== 0 && this.state.pulsarPower > 0.005) {
       this.pulsarSpinAngle += dt * this.state.visualSpinHz * Math.PI * 2;
     }
 
