@@ -1,7 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
 import { Dices, Film, RotateCcw, Video, X } from 'lucide-react';
 import { DIRECTOR_RAILS } from '../engine/directorSplines';
-import type { MergerScenarioId } from '../physics/nbodySolver';
+import { MAX_SANDBOX_CORES, type MergerScenarioId } from '../physics/nbodySolver';
 import {
   QUALITY_PARTICLE_COUNTS,
   QUALITY_TIERS,
@@ -13,6 +13,7 @@ import type {
   GalaxyConfig,
   QualityTier,
   RecordAspectRatio,
+  SandboxToolId,
   SimTelemetry,
   SimulationMode,
 } from '../types/galaxy';
@@ -48,7 +49,8 @@ interface AstrophysicsLabProps {
   aspectRatio: RecordAspectRatio;
   isRecording: boolean;
   postcardStampEnabled: boolean;
-  rogueArmed: boolean;
+  timeScale: number;
+  sandboxTool: SandboxToolId | null;
   autoQuality: boolean;
   onUpdateConfig: (partial: Partial<GalaxyConfig>, rebuild: boolean) => void;
   onUpdateCosmosSettings: (partial: Partial<AstrophysicsLabProps['cosmosSettings']>) => void;
@@ -72,7 +74,8 @@ interface AstrophysicsLabProps {
   onToggleDust: () => void;
   onToggleNebula: () => void;
   onSelectMergerScenario: (scenario: MergerScenarioId) => void;
-  onToggleRogueArm: () => void;
+  onSelectSandboxTool: (tool: SandboxToolId | null) => void;
+  onSetTimeScale: (scale: number) => void;
   onStartRail: (railId: DirectorRailId, record: boolean) => void;
   onSetAspectRatio: (ratio: RecordAspectRatio) => void;
   onToggleRecording: () => void;
@@ -132,7 +135,8 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   aspectRatio,
   isRecording,
   postcardStampEnabled,
-  rogueArmed,
+  timeScale,
+  sandboxTool,
   autoQuality,
   onUpdateConfig,
   onUpdateCosmosSettings,
@@ -156,7 +160,8 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onToggleDust,
   onToggleNebula,
   onSelectMergerScenario,
-  onToggleRogueArm,
+  onSelectSandboxTool,
+  onSetTimeScale,
   onStartRail,
   onSetAspectRatio,
   onToggleRecording,
@@ -227,14 +232,30 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
               onChange={(v) => onUpdateConfig({ darkMatterHalo: v }, mode === 'observatory')}
             />
             <SliderControl
-              label="Time Scale"
-              value={config.rotationSpeed}
-              displayValue={`${config.rotationSpeed.toFixed(2)}×`}
-              min={0}
-              max={3.5}
-              step={0.05}
-              onChange={(v) => onUpdateConfig({ rotationSpeed: v }, false)}
+              label="Time Scale (-2× Reverse ↔ +4× Fast)"
+              value={timeScale}
+              displayValue={
+                timeScale === 0
+                  ? '0× Frozen'
+                  : `${timeScale > 0 ? '+' : ''}${timeScale.toFixed(1)}×`
+              }
+              min={-2.0}
+              max={4.0}
+              step={0.25}
+              onChange={(v) => onSetTimeScale(v)}
             />
+            <div className="btn-row">
+              {[-2, -1, 0, 1, 2, 4].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`seg-btn ${Math.abs(timeScale - preset) < 0.06 ? 'active' : ''}`}
+                  onClick={() => onSetTimeScale(preset)}
+                >
+                  {preset === 0 ? '0×' : `${preset > 0 ? '+' : ''}${preset}×`}
+                </button>
+              ))}
+            </div>
           </section>
         )}
 
@@ -377,6 +398,18 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   >
                     Restart Inspiral
                   </button>
+                </div>
+                <div className="btn-row">
+                  {[-2, -1, 0, 1, 2, 4].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`seg-btn ${Math.abs(timeScale - preset) < 0.06 ? 'active' : ''}`}
+                      onClick={() => onSetTimeScale(preset)}
+                    >
+                      {preset === 0 ? '0×' : `${preset > 0 ? '+' : ''}${preset}×`}
+                    </button>
+                  ))}
                 </div>
                 <p className="lab-note">
                   Analytic Peters–Mathews quadrupole orbital decay a(t) ∝ (1 − t/τ)^(1/4)
@@ -539,6 +572,18 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 >
                   Replay Act 1 · Red Supergiant
                 </button>
+                <div className="btn-row">
+                  {[-2, -1, 0, 1, 2, 4].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`seg-btn ${Math.abs(timeScale - preset) < 0.06 ? 'active' : ''}`}
+                      onClick={() => onSetTimeScale(preset)}
+                    >
+                      {preset === 0 ? '0×' : `${preset > 0 ? '+' : ''}${preset}×`}
+                    </button>
+                  ))}
+                </div>
                 <p className="lab-note">
                   Act 1 boiling Red Supergiant → iron-core bounce &amp; Sedov–Taylor Crab Nebula
                   shell → spinning Neutron Star with dipole lines r = R·sin²θ. Enable Sound for
@@ -635,44 +680,77 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
         {/* Merger Sandbox Controls */}
         {mode === 'merger' && (
           <section className="lab-section">
-            <div className="lab-section-title">Restricted N-Body Merger Sandbox</div>
-            <div className="btn-row-2">
+            <div className="lab-section-title">Play-God N-Body Sandbox</div>
+            <div className="btn-row">
               <button
                 type="button"
                 className={`seg-btn ${mergerScenario === 'mw-andromeda' ? 'active' : ''}`}
                 onClick={() => onSelectMergerScenario('mw-andromeda')}
               >
-                MW × Andromeda
+                MW × M31
               </button>
               <button
                 type="button"
                 className={`seg-btn ${mergerScenario === 'm51-flyby' ? 'active' : ''}`}
                 onClick={() => onSelectMergerScenario('m51-flyby')}
               >
-                M51 Tidal Flyby
+                M51 Flyby
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${mergerScenario === 'solo-sandbox' ? 'active' : ''}`}
+                onClick={() => onSelectMergerScenario('solo-sandbox')}
+              >
+                Solo Canvas
               </button>
             </div>
-            <button
-              type="button"
-              className={`seg-btn ${rogueArmed ? 'active' : ''}`}
-              onClick={onToggleRogueArm}
-            >
-              {rogueArmed
-                ? 'Armed: Drag on disk to launch Rogue BH'
-                : 'Launch Rogue Black Hole (Plummer)'}
-            </button>
+            <div className="btn-row">
+              <button
+                type="button"
+                className={`seg-btn ${sandboxTool === 'black-hole' ? 'active' : ''}`}
+                onClick={() =>
+                  onSelectSandboxTool(sandboxTool === 'black-hole' ? null : 'black-hole')
+                }
+              >
+                Black Hole
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${sandboxTool === 'rogue-star' ? 'active' : ''}`}
+                onClick={() =>
+                  onSelectSandboxTool(sandboxTool === 'rogue-star' ? null : 'rogue-star')
+                }
+              >
+                Rogue Star
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${sandboxTool === 'galaxy' ? 'active' : ''}`}
+                disabled={telemetry.sandboxGalaxyCount >= MAX_SANDBOX_CORES}
+                onClick={() =>
+                  onSelectSandboxTool(sandboxTool === 'galaxy' ? null : 'galaxy')
+                }
+                title={
+                  telemetry.sandboxGalaxyCount >= MAX_SANDBOX_CORES
+                    ? `Maximum ${MAX_SANDBOX_CORES} live galaxies active`
+                    : 'Click and drag on the galactic grid to sling a custom spiral galaxy'
+                }
+              >
+                {`+Galaxy (${telemetry.sandboxGalaxyCount}/${MAX_SANDBOX_CORES})`}
+              </button>
+            </div>
             <p className="lab-note">
-              Toomre &amp; Toomre style restricted N-body (
-              {telemetry.starParticles.toLocaleString()} tracer stars/gas +{' '}
-              {telemetry.backgroundParticles.toLocaleString()} deep-field): stars feel both
-              galaxies (full Hernquist + MN + NFW) and rogue BHs, with no star-star
-              self-gravity. Tidal H-II knots ignite at pericenter inside volumetric cores.
+              Pick a tool and drag on the translucent galactic grid to sling custom Black
+              Holes, Hypergiant Rogue Stars, or up to {MAX_SANDBOX_CORES} live galaxies at
+              any angle &amp; velocity. Use the Time Machine bar (-2× ↔ +4×) or scrubber to
+              rewind entire collisions cleanly through checkpoint history.
             </p>
             <p className="lab-note">
-              Cores attract each other as softened point-like masses using 35% of the NFW
-              halo mass. Velocity-Verlet (dt = 0.32 Myr) is symplectic only with friction
-              off; Chandrasekhar friction removes energy. Rogue BHs pull stars one-way
-              without pulling back on the cores (momentum is not conserved while active).
+              Toomre &amp; Toomre restricted N-body (
+              {telemetry.starParticles.toLocaleString()} tracer stars/gas across{' '}
+              {telemetry.sandboxGalaxyCount} {telemetry.sandboxGalaxyCount === 1 ? 'galaxy' : 'galaxies'}):
+              cores attract pairwise with optional Chandrasekhar friction; rogue bodies
+              scatter stars one-way.
             </p>
           </section>
         )}
