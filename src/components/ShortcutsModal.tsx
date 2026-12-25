@@ -7,7 +7,7 @@ interface ShortcutsModalProps {
 
 const SHORTCUTS: Array<[string, string]> = [
   ['Orbit / Pan / Zoom', 'Drag · Right-Drag · Wheel'],
-  ['Pause / Resume', 'Space'],
+  ['Bullet-Time Freeze / Resume', 'Space'],
   ['Reset View / Back to Galaxy', 'R'],
   ['Dive to Black Hole Core', 'C'],
   ['Toggle Bloom', 'G'],
@@ -17,7 +17,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Toggle 2.39:1 Cinema Mode', 'F'],
   ['Hide / Show HUD', 'H'],
   ['Record Clean WebM Video', 'V'],
-  ['Capture PNG Frame', 'P'],
+  ['Save Museum Postcard PNG', 'P'],
   ['Toggle Astrophysics Lab', 'L'],
 ];
 
