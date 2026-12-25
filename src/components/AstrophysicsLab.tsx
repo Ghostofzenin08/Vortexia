@@ -34,6 +34,9 @@ interface AstrophysicsLabProps {
     tdeBhMass: number;
     tdeImpact: number;
     tdeSpeed: number;
+    supernovaEnergy: number;
+    supernovaPulsarHz: number;
+    supernovaFilaments: number;
   };
   config: GalaxyConfig;
   subscribeTelemetry: (listener: () => void) => () => void;
@@ -55,6 +58,9 @@ interface AstrophysicsLabProps {
   onRestartBhMerger: (jumpToPlunge?: boolean) => void;
   onToggleVoidFlight: () => void;
   onRestartTde: (jumpToTear?: boolean) => void;
+  onTriggerSupernovaDetonation: () => void;
+  onJumpToSupernovaPulsar: () => void;
+  onRestartSupernova: () => void;
   onBetweenBranes: () => void;
   onCollideMultiverse: () => void;
   onFractureMultiverse: () => void;
@@ -136,6 +142,9 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onRestartBhMerger,
   onToggleVoidFlight,
   onRestartTde,
+  onTriggerSupernovaDetonation,
+  onJumpToSupernovaPulsar,
+  onRestartSupernova,
   onBetweenBranes,
   onCollideMultiverse,
   onFractureMultiverse,
@@ -264,11 +273,17 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
               </button>
               <button
                 type="button"
+                className={`seg-btn ${cosmosScenario === 'supernova' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('supernova')}
+              >
+                Supernova
+              </button>
+              <button
+                type="button"
                 className={`seg-btn ${cosmosScenario === 'multiverse' ? 'active' : ''}`}
                 onClick={() => onSelectCosmosScenario('multiverse')}
-                style={{ gridColumn: '1 / -1' }}
               >
-                Multiverse · 5D M-Theory Branes
+                Multiverse 5D
               </button>
             </div>
 
@@ -452,6 +467,83 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   Paczyński–Wiita SMBH potential (3 R_s ISCO + apsidal precession) tears a
                   polytrope star crossing Hills radius R_t into a {telemetry.tdeStretchRatio.toFixed(1)}×{' '}
                   stretched tidal ribbon &amp; circularizing Eddington flare.
+                </p>
+              </>
+            ) : cosmosScenario === 'supernova' ? (
+              <>
+                <div className="btn-row">
+                  {[
+                    { label: 'Magnetar', hz: 0.8 },
+                    { label: 'Vela', hz: 11.2 },
+                    { label: 'Crab', hz: 30.2 },
+                    { label: 'ms Pulsar', hz: 90.0 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`seg-btn ${Math.abs(cosmosSettings.supernovaPulsarHz - preset.hz) < 1.2 ? 'active' : ''}`}
+                      onClick={() => onUpdateCosmosSettings({ supernovaPulsarHz: preset.hz })}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <SliderControl
+                  label="Pulsar Radio Spin Rate"
+                  value={cosmosSettings.supernovaPulsarHz}
+                  displayValue={`${cosmosSettings.supernovaPulsarHz.toFixed(1)} Hz`}
+                  min={0.5}
+                  max={120.0}
+                  step={0.5}
+                  onChange={(v) => onUpdateCosmosSettings({ supernovaPulsarHz: v })}
+                />
+                <SliderControl
+                  label="Blast Kinetic Energy"
+                  value={cosmosSettings.supernovaEnergy}
+                  displayValue={`${cosmosSettings.supernovaEnergy.toFixed(2)}×`}
+                  min={0.6}
+                  max={1.8}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ supernovaEnergy: v })}
+                />
+                <SliderControl
+                  label="Crab Nebula Filaments"
+                  value={cosmosSettings.supernovaFilaments}
+                  displayValue={`${cosmosSettings.supernovaFilaments.toFixed(2)}×`}
+                  min={0.4}
+                  max={1.6}
+                  step={0.05}
+                  onChange={(v) => onUpdateCosmosSettings({ supernovaFilaments: v })}
+                />
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className="seg-btn active"
+                    onClick={onTriggerSupernovaDetonation}
+                  >
+                    Detonate Core
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={onJumpToSupernovaPulsar}
+                  >
+                    Skip to Pulsar
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="seg-btn"
+                  onClick={onRestartSupernova}
+                  style={{ width: '100%' }}
+                >
+                  Replay Act 1 · Red Supergiant
+                </button>
+                <p className="lab-note">
+                  Act 1 boiling Red Supergiant → iron-core bounce &amp; Sedov–Taylor Crab Nebula
+                  shell → spinning Neutron Star with dipole lines r = R·sin²θ. Enable Sound for
+                  synthesized Vela/Crab radio ticks (visual beams time-dilate ≤ 1.6 Hz to avoid
+                  strobing).
                 </p>
               </>
             ) : (
