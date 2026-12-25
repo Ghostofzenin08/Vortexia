@@ -86,6 +86,25 @@ export function buildPostcardStampData(input: PostcardStampInput): PostcardStamp
     subject = 'TIDAL DISRUPTION EVENT';
     const phase = telemetry.tdePhase.replace(/-/g, ' ').toUpperCase();
     telemetryLine = `${phase} · STRETCH ${telemetry.tdeStretchRatio.toFixed(1)}×`;
+  } else if (telemetry.cosmosScenario === 'supernova') {
+    const phase = telemetry.supernovaPhase;
+    if (phase === 'red-supergiant') {
+      subject = 'CORE-COLLAPSE SUPERNOVA';
+      telemetryLine = 'ACT 1 · RED SUPERGIANT CONVECTIVE SHELL';
+    } else if (phase === 'core-collapse') {
+      subject = 'CORE-COLLAPSE SUPERNOVA';
+      const speedLabel =
+        telemetry.supernovaExpansionKms > 0
+          ? `${telemetry.supernovaExpansionKms.toLocaleString()} km/s`
+          : 'IRON-CORE IMPLOSION';
+      telemetryLine = `SHOCK BREAKOUT · ${speedLabel}`;
+    } else if (phase === 'nebula-expansion') {
+      subject = 'CRAB NEBULA SHOCK SHELL';
+      telemetryLine = `R ${telemetry.supernovaShockRadiusPc.toFixed(2)} pc · ${telemetry.supernovaExpansionKms.toLocaleString()} km/s`;
+    } else {
+      subject = 'SUPERNOVA · SPINNING PULSAR';
+      telemetryLine = `REMNANT ${telemetry.supernovaShockRadiusPc.toFixed(2)} pc · ${telemetry.supernovaPulsarHz.toFixed(1)} Hz RADIO`;
+    }
   } else {
     subject = '5D M-THEORY BRANES';
     const eventLabel = formatMultiverseEventLabel(telemetry.multiverseEvent);
