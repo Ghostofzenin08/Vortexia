@@ -186,16 +186,16 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
       seed: 12345,
     });
 
-    const e0 = computeCorePairEnergy(state.cores[0], state.cores[1]);
-    const p0 = computeCorePairMomentum(state.cores[0], state.cores[1]);
+    const e0 = computeCorePairEnergy(state.cores[0]!, state.cores[1]!);
+    const p0 = computeCorePairMomentum(state.cores[0]!, state.cores[1]!);
 
     // Integrate 400 symplectic steps (~128 Myr)
     for (let i = 0; i < 400; i++) {
       stepVelocityVerlet(state, 0.025);
     }
 
-    const e1 = computeCorePairEnergy(state.cores[0], state.cores[1]);
-    const p1 = computeCorePairMomentum(state.cores[0], state.cores[1]);
+    const e1 = computeCorePairEnergy(state.cores[0]!, state.cores[1]!);
+    const p1 = computeCorePairMomentum(state.cores[0]!, state.cores[1]!);
 
     const relEnergyDrift = Math.abs((e1 - e0) / Math.abs(e0));
     expect(relEnergyDrift).toBeLessThan(1e-3);
@@ -214,11 +214,11 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
       seed: 12345,
     });
 
-    const e0 = computeCorePairEnergy(state.cores[0], state.cores[1]);
+    const e0 = computeCorePairEnergy(state.cores[0]!, state.cores[1]!);
     for (let i = 0; i < 200; i++) {
       stepVelocityVerlet(state, 0.032);
     }
-    const e1 = computeCorePairEnergy(state.cores[0], state.cores[1]);
+    const e1 = computeCorePairEnergy(state.cores[0]!, state.cores[1]!);
     expect(e1).toBeLessThan(e0);
   });
 
@@ -233,7 +233,7 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
 
     spawnRogueBlackHole(state, 10, 0, 10, -5, 0, -4, 6.0);
     updateSandboxDarkMatter(state, 0.0, 1.0);
-    expect(state.cores[0].potential.haloMass).toBe(0);
+    expect(state.cores[0]!.potential.haloMass).toBe(0);
 
     for (let i = 0; i < 40; i++) {
       stepVelocityVerlet(state, 0.032);
@@ -247,8 +247,8 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
     }
     expect(invalid).toBe(0);
     expect(state.rogues.length).toBe(1);
-    expect(state.cores[1].potential.tiltX).toBe(state.cores[1].tiltX);
-    expect(state.cores[1].potential.tiltZ).toBe(state.cores[1].tiltZ);
+    expect(state.cores[1]!.potential.tiltX).toBe(state.cores[1]!.tiltX);
+    expect(state.cores[1]!.potential.tiltZ).toBe(state.cores[1]!.tiltZ);
   });
 
   it('rotates acceleration equivariantly with the galaxy tilt in addGalaxyAcceleration', () => {
@@ -309,8 +309,8 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
     });
 
     // Isolate the ~31 deg tilted companion galaxy (core 1) by removing core 0's gravity
-    const c0 = state.cores[0];
-    const c1 = state.cores[1];
+    const c0 = state.cores[0]!;
+    const c1 = state.cores[1]!;
     c0.effectiveMass = 0;
     c0.massScale = 0;
     c0.potential = {
@@ -418,8 +418,8 @@ describe('Velocity-Verlet (Leapfrog) N-Body Core & Merger Integrator', () => {
       seed: 202612,
     });
 
-    const c0 = state.cores[0];
-    const c1 = state.cores[1];
+    const c0 = state.cores[0]!;
+    const c1 = state.cores[1]!;
     const initSep = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
     const tracker = createMergerPhaseTracker(initSep);
     const seen = new Set<string>([tracker.phase]);
