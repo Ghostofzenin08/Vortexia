@@ -27,16 +27,21 @@ import {
 } from '../physics/galaxyGenerator';
 import {
   advanceMergerPhaseTracker,
+  computeClosestCoreSeparation,
   createMergerPhaseTracker,
   createMergerSandbox,
   getBarycenter,
-  spawnRogueBlackHole,
+  MAX_SANDBOX_CORES,
+  MAX_SANDBOX_ROGUES,
+  spawnCustomGalaxy,
+  spawnRogueBody,
   stepVelocityVerlet,
   updateSandboxDarkMatter,
   type MergerPhaseTracker,
   type MergerScenarioId,
   type NBodySandboxState,
 } from '../physics/nbodySolver';
+import { SandboxHistoryBuffer } from '../physics/sandboxHistory';
 import {
   evaluateLandmarkWorldPosition,
   getLandmarksForPreset,
@@ -107,6 +112,8 @@ import type {
   MultiverseAudioEvent,
   ProjectedLandmark,
   QualityTier,
+  RogueBodyKind,
+  SandboxToolId,
   SimTelemetry,
   SimulationMode,
   SupernovaAudioEvent,
@@ -124,6 +131,8 @@ import type {
   GalaxyWorkerResponse,
 } from '../workers/galaxyWorker';
 import type {
+  SandboxCoreRenderSnapshot,
+  SandboxRogueRenderSnapshot,
   WorkerInboundMessage,
   WorkerOutboundMessage,
 } from '../workers/nbodyWorker';
@@ -156,6 +165,7 @@ export interface EngineCallbacks {
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
   onDirectorFinished: () => void;
   onRogueLaunched: (count: number) => void;
+  onSandboxEntitySpawned?: (tool: SandboxToolId, count: number) => void;
   allowStartupAutoTier?: boolean;
 }
 
@@ -353,26 +363,35 @@ export class VortexiaEngine {
     volumeVisible: boolean;
   } | null = null;
   private sandboxMaterial: THREE.ShaderMaterial | null = null;
-  private coreMarkers: [THREE.Mesh, THREE.Mesh] | null = null;
-  private coreHaloMats: [THREE.ShaderMaterial, THREE.ShaderMaterial] | null = null;
+  private coreHaloGeo: THREE.SphereGeometry | null = null;
+  private coreMarkers: THREE.Mesh[] = [];
+  private coreHaloMats: THREE.ShaderMaterial[] = [];
   private sandboxCore0Pos = new THREE.Vector3();
   private sandboxCore1Pos = new THREE.Vector3();
   private sandboxCoreSep = 46.0;
+  private sandboxGalaxyCount = 2;
   private rogueMarkerGroup: THREE.Group | null = null;
   private rogueLaunchLine: THREE.Line | null = null;
+  private sandboxGridHelper: THREE.PolarGridHelper | null = null;
+  private sandboxAnchorRing: THREE.Mesh | null = null;
   private nbodyWorker: Worker | null = null;
   private workerBusy = false;
   private sandboxSparePosBuffer: Float32Array | null = null;
   private fallbackSandbox: NBodySandboxState | null = null;
+  private fallbackHistory: SandboxHistoryBuffer | null = null;
+  private fallbackStepsSinceRecord = 0;
   private sandboxStarCount = 48_000;
   private sandboxScenario: MergerScenarioId = 'mw-andromeda';
   private sandboxSimTime = 0;
+  private sandboxHistoryMinTime = 0;
+  private sandboxHistoryMaxTime = 0;
   private sandboxBarycenter = new THREE.Vector3(0, 0, 0);
   private sandboxRogueCount = 0;
   private sandboxAccumulator = 0;
   private mergerPhaseTracker: MergerPhaseTracker = createMergerPhaseTracker(46);
 
-  // Interactive Rogue Black Hole launch state
+  // Interactive Play-God Slingshot launch state
+  private sandboxTool: SandboxToolId | null = null;
   private rogueLaunchArmed = false;
   private rogueDragStart: THREE.Vector3 | null = null;
   private readonly raycaster = new THREE.Raycaster();
@@ -383,6 +402,8 @@ export class VortexiaEngine {
   private generatedData: GeneratedGalaxyData | null = null;
   private mode: SimulationMode = 'observatory';
   private paused = false;
+  private timeScale = 1.0;
+  private lastNonZeroTimeScale = 1.0;
   private glowEnabled = true;
   private dustEnabled = true;
   private nebulaEnabled = true;
@@ -951,53 +972,79 @@ export class VortexiaEngine {
     this.updateBlackHoleScale();
   }
 
-  private buildSandboxSceneObjects(): void {
-    const haloGeo = new THREE.SphereGeometry(1, 32, 20);
-    const makeCoreHaloMat = (
-      boundRadius: number,
-      bulgeScale: number,
-      tiltX: number,
-      tiltZ: number,
-      brightness: number
-    ) =>
-      new THREE.ShaderMaterial({
-        vertexShader: SANDBOX_CORE_VERTEX_SHADER,
-        fragmentShader: SANDBOX_CORE_FRAGMENT_SHADER,
-        uniforms: {
-          uCoreCenter: { value: new THREE.Vector3() },
-          uBoundRadius: { value: boundRadius },
-          uBulgeScale: { value: bulgeScale },
-          uInvRotMat: { value: buildTiltInvMatrix3(tiltX, tiltZ) },
-          uCoreBrightness: { value: brightness },
-          uInfraredBlend: { value: this.config.infraredBlend },
-          uSplitX: { value: this.splitX },
-          uViewportWidth: { value: this.renderer ? this.renderer.domElement.width : 1280 },
-        },
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-        side: THREE.BackSide,
-        blending: THREE.AdditiveBlending,
-      });
+  private createSandboxCoreHalo(
+    boundRadius: number,
+    bulgeScale: number,
+    tiltX: number,
+    tiltZ: number,
+    brightness: number
+  ): { mesh: THREE.Mesh; mat: THREE.ShaderMaterial } {
+    if (!this.coreHaloGeo) {
+      this.coreHaloGeo = new THREE.SphereGeometry(1, 32, 20);
+    }
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: SANDBOX_CORE_VERTEX_SHADER,
+      fragmentShader: SANDBOX_CORE_FRAGMENT_SHADER,
+      uniforms: {
+        uCoreCenter: { value: new THREE.Vector3() },
+        uBoundRadius: { value: boundRadius },
+        uBulgeScale: { value: bulgeScale },
+        uInvRotMat: { value: buildTiltInvMatrix3(tiltX, tiltZ) },
+        uCoreBrightness: { value: brightness },
+        uInfraredBlend: { value: this.config.infraredBlend },
+        uSplitX: { value: this.splitX },
+        uViewportWidth: { value: this.renderer ? this.renderer.domElement.width : 1280 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this.coreHaloGeo, mat);
+    mesh.scale.setScalar(boundRadius);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = false;
+    return { mesh, mat };
+  }
 
-    const m0Mat = makeCoreHaloMat(15.0, 4.0, 0.08, -0.05, 0.105);
-    const m1Mat = makeCoreHaloMat(11.5, 3.1, 0.48, 0.26, 0.095);
-    const m0 = new THREE.Mesh(haloGeo, m0Mat);
-    const m1 = new THREE.Mesh(haloGeo, m1Mat);
-    m0.scale.setScalar(15.0);
-    m1.scale.setScalar(11.5);
-    m0.renderOrder = 2;
-    m1.renderOrder = 2;
-    m0.frustumCulled = false;
-    m1.frustumCulled = false;
-    this.coreMarkers = [m0, m1];
-    this.coreHaloMats = [m0Mat, m1Mat];
-    this.sandboxGroup.add(m0, m1);
+  private buildSandboxSceneObjects(): void {
+    this.coreHaloGeo = new THREE.SphereGeometry(1, 32, 20);
+    const c0 = this.createSandboxCoreHalo(15.0, 4.0, 0.08, -0.05, 0.105);
+    const c1 = this.createSandboxCoreHalo(11.5, 3.1, 0.48, 0.26, 0.095);
+    this.coreMarkers = [c0.mesh, c1.mesh];
+    this.coreHaloMats = [c0.mat, c1.mat];
+    this.sandboxGroup.add(c0.mesh, c1.mesh);
 
     this.rogueMarkerGroup = new THREE.Group();
     this.sandboxGroup.add(this.rogueMarkerGroup);
 
-    // Launch vector preview line when user clicks & drags to launch a rogue black hole
+    // Subtle translucent galactic-plane aiming reticle visible while a Play-God slingshot tool is armed
+    const polarGrid = new THREE.PolarGridHelper(70, 12, 6, 64, 0x38bdf8, 0x1e293b);
+    const gridMat = polarGrid.material as THREE.LineBasicMaterial;
+    gridMat.transparent = true;
+    gridMat.opacity = 0.24;
+    gridMat.depthWrite = false;
+    polarGrid.visible = false;
+    polarGrid.renderOrder = 1;
+    this.sandboxGridHelper = polarGrid;
+    this.sandboxGroup.add(polarGrid);
+
+    const anchorGeo = new THREE.RingGeometry(1.1, 1.55, 36);
+    anchorGeo.rotateX(-Math.PI / 2);
+    const anchorMat = new THREE.MeshBasicMaterial({
+      color: '#f59e0b',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.sandboxAnchorRing = new THREE.Mesh(anchorGeo, anchorMat);
+    this.sandboxAnchorRing.visible = false;
+    this.sandboxAnchorRing.renderOrder = 12;
+    this.sandboxGroup.add(this.sandboxAnchorRing);
+
+    // Launch vector preview line when user clicks & drags to sling an object
     const lineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
       new THREE.Vector3(),
@@ -1005,7 +1052,7 @@ export class VortexiaEngine {
     const lineMat = new THREE.LineBasicMaterial({
       color: '#f8fafc',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
     });
     this.rogueLaunchLine = new THREE.Line(lineGeo, lineMat);
     this.rogueLaunchLine.visible = false;
@@ -2021,17 +2068,16 @@ export class VortexiaEngine {
   public initMergerSimulation(scenario: MergerScenarioId): void {
     this.sandboxScenario = scenario;
     this.sandboxSimTime = 0;
+    this.sandboxHistoryMinTime = 0;
+    this.sandboxHistoryMaxTime = 0;
     this.sandboxRogueCount = 0;
+    this.sandboxGalaxyCount = scenario === 'solo-sandbox' ? 1 : 2;
     this.sandboxAccumulator = 0;
-    this.mergerPhaseTracker = createMergerPhaseTracker(scenario === 'm51-flyby' ? 42.4 : 46.8);
+    this.fallbackStepsSinceRecord = 0;
+    this.mergerPhaseTracker = createMergerPhaseTracker(
+      scenario === 'm51-flyby' ? 42.4 : scenario === 'solo-sandbox' ? 0 : 46.8
+    );
     this.updateRogueMarkers([]);
-    if (this.coreMarkers && this.coreHaloMats) {
-      const compBound = scenario === 'm51-flyby' ? 9.2 : 11.5;
-      const compBulge = scenario === 'm51-flyby' ? 2.5 : 3.1;
-      this.coreMarkers[1].scale.setScalar(compBound);
-      setUniform(this.coreHaloMats[1], 'uBoundRadius', compBound);
-      setUniform(this.coreHaloMats[1], 'uBulgeScale', compBulge);
-    }
 
     if (this.nbodyWorker) {
       this.nbodyWorker.terminate();
@@ -2040,6 +2086,9 @@ export class VortexiaEngine {
     }
     this.sandboxSparePosBuffer = null;
     this.fallbackSandbox = null;
+    this.fallbackHistory = null;
+
+    const maxHistoryFrames = this.capabilities.isMobileOrLowEnd ? 90 : 140;
 
     if (typeof Worker !== 'undefined') {
       try {
@@ -2063,6 +2112,7 @@ export class VortexiaEngine {
           darkMatterHalo: this.config.darkMatterHalo,
           blackHoleMass: this.config.blackHoleMass,
           seed: this.config.seed,
+          maxHistoryFrames,
         };
         this.nbodyWorker.postMessage(msg);
         return;
@@ -2082,6 +2132,12 @@ export class VortexiaEngine {
       blackHoleMass: this.config.blackHoleMass,
       seed: this.config.seed,
     });
+    this.fallbackHistory = new SandboxHistoryBuffer(
+      this.capabilities.isMobileOrLowEnd ? 80 : 120
+    );
+    this.fallbackHistory.reset(this.fallbackSandbox);
+    this.fallbackStepsSinceRecord = 0;
+
     this.mountSandboxPoints(
       new Float32Array(this.fallbackSandbox.positions),
       new Float32Array(this.fallbackSandbox.colors),
@@ -2089,16 +2145,24 @@ export class VortexiaEngine {
       new Float32Array(this.fallbackSandbox.brightness),
       new Float32Array(this.fallbackSandbox.particleKind)
     );
-    const c0 = this.fallbackSandbox.cores[0];
-    const c1 = this.fallbackSandbox.cores[1];
-    const initSep = Math.hypot(c1.x - c0.x, c1.y - c0.y, c1.z - c0.z);
+    const coreSnaps: SandboxCoreRenderSnapshot[] = this.fallbackSandbox.cores.map((c) => ({
+      id: c.id,
+      x: c.x,
+      y: c.y,
+      z: c.z,
+      massScale: c.massScale,
+      tiltX: c.tiltX,
+      tiltZ: c.tiltZ,
+    }));
+    const initSep = computeClosestCoreSeparation(this.fallbackSandbox.cores);
     this.mergerPhaseTracker = createMergerPhaseTracker(initSep);
-    this.updateCoreMarkers([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z]);
+    this.updateCoreMarkers(coreSnaps);
+    this.updateRogueMarkers([]);
     this.emitTelemetryNow();
   }
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
-    if (msg.type === 'initialized') {
+    if (msg.type === 'initialized' || msg.type === 'rebuild') {
       this.sandboxSparePosBuffer = new Float32Array(msg.positions.length);
       this.mountSandboxPoints(
         msg.positions,
@@ -2108,15 +2172,29 @@ export class VortexiaEngine {
         msg.particleKind
       );
       this.sandboxSimTime = msg.simTime;
-      const initSep = Math.hypot(
-        msg.cores[3] - msg.cores[0],
-        msg.cores[4] - msg.cores[1],
-        msg.cores[5] - msg.cores[2]
-      );
-      this.mergerPhaseTracker = createMergerPhaseTracker(initSep);
+      this.sandboxHistoryMinTime = msg.historyMinTime;
+      this.sandboxHistoryMaxTime = msg.historyMaxTime;
+      if (msg.type === 'initialized') {
+        const initSep =
+          msg.cores.length >= 2
+            ? Math.hypot(
+                msg.cores[1]!.x - msg.cores[0]!.x,
+                msg.cores[1]!.y - msg.cores[0]!.y,
+                msg.cores[1]!.z - msg.cores[0]!.z
+              )
+            : 0;
+        this.mergerPhaseTracker = createMergerPhaseTracker(initSep);
+      }
       this.updateCoreMarkers(msg.cores);
+      this.updateRogueMarkers(msg.rogues);
       this.sandboxBarycenter.set(...msg.barycenter);
       this.workerBusy = false;
+      if (msg.type === 'rebuild' && msg.galaxySpawned) {
+        this.callbacks.onSandboxEntitySpawned?.('galaxy', msg.cores.length);
+        if (msg.cores.length >= MAX_SANDBOX_CORES && this.sandboxTool === 'galaxy') {
+          this.setSandboxTool(null);
+        }
+      }
       this.emitTelemetryNow();
       return;
     }
@@ -2124,6 +2202,8 @@ export class VortexiaEngine {
     if (msg.type === 'frame') {
       this.workerBusy = false;
       this.sandboxSimTime = msg.simTime;
+      this.sandboxHistoryMinTime = msg.historyMinTime;
+      this.sandboxHistoryMaxTime = msg.historyMaxTime;
       this.sandboxBarycenter.set(...msg.barycenter);
       this.updateCoreMarkers(msg.cores);
       this.updateRogueMarkers(msg.rogues);
@@ -2191,25 +2271,81 @@ export class VortexiaEngine {
     this.sandboxGroup.add(this.sandboxPoints);
   }
 
-  private updateCoreMarkers(cores: [number, number, number, number, number, number]): void {
-    this.sandboxCore0Pos.set(cores[0], cores[1], cores[2]);
-    this.sandboxCore1Pos.set(cores[3], cores[4], cores[5]);
-    this.sandboxCoreSep = this.sandboxCore0Pos.distanceTo(this.sandboxCore1Pos);
+  private updateCoreMarkers(cores: SandboxCoreRenderSnapshot[]): void {
+    this.sandboxGalaxyCount = cores.length;
+    const c0 = cores[0];
+    const c1 = cores[1];
+    if (c0) {
+      this.sandboxCore0Pos.set(c0.x, c0.y, c0.z);
+    } else {
+      this.sandboxCore0Pos.set(0, 0, 0);
+    }
+    if (c1) {
+      this.sandboxCore1Pos.set(c1.x, c1.y, c1.z);
+    } else {
+      this.sandboxCore1Pos.copy(this.sandboxCore0Pos);
+    }
+
+    if (cores.length >= 2) {
+      let minSep = Infinity;
+      for (let i = 0; i < cores.length; i++) {
+        const a = cores[i]!;
+        for (let j = i + 1; j < cores.length; j++) {
+          const b = cores[j]!;
+          const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+          if (d < minSep) minSep = d;
+        }
+      }
+      this.sandboxCoreSep = Number.isFinite(minSep) ? minSep : 0;
+    } else {
+      this.sandboxCoreSep = 0;
+    }
+
     advanceMergerPhaseTracker(
       this.mergerPhaseTracker,
       this.sandboxCoreSep,
       this.sandboxSimTime
     );
 
-    if (this.coreMarkers && this.coreHaloMats) {
-      this.coreMarkers[0].position.copy(this.sandboxCore0Pos);
-      this.coreMarkers[1].position.copy(this.sandboxCore1Pos);
-      (this.coreHaloMats[0].uniforms.uCoreCenter?.value as THREE.Vector3 | undefined)?.copy(
-        this.sandboxCore0Pos
+    // Grow or shrink volumetric core halo pool cleanly to match 1..4 live galaxies
+    while (this.coreMarkers.length < cores.length) {
+      const idx = this.coreMarkers.length;
+      const spec = cores[idx]!;
+      const boundR = 7.2 + spec.massScale * 7.8;
+      const bulgeS = 1.9 + spec.massScale * 2.1;
+      const created = this.createSandboxCoreHalo(
+        boundR,
+        bulgeS,
+        spec.tiltX,
+        spec.tiltZ,
+        idx === 0 ? 0.105 : 0.092
       );
-      (this.coreHaloMats[1].uniforms.uCoreCenter?.value as THREE.Vector3 | undefined)?.copy(
-        this.sandboxCore1Pos
+      this.coreMarkers.push(created.mesh);
+      this.coreHaloMats.push(created.mat);
+      this.sandboxGroup.add(created.mesh);
+    }
+
+    for (let i = 0; i < this.coreMarkers.length; i++) {
+      const mesh = this.coreMarkers[i]!;
+      const mat = this.coreHaloMats[i]!;
+      const spec = cores[i];
+      if (!spec) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      const boundR = 7.2 + spec.massScale * 7.8;
+      const bulgeS = 1.9 + spec.massScale * 2.1;
+      mesh.position.set(spec.x, spec.y, spec.z);
+      mesh.scale.setScalar(boundR);
+      (mat.uniforms.uCoreCenter?.value as THREE.Vector3 | undefined)?.set(
+        spec.x,
+        spec.y,
+        spec.z
       );
+      setUniform(mat, 'uBoundRadius', boundR);
+      setUniform(mat, 'uBulgeScale', bulgeS);
+      setUniform(mat, 'uInvRotMat', buildTiltInvMatrix3(spec.tiltX, spec.tiltZ));
     }
 
     if (this.sandboxMaterial) {
@@ -2224,32 +2360,32 @@ export class VortexiaEngine {
     }
   }
 
-  private updateRogueMarkers(
-    rogues: Array<{ x: number; y: number; z: number; mass: number }>
-  ): void {
-    if (!this.rogueMarkerGroup) return;
-    this.sandboxRogueCount = rogues.length;
-
-    while (this.rogueMarkerGroup.children.length > rogues.length) {
-      const child = this.rogueMarkerGroup.children.pop();
-      if (child instanceof THREE.Group) {
-        child.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.geometry.dispose();
-            (obj.material as THREE.Material).dispose();
-          }
-        });
-      }
-    }
-
-    while (this.rogueMarkerGroup.children.length < rogues.length) {
-      const g = new THREE.Group();
+  private createRogueMarkerMesh(kind: RogueBodyKind): THREE.Group {
+    const g = new THREE.Group();
+    g.userData.kind = kind;
+    if (kind === 'rogue-star') {
+      const starCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.62, 20, 16),
+        new THREE.MeshBasicMaterial({ color: '#e0f2fe' })
+      );
+      const corona = new THREE.Mesh(
+        new THREE.RingGeometry(0.74, 1.28, 32),
+        new THREE.MeshBasicMaterial({
+          color: '#38bdf8',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.85,
+        })
+      );
+      corona.rotation.x = -Math.PI / 2;
+      g.add(starCore, corona);
+    } else {
       const hole = new THREE.Mesh(
         new THREE.SphereGeometry(0.6, 20, 16),
         new THREE.MeshBasicMaterial({ color: '#000000' })
       );
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.75, 1.05, 32),
+        new THREE.RingGeometry(0.75, 1.08, 32),
         new THREE.MeshBasicMaterial({
           color: '#f59e0b',
           side: THREE.DoubleSide,
@@ -2259,27 +2395,169 @@ export class VortexiaEngine {
       );
       ring.rotation.x = -Math.PI / 2;
       g.add(hole, ring);
-      this.rogueMarkerGroup.add(g);
+    }
+    return g;
+  }
+
+  private disposeRogueMarkerGroup(child: THREE.Object3D): void {
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
+      }
+    });
+  }
+
+  private updateRogueMarkers(rogues: SandboxRogueRenderSnapshot[]): void {
+    if (!this.rogueMarkerGroup) return;
+    this.sandboxRogueCount = rogues.length;
+
+    while (this.rogueMarkerGroup.children.length > rogues.length) {
+      const child = this.rogueMarkerGroup.children.pop();
+      if (child) this.disposeRogueMarkerGroup(child);
     }
 
     for (let i = 0; i < rogues.length; i++) {
       const r = rogues[i]!;
+      const existing = this.rogueMarkerGroup.children[i];
+      if (!existing) {
+        this.rogueMarkerGroup.add(this.createRogueMarkerMesh(r.kind));
+      } else if (existing.userData.kind !== r.kind) {
+        this.rogueMarkerGroup.remove(existing);
+        this.disposeRogueMarkerGroup(existing);
+        const replacement = this.createRogueMarkerMesh(r.kind);
+        this.rogueMarkerGroup.children.splice(i, 0, replacement);
+        replacement.parent = this.rogueMarkerGroup;
+      }
+
       const marker = this.rogueMarkerGroup.children[i]!;
       marker.position.set(r.x, r.y, r.z);
-      const s = 0.75 + Math.cbrt(r.mass) * 0.35;
+      const s =
+        r.kind === 'rogue-star'
+          ? 0.7 + Math.cbrt(r.mass) * 0.34
+          : 0.75 + Math.cbrt(r.mass) * 0.35;
       marker.scale.setScalar(s);
     }
   }
 
-  public setRogueLaunchArmed(armed: boolean): void {
-    this.rogueLaunchArmed = armed && this.mode === 'merger';
+  public setSandboxTool(tool: SandboxToolId | null): void {
+    const activeTool = this.mode === 'merger' ? tool : null;
+    this.sandboxTool = activeTool;
+    this.rogueLaunchArmed = activeTool !== null;
     if (this.controls) {
       this.controls.enabled = !this.rogueLaunchArmed;
     }
     this.canvas.style.cursor = this.rogueLaunchArmed ? 'crosshair' : 'grab';
+    if (this.sandboxGridHelper) {
+      this.sandboxGridHelper.visible = this.rogueLaunchArmed;
+    }
+    if (this.rogueLaunchLine) {
+      const lineMat = this.rogueLaunchLine.material as THREE.LineBasicMaterial;
+      lineMat.color.set(
+        activeTool === 'rogue-star'
+          ? '#38bdf8'
+          : activeTool === 'galaxy'
+            ? '#c084fc'
+            : '#f59e0b'
+      );
+    }
+    if (this.sandboxAnchorRing) {
+      const ringMat = this.sandboxAnchorRing.material as THREE.MeshBasicMaterial;
+      ringMat.color.set(
+        activeTool === 'rogue-star'
+          ? '#38bdf8'
+          : activeTool === 'galaxy'
+            ? '#c084fc'
+            : '#f59e0b'
+      );
+    }
     if (!this.rogueLaunchArmed) {
       this.rogueDragStart = null;
       if (this.rogueLaunchLine) this.rogueLaunchLine.visible = false;
+      if (this.sandboxAnchorRing) this.sandboxAnchorRing.visible = false;
+    }
+  }
+
+  public setRogueLaunchArmed(armed: boolean): void {
+    this.setSandboxTool(armed ? 'black-hole' : null);
+  }
+
+  public scrubSandboxHistory(targetMyr: number): void {
+    if (this.mode !== 'merger') return;
+    const targetTime = clamp(
+      targetMyr / SIM_TIME_TO_MYR,
+      this.sandboxHistoryMinTime,
+      Math.max(this.sandboxHistoryMaxTime, this.sandboxHistoryMinTime)
+    );
+    this.requestSandboxRewind(targetTime);
+  }
+
+  private requestSandboxRewind(targetTime: number): void {
+    if (this.nbodyWorker) {
+      if (this.workerBusy) return;
+      this.workerBusy = true;
+      const spare = this.sandboxSparePosBuffer;
+      this.sandboxSparePosBuffer = null;
+      if (spare) {
+        const msg: WorkerInboundMessage = {
+          type: 'rewind',
+          targetTime,
+          buffer: spare,
+        };
+        this.nbodyWorker.postMessage(msg, [spare.buffer]);
+      } else {
+        const msg: WorkerInboundMessage = {
+          type: 'rewind',
+          targetTime,
+        };
+        this.nbodyWorker.postMessage(msg);
+      }
+      return;
+    }
+
+    if (this.fallbackSandbox && this.fallbackHistory) {
+      const res = this.fallbackHistory.restoreAtTime(targetTime, this.fallbackSandbox);
+      const range = this.fallbackHistory.getTimeRange();
+      this.sandboxSimTime = this.fallbackSandbox.simTime;
+      this.sandboxHistoryMinTime = range.minTime;
+      this.sandboxHistoryMaxTime = range.maxTime;
+      this.sandboxBarycenter.set(...getBarycenter(this.fallbackSandbox));
+      this.updateCoreMarkers(
+        this.fallbackSandbox.cores.map((c) => ({
+          id: c.id,
+          x: c.x,
+          y: c.y,
+          z: c.z,
+          massScale: c.massScale,
+          tiltX: c.tiltX,
+          tiltZ: c.tiltZ,
+        }))
+      );
+      this.updateRogueMarkers(
+        this.fallbackSandbox.rogues.map((r) => ({
+          x: r.x,
+          y: r.y,
+          z: r.z,
+          mass: r.mass,
+          kind: r.kind,
+        }))
+      );
+      if (res.topologyChanged) {
+        this.mountSandboxPoints(
+          new Float32Array(this.fallbackSandbox.positions),
+          new Float32Array(this.fallbackSandbox.colors),
+          new Float32Array(this.fallbackSandbox.sizes),
+          new Float32Array(this.fallbackSandbox.brightness),
+          new Float32Array(this.fallbackSandbox.particleKind)
+        );
+      } else if (this.sandboxPoints) {
+        const attr = this.sandboxPoints.geometry.getAttribute(
+          'position'
+        ) as THREE.BufferAttribute;
+        (attr.array as Float32Array).set(this.fallbackSandbox.positions);
+        attr.needsUpdate = true;
+      }
+      this.emitTelemetryNow();
     }
   }
 
@@ -2292,16 +2570,81 @@ export class VortexiaEngine {
     return this.raycaster.ray.intersectPlane(this.galacticPlane, out) ? out : null;
   }
 
-  private spawnRogueVector(start: THREE.Vector3, end: THREE.Vector3): void {
+  private spawnSandboxVector(start: THREE.Vector3, end: THREE.Vector3): void {
+    const tool: SandboxToolId = this.sandboxTool ?? 'black-hole';
     const delta = end.clone().sub(start);
-    // Drag vector sets initial velocity (clamped to physically realistic intruder range 150-650 km/s)
     const dragLen = delta.length();
     const vel =
       dragLen > 1.5
-        ? delta.multiplyScalar(0.32).clampLength(2.2, 13.5)
-        : start.clone().negate().normalize().multiplyScalar(6.5);
+        ? delta
+            .multiplyScalar(tool === 'galaxy' ? 0.24 : 0.32)
+            .clampLength(1.6, tool === 'galaxy' ? 9.5 : 13.5)
+        : start.clone().negate().normalize().multiplyScalar(tool === 'galaxy' ? 4.4 : 6.5);
 
-    const mass = 4.8; // 4.8e10 M_sun massive dark perturber / rogue compact core
+    if (tool === 'galaxy') {
+      const seed = Math.floor(100_000 + Math.random() * 899_999);
+      if (this.nbodyWorker) {
+        const msg: WorkerInboundMessage = {
+          type: 'spawnGalaxy',
+          x: start.x,
+          y: start.y,
+          z: start.z,
+          vx: vel.x,
+          vy: vel.y,
+          vz: vel.z,
+          blackHoleMass: this.config.blackHoleMass,
+          seed,
+        };
+        this.nbodyWorker.postMessage(msg);
+      } else if (this.fallbackSandbox) {
+        this.fallbackHistory?.prepareForwardResume(this.fallbackSandbox);
+        const added = spawnCustomGalaxy(this.fallbackSandbox, {
+          x: start.x,
+          y: start.y,
+          z: start.z,
+          vx: vel.x,
+          vy: vel.y,
+          vz: vel.z,
+          blackHoleMass: this.config.blackHoleMass,
+          seed,
+        });
+        if (added) {
+          this.fallbackHistory?.markTopologyChanged(this.fallbackSandbox);
+          const range = this.fallbackHistory?.getTimeRange();
+          if (range) {
+            this.sandboxHistoryMinTime = range.minTime;
+            this.sandboxHistoryMaxTime = range.maxTime;
+          }
+          this.mountSandboxPoints(
+            new Float32Array(this.fallbackSandbox.positions),
+            new Float32Array(this.fallbackSandbox.colors),
+            new Float32Array(this.fallbackSandbox.sizes),
+            new Float32Array(this.fallbackSandbox.brightness),
+            new Float32Array(this.fallbackSandbox.particleKind)
+          );
+          this.updateCoreMarkers(
+            this.fallbackSandbox.cores.map((c) => ({
+              id: c.id,
+              x: c.x,
+              y: c.y,
+              z: c.z,
+              massScale: c.massScale,
+              tiltX: c.tiltX,
+              tiltZ: c.tiltZ,
+            }))
+          );
+          this.callbacks.onSandboxEntitySpawned?.('galaxy', this.fallbackSandbox.cores.length);
+          if (this.fallbackSandbox.cores.length >= MAX_SANDBOX_CORES) {
+            this.setSandboxTool(null);
+          }
+          this.emitTelemetryNow();
+        }
+      }
+      return;
+    }
+
+    const kind: RogueBodyKind = tool === 'rogue-star' ? 'rogue-star' : 'black-hole';
+    const mass = kind === 'rogue-star' ? 1.85 : 4.8;
     if (this.nbodyWorker) {
       const msg: WorkerInboundMessage = {
         type: 'spawnRogue',
@@ -2312,23 +2655,38 @@ export class VortexiaEngine {
         vy: vel.y,
         vz: vel.z,
         mass,
+        kind,
       };
       this.nbodyWorker.postMessage(msg);
-      this.sandboxRogueCount = Math.min(6, this.sandboxRogueCount + 1);
+      this.sandboxRogueCount = Math.min(MAX_SANDBOX_ROGUES, this.sandboxRogueCount + 1);
       this.callbacks.onRogueLaunched(this.sandboxRogueCount);
+      this.callbacks.onSandboxEntitySpawned?.(tool, this.sandboxRogueCount);
     } else if (this.fallbackSandbox) {
-      spawnRogueBlackHole(
-        this.fallbackSandbox,
-        start.x,
-        start.y,
-        start.z,
-        vel.x,
-        vel.y,
-        vel.z,
-        mass
-      );
+      this.fallbackHistory?.prepareForwardResume(this.fallbackSandbox);
+      spawnRogueBody(this.fallbackSandbox, {
+        x: start.x,
+        y: start.y,
+        z: start.z,
+        vx: vel.x,
+        vy: vel.y,
+        vz: vel.z,
+        mass,
+        kind,
+      });
+      this.fallbackHistory?.record(this.fallbackSandbox, true);
       this.sandboxRogueCount = this.fallbackSandbox.rogues.length;
+      this.updateRogueMarkers(
+        this.fallbackSandbox.rogues.map((r) => ({
+          x: r.x,
+          y: r.y,
+          z: r.z,
+          mass: r.mass,
+          kind: r.kind,
+        }))
+      );
       this.callbacks.onRogueLaunched(this.sandboxRogueCount);
+      this.callbacks.onSandboxEntitySpawned?.(tool, this.sandboxRogueCount);
+      this.emitTelemetryNow();
     }
   }
 
@@ -2343,6 +2701,10 @@ export class VortexiaEngine {
       this.rogueLaunchLine.geometry.setFromPoints([hit, hit]);
       this.rogueLaunchLine.visible = true;
     }
+    if (this.sandboxAnchorRing) {
+      this.sandboxAnchorRing.position.set(hit.x, hit.y + 0.05, hit.z);
+      this.sandboxAnchorRing.visible = true;
+    }
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
@@ -2355,10 +2717,10 @@ export class VortexiaEngine {
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (!this.rogueLaunchArmed || !this.rogueDragStart) return;
     const hit = this.getGalacticPlaneHit(e.clientX, e.clientY) ?? this.rogueDragStart.clone();
-    this.spawnRogueVector(this.rogueDragStart, hit);
+    this.spawnSandboxVector(this.rogueDragStart, hit);
     this.rogueDragStart = null;
     if (this.rogueLaunchLine) this.rogueLaunchLine.visible = false;
-    this.setRogueLaunchArmed(false);
+    if (this.sandboxAnchorRing) this.sandboxAnchorRing.visible = false;
   };
 
   private readonly onWebGLContextLost = (e: Event): void => {
@@ -2538,6 +2900,19 @@ export class VortexiaEngine {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+    this.timeScale = paused ? 0 : this.lastNonZeroTimeScale || 1.0;
+    this.emitTelemetryNow();
+  }
+
+  public setTimeScale(scale: number): void {
+    const clamped = clamp(scale, -2.0, 4.0);
+    const snapped = Math.abs(clamped) < 0.05 ? 0 : Number(clamped.toFixed(2));
+    this.timeScale = snapped;
+    this.paused = snapped === 0;
+    if (snapped !== 0) {
+      this.lastNonZeroTimeScale = snapped;
+    }
+    this.emitTelemetryNow();
   }
 
   public setLabelsEnabled(enabled: boolean): void {
@@ -2778,13 +3153,10 @@ export class VortexiaEngine {
     setUniform(this.sandboxMaterial, 'uInfraredBlend', this.config.infraredBlend);
     setUniform(this.sandboxMaterial, 'uSplitX', this.splitX);
     setUniform(this.sandboxMaterial, 'uViewportWidth', vpWidth);
-    if (this.coreHaloMats) {
-      setUniform(this.coreHaloMats[0], 'uInfraredBlend', this.config.infraredBlend);
-      setUniform(this.coreHaloMats[0], 'uSplitX', this.splitX);
-      setUniform(this.coreHaloMats[0], 'uViewportWidth', vpWidth);
-      setUniform(this.coreHaloMats[1], 'uInfraredBlend', this.config.infraredBlend);
-      setUniform(this.coreHaloMats[1], 'uSplitX', this.splitX);
-      setUniform(this.coreHaloMats[1], 'uViewportWidth', vpWidth);
+    for (const mat of this.coreHaloMats) {
+      setUniform(mat, 'uInfraredBlend', this.config.infraredBlend);
+      setUniform(mat, 'uSplitX', this.splitX);
+      setUniform(mat, 'uViewportWidth', vpWidth);
     }
 
     const scaleProfile = this.getObservatoryScaleProfile();
@@ -3210,6 +3582,11 @@ export class VortexiaEngine {
       multiverseConstantsLabel: mvSlice.label,
       multiverseEvent: mvSlice.eventMode,
       rogueCount: this.sandboxRogueCount,
+      timeScale: this.paused ? 0 : this.timeScale,
+      sandboxGalaxyCount: this.sandboxGalaxyCount,
+      sandboxHistoryMinMyr: Number((this.sandboxHistoryMinTime * SIM_TIME_TO_MYR).toFixed(1)),
+      sandboxHistoryMaxMyr: Number((this.sandboxHistoryMaxTime * SIM_TIME_TO_MYR).toFixed(1)),
+      sandboxCanRewind: this.sandboxHistoryMaxTime > this.sandboxHistoryMinTime + 0.05,
       contextLost: this.contextLost,
     };
   }
@@ -3324,28 +3701,37 @@ export class VortexiaEngine {
 
     if (!this.paused || this.aboutActive) {
       // Dignified slowed pacing (0.55x) inside the About luxury editorial showcase
-      const pace = this.aboutActive ? 0.55 : 1.0;
-      const pacedDt = rawDt * pace;
+      const signedScale = this.aboutActive ? 0.55 : this.timeScale;
+      const pacedDt = rawDt * signedScale;
       // 1 real second at rotationSpeed=1 advances 0.8 simTime = 8 Myr
       this.simTime += pacedDt * 0.8 * this.config.rotationSpeed;
       this.visualTime += pacedDt;
 
       if (this.mode === 'cosmos' && this.cosmosScenario === 'bh-merger') {
-        this.binaryBhSimTime += rawDt * this.binaryBhSpeed;
+        this.binaryBhSimTime = Math.max(
+          0,
+          this.binaryBhSimTime + rawDt * this.binaryBhSpeed * signedScale
+        );
         this.binaryBhState = computeBinaryBhMergerState(
           this.binaryBhSimTime,
           this.binaryBhMassRatio,
           1.0
         );
-        if (this.prevBhPhase !== 'ringdown' && this.binaryBhState.phase === 'ringdown') {
+        if (
+          signedScale > 0 &&
+          this.prevBhPhase !== 'ringdown' &&
+          this.binaryBhState.phase === 'ringdown'
+        ) {
           this.bhShockElapsedSec = 0;
         }
         this.prevBhPhase = this.binaryBhState.phase;
         this.syncBinaryBhUniforms();
       } else if (this.mode === 'cosmos' && this.cosmosScenario === 'tde' && this.tdeState) {
-        const subDt = (rawDt * this.tdeSpeed) / 2;
-        stepTdeSimulation(this.tdeState, subDt);
-        stepTdeSimulation(this.tdeState, subDt);
+        if (signedScale > 0) {
+          const subDt = (rawDt * this.tdeSpeed * signedScale) / 2;
+          stepTdeSimulation(this.tdeState, subDt);
+          stepTdeSimulation(this.tdeState, subDt);
+        }
         if (this.tdePoints) {
           (this.tdePoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate =
             true;
@@ -3390,50 +3776,89 @@ export class VortexiaEngine {
       }
     }
 
-    // Step N-body Merger Sandbox at decoupled fixed dt (0.032 simTime = 0.32 Myr/step)
+    // Step N-body Merger Sandbox forward (Velocity-Verlet) or smoothly reverse through checkpoint history
     if (this.mode === 'merger' && !this.paused) {
       const fixedDt = 0.032;
-      this.sandboxAccumulator += rawDt * 1.45 * Math.max(0.25, this.config.rotationSpeed);
-      const stepsToRun = Math.min(3, Math.floor(this.sandboxAccumulator / fixedDt));
-      if (stepsToRun > 0) {
-        this.sandboxAccumulator -= stepsToRun * fixedDt;
-        if (this.nbodyWorker && !this.workerBusy) {
-          this.workerBusy = true;
-          const spare = this.sandboxSparePosBuffer;
-          this.sandboxSparePosBuffer = null;
-          if (spare) {
-            const msg: WorkerInboundMessage = {
-              type: 'step',
-              steps: stepsToRun,
-              dt: fixedDt,
-              buffer: spare,
-            };
-            this.nbodyWorker.postMessage(msg, [spare.buffer]);
-          } else {
-            const msg: WorkerInboundMessage = {
-              type: 'step',
-              steps: stepsToRun,
-              dt: fixedDt,
-            };
-            this.nbodyWorker.postMessage(msg);
-          }
-        } else if (this.fallbackSandbox) {
-          for (let s = 0; s < stepsToRun; s++) {
-            stepVelocityVerlet(this.fallbackSandbox, fixedDt);
-          }
-          this.sandboxSimTime = this.fallbackSandbox.simTime;
-          const bary = getBarycenter(this.fallbackSandbox);
-          this.sandboxBarycenter.set(...bary);
-          const c0 = this.fallbackSandbox.cores[0];
-          const c1 = this.fallbackSandbox.cores[1];
-          this.updateCoreMarkers([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z]);
-          this.updateRogueMarkers(this.fallbackSandbox.rogues);
-          if (this.sandboxPoints) {
-            const attr = this.sandboxPoints.geometry.getAttribute(
-              'position'
-            ) as THREE.BufferAttribute;
-            (attr.array as Float32Array).set(this.fallbackSandbox.positions);
-            attr.needsUpdate = true;
+      const rateMult = Math.max(0.25, this.config.rotationSpeed);
+      if (this.timeScale < 0) {
+        if (this.sandboxSimTime > this.sandboxHistoryMinTime + 1e-4) {
+          const nextTime = Math.max(
+            this.sandboxHistoryMinTime,
+            this.sandboxSimTime + rawDt * 1.45 * this.timeScale * rateMult
+          );
+          this.requestSandboxRewind(nextTime);
+        }
+      } else {
+        this.sandboxAccumulator += rawDt * 1.45 * rateMult * this.timeScale;
+        const maxSteps = this.timeScale > 1.8 ? 8 : 4;
+        const stepsToRun = Math.min(maxSteps, Math.floor(this.sandboxAccumulator / fixedDt));
+        if (stepsToRun > 0) {
+          this.sandboxAccumulator -= stepsToRun * fixedDt;
+          if (this.nbodyWorker && !this.workerBusy) {
+            this.workerBusy = true;
+            const spare = this.sandboxSparePosBuffer;
+            this.sandboxSparePosBuffer = null;
+            if (spare) {
+              const msg: WorkerInboundMessage = {
+                type: 'step',
+                steps: stepsToRun,
+                dt: fixedDt,
+                buffer: spare,
+              };
+              this.nbodyWorker.postMessage(msg, [spare.buffer]);
+            } else {
+              const msg: WorkerInboundMessage = {
+                type: 'step',
+                steps: stepsToRun,
+                dt: fixedDt,
+              };
+              this.nbodyWorker.postMessage(msg);
+            }
+          } else if (this.fallbackSandbox) {
+            this.fallbackHistory?.prepareForwardResume(this.fallbackSandbox);
+            for (let s = 0; s < stepsToRun; s++) {
+              stepVelocityVerlet(this.fallbackSandbox, fixedDt);
+              this.fallbackStepsSinceRecord++;
+              if (this.fallbackStepsSinceRecord >= 4) {
+                this.fallbackStepsSinceRecord = 0;
+                this.fallbackHistory?.record(this.fallbackSandbox);
+              }
+            }
+            const range = this.fallbackHistory?.getTimeRange();
+            if (range) {
+              this.sandboxHistoryMinTime = range.minTime;
+              this.sandboxHistoryMaxTime = range.maxTime;
+            }
+            this.sandboxSimTime = this.fallbackSandbox.simTime;
+            const bary = getBarycenter(this.fallbackSandbox);
+            this.sandboxBarycenter.set(...bary);
+            this.updateCoreMarkers(
+              this.fallbackSandbox.cores.map((c) => ({
+                id: c.id,
+                x: c.x,
+                y: c.y,
+                z: c.z,
+                massScale: c.massScale,
+                tiltX: c.tiltX,
+                tiltZ: c.tiltZ,
+              }))
+            );
+            this.updateRogueMarkers(
+              this.fallbackSandbox.rogues.map((r) => ({
+                x: r.x,
+                y: r.y,
+                z: r.z,
+                mass: r.mass,
+                kind: r.kind,
+              }))
+            );
+            if (this.sandboxPoints) {
+              const attr = this.sandboxPoints.geometry.getAttribute(
+                'position'
+              ) as THREE.BufferAttribute;
+              (attr.array as Float32Array).set(this.fallbackSandbox.positions);
+              attr.needsUpdate = true;
+            }
           }
         }
       }
@@ -3464,7 +3889,7 @@ export class VortexiaEngine {
 
     // Step Core-Collapse Supernova -> Spinning Pulsar Birth scene
     if (this.mode === 'cosmos' && this.cosmosScenario === 'supernova' && this.supernovaScene) {
-      const snDt = this.aboutActive ? rawDt * 0.55 : this.paused ? 0 : rawDt;
+      const snDt = this.aboutActive ? rawDt * 0.55 : this.paused ? 0 : rawDt * this.timeScale;
       const snFb = this.supernovaScene.update(snDt, this.visualTime);
       this.supernovaChromaticPulse = snFb.chromaticPulse;
       this.supernovaFovPulse = snFb.fovPulse;
@@ -3893,6 +4318,8 @@ export class VortexiaEngine {
       this.tdeBhSphere,
       this.tdePlungeStarMesh,
       this.rogueLaunchLine,
+      this.sandboxAnchorRing,
+      this.sandboxGridHelper,
     ];
     for (const obj of disposables) {
       if (obj) {
