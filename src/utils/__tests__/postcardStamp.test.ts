@@ -33,6 +33,11 @@ function makeTelemetry(overrides: Partial<SimTelemetry> = {}): SimTelemetry {
     voidGalaxyCount: 140,
     tdePhase: 'spaghettification',
     tdeStretchRatio: 28.4,
+    supernovaPhase: 'red-supergiant',
+    supernovaShockRadiusPc: 0,
+    supernovaExpansionKms: 0,
+    supernovaPulsarHz: 11.2,
+    supernovaPulsarPower: 0,
     multiverseBubbleCount: 3,
     multiverseInsideId: null,
     multiverseInsideName: null,
@@ -166,6 +171,27 @@ describe('buildPostcardStampData', () => {
     });
     expect(tde.subject).toBe('TIDAL DISRUPTION EVENT');
     expect(tde.telemetryLine).toBe('ACCRETION FLARE · STRETCH 44.8×');
+
+    const supernovaPulsar = buildPostcardStampData({
+      telemetry: makeTelemetry({
+        mode: 'cosmos',
+        cosmosScenario: 'supernova',
+        supernovaPhase: 'pulsar-remnant',
+        supernovaShockRadiusPc: 1.84,
+        supernovaExpansionKms: 3420,
+        supernovaPulsarHz: 11.2,
+        supernovaPulsarPower: 1.0,
+      }),
+      presetName: 'Vortexia Grand',
+      mergerScenario: 'mw-andromeda',
+      infraredBlend: 0,
+      splitEnabled: false,
+      alwaysShowCore: false,
+      paused: true,
+    });
+    expect(supernovaPulsar.subject).toBe('SUPERNOVA · SPINNING PULSAR');
+    expect(supernovaPulsar.telemetryLine).toBe('REMNANT 1.84 pc · 11.2 Hz RADIO');
+    expect(supernovaPulsar.bulletTime).toBe(true);
 
     const multiverse = buildPostcardStampData({
       telemetry: makeTelemetry({
