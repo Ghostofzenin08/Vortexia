@@ -34,6 +34,7 @@ import {
 import { SpaceAudioEngine } from './audio/SpaceAudioEngine';
 import { AboutOverlay } from './components/AboutOverlay';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
+import { IntroSequence } from './components/IntroSequence';
 import { LigoStrainHud } from './components/LigoStrainHud';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine, type AboutBackdropPreset } from './engine/VortexiaEngine';
@@ -70,6 +71,13 @@ import {
 } from './utils/videoRecorder';
 
 const HINT_STORAGE_KEY = 'vortexia:hint-dismissed:v1';
+
+function shouldPlayOpeningIntro(search: string, initialMode: SimulationMode): boolean {
+  const params = new URLSearchParams(search);
+  if (params.get('intro') === '1') return true;
+  if (params.get('nointro') === '1') return false;
+  return initialMode === 'observatory';
+}
 
 const QUALITY_TIER_NOTES: Record<QualityTier, string> = {
   eco: 'Mobile / Smooth',
@@ -716,6 +724,11 @@ export function App(): React.ReactElement {
   const [labOpen, setLabOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [aboutBackdrop, setAboutBackdrop] = useState<AboutBackdropPreset>('core');
+  const [introActive, setIntroActive] = useState<boolean>(() =>
+    shouldPlayOpeningIntro(window.location.search, decodeModeFromQuery(window.location.search))
+  );
+  const [introRunId, setIntroRunId] = useState(0);
+  const [engineFirstFrameReady, setEngineFirstFrameReady] = useState(false);
   const [hudHidden, setHudHidden] = useState(initialQuery.get('hud') === '0');
   const [cinemaMode, setCinemaMode] = useState(false);
   const [hudIdle, setHudIdle] = useState(false);
@@ -802,10 +815,17 @@ export function App(): React.ReactElement {
     if (!canvas) return;
 
     const initialMode = decodeModeFromQuery(window.location.search);
+    const playIntro = shouldPlayOpeningIntro(window.location.search, initialMode);
     const hasCustomQuery = window.location.search.length > 0;
     const [cx, cy, cz] = initialPreset.defaultCamera.position;
-    const startCamera =
-      !hasCustomQuery && initialMode === 'observatory'
+    const m = Math.max(0.3, Math.min(3.0, initialConfig.blackHoleMass));
+    const startCamera = playIntro
+      ? {
+          // Dead-center Schwarzschild Black Hole framing so the blazing core nests inside the "0" portal
+          position: [4.8 * m, 1.8 * m, 7.6 * m] as [number, number, number],
+          target: [0, 0, 0] as [number, number, number],
+        }
+      : !hasCustomQuery && initialMode === 'observatory'
         ? {
             position: [cx * 1.24 + 6, cy * 1.16 + 4, cz * 1.24 + 8] as [
               number,
@@ -821,6 +841,9 @@ export function App(): React.ReactElement {
       initialConfig,
       startCamera,
       {
+        onFirstFrameReady: () => {
+          setEngineFirstFrameReady(true);
+        },
         onTelemetry: (nextTelemetry: SimTelemetry) => {
           latestTelemetryRef.current = nextTelemetry;
           setContextLost((prev) =>
@@ -875,7 +898,9 @@ export function App(): React.ReactElement {
     );
     engineRef.current = engine;
 
-    if (initialMode === 'merger') {
+    if (playIntro) {
+      engine.setIntroLock(true);
+    } else if (initialMode === 'merger') {
       engine.setSimulationMode('merger', 'mw-andromeda');
     } else if (initialMode === 'cosmos') {
       engine.setSimulationMode('cosmos', undefined, cosmosScenario);
@@ -1395,6 +1420,47 @@ export function App(): React.ReactElement {
     engineRef.current?.setAboutParallax(nx, ny);
   }, []);
 
+  const handleIntroPortalZoomStart = useCallback(() => {
+    const preset = getPresetById(config.presetId);
+    engineRef.current?.startIntroCameraReveal(
+      preset.defaultCamera.position,
+      preset.defaultCamera.target,
+      1850
+    );
+    // Only triggers subtle sub-bass swell when user has already enabled audio (e.g., on Replay Intro)
+    spaceAudioRef.current?.playIntroPortalSwell();
+  }, [config.presetId]);
+
+  const handleIntroSkip = useCallback(() => {
+    const preset = getPresetById(config.presetId);
+    engineRef.current?.startIntroCameraReveal(
+      preset.defaultCamera.position,
+      preset.defaultCamera.target,
+      900
+    );
+  }, [config.presetId]);
+
+  const handleIntroComplete = useCallback(() => {
+    engineRef.current?.setIntroLock(false);
+    setIntroActive(false);
+  }, []);
+
+  const handleReplayIntro = useCallback(() => {
+    setAboutOpen(false);
+    setMoreMenuOpen(false);
+    setQualityMenuOpen(false);
+    setLabOpen(false);
+    setShortcutsOpen(false);
+    setCinemaMode(false);
+    setMode('observatory');
+    setLabelsEnabled(false);
+    engineRef.current?.setLabelsEnabled(false);
+    engineRef.current?.prepareIntroCoreFraming();
+    setEngineFirstFrameReady(true);
+    setIntroRunId((n) => n + 1);
+    setIntroActive(true);
+  }, []);
+
   const handleToggleCinema = useCallback(() => {
     setMoreMenuOpen(false);
     setQualityMenuOpen(false);
@@ -1414,6 +1480,8 @@ export function App(): React.ReactElement {
       ) {
         return;
       }
+
+      if (introActive) return;
 
       if (e.key === 'a' || e.key === 'A') {
         handleToggleAbout();
@@ -1485,6 +1553,7 @@ export function App(): React.ReactElement {
     handleTogglePause,
     handleToggleRecording,
     handleToggleRogueArm,
+    introActive,
     rogueArmed,
   ]);
 
@@ -1702,13 +1771,15 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {toast && !hudHidden && !isRecording && !cinemaMode && !aboutOpen && <div className="toast-banner">{toast}</div>}
+      {toast && !hudHidden && !isRecording && !cinemaMode && !aboutOpen && !introActive && (
+        <div className="toast-banner">{toast}</div>
+      )}
 
-      <div className={`cinema-letterbox-bar top ${cinemaMode && !aboutOpen ? 'active' : ''}`} aria-hidden="true" />
-      <div className={`cinema-letterbox-bar bottom ${cinemaMode && !aboutOpen ? 'active' : ''}`} aria-hidden="true" />
+      <div className={`cinema-letterbox-bar top ${cinemaMode && !aboutOpen && !introActive ? 'active' : ''}`} aria-hidden="true" />
+      <div className={`cinema-letterbox-bar bottom ${cinemaMode && !aboutOpen && !introActive ? 'active' : ''}`} aria-hidden="true" />
 
       <div
-        className={`hud-layer ${hudHidden || isRecording || aboutOpen ? 'hud-hidden' : ''} ${
+        className={`hud-layer ${hudHidden || isRecording || aboutOpen || introActive ? 'hud-hidden' : ''} ${
           hudIdle && !labOpen && !shortcutsOpen && !moreMenuOpen && !qualityMenuOpen && !rogueArmed
             ? 'hud-auto-idle'
             : ''
@@ -2278,7 +2349,18 @@ export function App(): React.ReactElement {
           backdrop={aboutBackdrop}
           onSelectBackdrop={handleSelectAboutBackdrop}
           onClose={handleCloseAbout}
+          onReplayIntro={handleReplayIntro}
           onParallaxMove={handleAboutParallax}
+        />
+      )}
+
+      {introActive && (
+        <IntroSequence
+          key={introRunId}
+          engineReady={engineFirstFrameReady}
+          onPortalZoomStart={handleIntroPortalZoomStart}
+          onSkip={handleIntroSkip}
+          onComplete={handleIntroComplete}
         />
       )}
 
