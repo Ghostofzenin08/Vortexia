@@ -1,15 +1,15 @@
 /**
  * Restricted N-body sandbox integrator (Toomre & Toomre style) using fixed-step
  * Kick-Drift-Kick Velocity-Verlet:
- *   - Tracer stars move in the combined analytic potentials of both galaxies
+ *   - Tracer stars move in the combined analytic potentials of all active galaxies
  *     (Hernquist bulge + Miyamoto-Nagai disk + full NFW halo + central SMBH)
- *     and any rogue black holes, with no star-star self-gravity.
- *   - Galactic cores attract each other as softened point-like masses using an
+ *     and any rogue black holes or hypergiant rogue stars, with no star-star self-gravity.
+ *   - Galactic cores attract each other pairwise as softened point-like masses using an
  *     effective enclosed core mass (bulge + disk + 0.35 * halo + SMBH) so pair
  *     orbits conserve momentum, rather than integrating the extended halo force.
  *   - Integration is symplectic only when Chandrasekhar dynamical friction is off
  *     (0) and no rogues are active; friction dissipates core orbital energy.
- *   - Rogue Plummer black holes respond to both cores and perturb stars one-way
+ *   - Rogue Plummer bodies respond to all cores and perturb stars one-way
  *     without gravitational back-reaction on the cores (momentum not conserved).
  */
 
@@ -31,9 +31,12 @@ import {
   rotateByTilt,
   type GalaxyPotentialParams,
 } from './potentials';
-import type { MergerPhaseId } from '../types/galaxy';
+import type { MergerPhaseId, RogueBodyKind } from '../types/galaxy';
 
-export type MergerScenarioId = 'mw-andromeda' | 'm51-flyby';
+export type MergerScenarioId = 'mw-andromeda' | 'm51-flyby' | 'solo-sandbox';
+
+export const MAX_SANDBOX_CORES = 4;
+export const MAX_SANDBOX_ROGUES = 10;
 
 export interface GalaxyCoreState {
   id: number;
@@ -56,6 +59,7 @@ export interface GalaxyCoreState {
 
 export interface RogueBlackHole {
   id: number;
+  kind: RogueBodyKind;
   x: number;
   y: number;
   z: number;
@@ -75,7 +79,7 @@ export interface NBodySandboxState {
   fixedDt: number;
   darkMatterHalo: number;
   dynamicalFriction: number;
-  cores: [GalaxyCoreState, GalaxyCoreState];
+  cores: GalaxyCoreState[];
   rogues: RogueBlackHole[];
   /** Interleaved XYZ star positions [x0, y0, z0, ...] */
   positions: Float32Array;
@@ -87,7 +91,7 @@ export interface NBodySandboxState {
   colors: Float32Array;
   sizes: Float32Array;
   brightness: Float32Array;
-  /** 0 = primary galaxy, 1 = companion galaxy */
+  /** Galaxy core index (0..3) */
   galaxyIndex: Uint8Array;
   /** 0 = star, 1 = diffuse nebular/gas cloud, 2 = H-II starburst seed */
   particleKind: Float32Array;
@@ -106,11 +110,10 @@ function computeEffectiveCoreMass(p: GalaxyPotentialParams): number {
 }
 
 /**
- * Evaluates mutual gravitational acceleration + optional Chandrasekhar dynamical
- * friction between the two galactic cores. Conserves core-pair linear momentum
- * (dissipates orbital energy when dynamicalFriction > 0, breaking symplecticity).
+ * Adds symmetric mutual gravitational acceleration + optional Chandrasekhar dynamical
+ * friction between a pair of galactic cores (accumulating onto ax/ay/az).
  */
-export function computeCorePairAccelerations(
+function accumulateCorePairForce(
   c0: GalaxyCoreState,
   c1: GalaxyCoreState,
   dynamicalFriction: number
@@ -125,13 +128,13 @@ export function computeCorePairAccelerations(
 
   // Exact symmetric softened pair force F_12 = G M0 M1 / (r^2 + eps^2)^(3/2) * r_12
   const fPair = G_SIM * invR3;
-  c0.ax = fPair * c1.effectiveMass * dx;
-  c0.ay = fPair * c1.effectiveMass * dy;
-  c0.az = fPair * c1.effectiveMass * dz;
+  c0.ax += fPair * c1.effectiveMass * dx;
+  c0.ay += fPair * c1.effectiveMass * dy;
+  c0.az += fPair * c1.effectiveMass * dz;
 
-  c1.ax = -fPair * c0.effectiveMass * dx;
-  c1.ay = -fPair * c0.effectiveMass * dy;
-  c1.az = -fPair * c0.effectiveMass * dz;
+  c1.ax -= fPair * c0.effectiveMass * dx;
+  c1.ay -= fPair * c0.effectiveMass * dy;
+  c1.az -= fPair * c0.effectiveMass * dz;
 
   // Chandrasekhar dynamical friction from overlapping dark matter halos
   if (dynamicalFriction > 0 && r > 0.25) {
@@ -160,13 +163,14 @@ export function computeCorePairAccelerations(
         erfApprox(X) - (2.0 * X * Math.exp(-X * X)) / Math.sqrt(Math.PI);
 
       const mReduced =
-        (c0.effectiveMass * c1.effectiveMass) / (c0.effectiveMass + c1.effectiveMass);
+        (c0.effectiveMass * c1.effectiveMass) /
+        Math.max(c0.effectiveMass + c1.effectiveMass, 1e-6);
       const dragMag =
         dynamicalFriction *
         (4.0 * Math.PI * G_SIM * G_SIM * mReduced * rhoMean * COULOMB_LOG * chandrasekharBracket) /
         (vRel * vRel * vRel + 0.15);
 
-      const totalM = c0.effectiveMass + c1.effectiveMass;
+      const totalM = Math.max(c0.effectiveMass + c1.effectiveMass, 1e-6);
       const scale0 = (dragMag * c1.effectiveMass) / totalM;
       const scale1 = (dragMag * c0.effectiveMass) / totalM;
 
@@ -177,6 +181,48 @@ export function computeCorePairAccelerations(
       c1.ax -= scale1 * rvx;
       c1.ay -= scale1 * rvy;
       c1.az -= scale1 * rvz;
+    }
+  }
+}
+
+/**
+ * Evaluates mutual gravitational acceleration + optional Chandrasekhar dynamical
+ * friction between two galactic cores. Conserves core-pair linear momentum
+ * (dissipates orbital energy when dynamicalFriction > 0, breaking symplecticity).
+ */
+export function computeCorePairAccelerations(
+  c0: GalaxyCoreState,
+  c1: GalaxyCoreState,
+  dynamicalFriction: number
+): void {
+  c0.ax = 0;
+  c0.ay = 0;
+  c0.az = 0;
+  c1.ax = 0;
+  c1.ay = 0;
+  c1.az = 0;
+  accumulateCorePairForce(c0, c1, dynamicalFriction);
+}
+
+/**
+ * Evaluates all pairwise mutual gravitational accelerations + optional dynamical
+ * friction across 1..4 active galactic cores.
+ */
+export function computeAllCoreAccelerations(
+  cores: GalaxyCoreState[],
+  dynamicalFriction: number
+): void {
+  const n = cores.length;
+  for (let i = 0; i < n; i++) {
+    const c = cores[i]!;
+    c.ax = 0;
+    c.ay = 0;
+    c.az = 0;
+  }
+  for (let i = 0; i < n; i++) {
+    const ci = cores[i]!;
+    for (let j = i + 1; j < n; j++) {
+      accumulateCorePairForce(ci, cores[j]!, dynamicalFriction);
     }
   }
 }
@@ -212,16 +258,17 @@ export function computeCorePairMomentum(
 
 function populateGalaxyStars(
   state: NBodySandboxState,
-  coreIndex: 0 | 1,
+  coreIndex: number,
   startIdx: number,
   count: number,
   maxRadius: number,
   seed: number
 ): void {
   const rng = createSeededRng(seed);
-  const core = state.cores[coreIndex];
+  const core = state.cores[coreIndex]!;
   const { tiltX, tiltZ } = core;
   const bulgeCount = Math.floor(count * 0.16);
+  const numArms = coreIndex === 2 ? 3 : 2;
 
   for (let i = 0; i < count; i++) {
     const idx = startIdx + i;
@@ -257,7 +304,6 @@ function populateGalaxyStars(
       const coreFrac = 1.0 - clamp(r / (maxRadius * 0.25), 0, 1);
       temp = rng.range(3500, 4900) + coreFrac * 1100;
       size = rng.range(0.65, 1.35);
-      // Restrained bulge particle brightness so the volumetric golden core halo shines cleanly without blowing out
       bright = lerp(0.16, 0.42, Math.pow(rng.next(), 1.6));
     } else {
       const r = clamp(
@@ -265,7 +311,7 @@ function populateGalaxyStars(
         1.1,
         maxRadius
       );
-      const armOffset = (i % 2) * Math.PI;
+      const armOffset = (i % numArms) * ((Math.PI * 2) / numArms);
       const inArm = rng.next() < 0.78;
       const spiralPerturb = inArm
         ? armOffset + 2.65 * Math.log(1 + r / 3.0) + rng.gaussian(0, 0.26)
@@ -276,7 +322,7 @@ function populateGalaxyStars(
       lz = Math.sin(angle) * r;
       ly = rng.gaussian(0, 0.38 * (1 - 0.5 * (r / maxRadius)));
 
-      // Exact circular speed from Hernquist + Miyamoto-Nagai + NFW potential!
+      // Exact circular speed from Hernquist + Miyamoto-Nagai + NFW potential
       const vc = computeCircularVelocitySim(r, core.potential);
       const vTangential = vc * (1 + rng.gaussian(0, 0.045));
       const vRadial = rng.gaussian(0, vc * 0.045);
@@ -302,11 +348,12 @@ function populateGalaxyStars(
         size = rng.range(2.8, 5.2);
         bright = rng.range(0.08, 0.18);
       } else {
-        // Primary: vivid sapphire-blue arms; Companion: golden-amber disk rimmed with crisp ice-blue spurs
         temp =
           coreIndex === 0
             ? lerp(rng.range(4800, 7400), rng.range(13000, 27000), Math.pow(rNorm, 0.58))
-            : lerp(rng.range(3300, 4800), rng.range(7200, 12500), Math.pow(rNorm, 0.82));
+            : coreIndex === 1
+              ? lerp(rng.range(3300, 4800), rng.range(7200, 12500), Math.pow(rNorm, 0.82))
+              : lerp(rng.range(9500, 15000), rng.range(20000, 30000), Math.pow(rNorm, 0.65));
         size = rng.range(0.55, 1.35) + lumTail * 0.55;
         bright = lerp(0.18, 0.78, lumTail) * (inArm ? 1.02 : 0.56);
       }
@@ -323,10 +370,31 @@ function populateGalaxyStars(
     state.velocities[o3 + 1] = core.vy + wvy;
     state.velocities[o3 + 2] = core.vz + wvz;
 
-    const [cr, cg, cb] =
-      kind === 2
-        ? srgbToLinearColor([1.0, rng.range(0.14, 0.30), rng.range(0.44, 0.68)])
-        : temperatureToLinearColor(temp, 1.40);
+    let cr: number;
+    let cg: number;
+    let cb: number;
+    if (kind === 2) {
+      [cr, cg, cb] = srgbToLinearColor([1.0, rng.range(0.14, 0.30), rng.range(0.44, 0.68)]);
+    } else if (coreIndex === 2 && !isBulge) {
+      // Dropped Galaxy #3: vivid electric amethyst & ice-cyan spiral palette
+      const tCol = clamp(Math.hypot(lx, lz) / maxRadius, 0, 1);
+      [cr, cg, cb] = srgbToLinearColor([
+        lerp(0.86, 0.44, tCol),
+        lerp(0.62, 0.84, tCol),
+        1.0,
+      ]);
+    } else if (coreIndex >= 3 && !isBulge) {
+      // Dropped Galaxy #4: luminous emerald-aqua & sunlit gold starburst spiral
+      const tCol = clamp(Math.hypot(lx, lz) / maxRadius, 0, 1);
+      [cr, cg, cb] = srgbToLinearColor([
+        lerp(1.0, 0.32, tCol),
+        lerp(0.84, 0.96, tCol),
+        lerp(0.48, 0.84, tCol),
+      ]);
+    } else {
+      [cr, cg, cb] = temperatureToLinearColor(temp, 1.40);
+    }
+
     state.colors[o3] = cr;
     state.colors[o3 + 1] = cg;
     state.colors[o3 + 2] = cb;
@@ -351,12 +419,8 @@ export function createMergerSandbox(options: {
   const dm = clamp(options.darkMatterHalo, 0, 1.6);
 
   const primaryScale = 1.0;
-  const companionScale = options.scenario === 'm51-flyby' ? 0.42 : 0.65;
   const primaryTiltX = 0.08;
   const primaryTiltZ = -0.05;
-  const companionTiltX = 0.48;
-  const companionTiltZ = 0.26;
-
   const p0 = buildPotentialParams(
     dm,
     options.blackHoleMass,
@@ -364,6 +428,55 @@ export function createMergerSandbox(options: {
     primaryTiltX,
     primaryTiltZ
   );
+  const m0 = computeEffectiveCoreMass(p0);
+
+  if (options.scenario === 'solo-sandbox') {
+    const soloCore: GalaxyCoreState = {
+      id: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      ax: 0,
+      ay: 0,
+      az: 0,
+      massScale: primaryScale,
+      tiltX: primaryTiltX,
+      tiltZ: primaryTiltZ,
+      effectiveMass: m0,
+      potential: p0,
+    };
+
+    const state: NBodySandboxState = {
+      scenario: options.scenario,
+      starCount,
+      simTime: 0,
+      fixedDt: 0.032,
+      darkMatterHalo: dm,
+      dynamicalFriction: options.dynamicalFriction ?? 0.55,
+      cores: [soloCore],
+      rogues: [],
+      positions: new Float32Array(starCount * 3),
+      velocities: new Float32Array(starCount * 3),
+      accelerations: new Float32Array(starCount * 3),
+      colors: new Float32Array(starCount * 3),
+      sizes: new Float32Array(starCount),
+      brightness: new Float32Array(starCount),
+      galaxyIndex: new Uint8Array(starCount),
+      particleKind: new Float32Array(starCount),
+    };
+
+    populateGalaxyStars(state, 0, 0, starCount, 26.0, seed);
+    computeAllCoreAccelerations(state.cores, state.dynamicalFriction);
+    computeAllStarAccelerations(state);
+    return state;
+  }
+
+  const companionScale = options.scenario === 'm51-flyby' ? 0.42 : 0.65;
+  const companionTiltX = 0.48;
+  const companionTiltZ = 0.26;
   const p1 = buildPotentialParams(
     dm,
     options.blackHoleMass * 0.7,
@@ -372,12 +485,10 @@ export function createMergerSandbox(options: {
     companionTiltZ
   );
 
-  const m0 = computeEffectiveCoreMass(p0);
   const m1 = computeEffectiveCoreMass(p1);
   const totalM = m0 + m1;
 
   // Center-of-mass frame initial orbital separation and grazing prograde velocity
-  // Chosen so pericenter passage occurs in ~6-10s and strips dramatic tidal tails
   const sepX = options.scenario === 'm51-flyby' ? 38.0 : 44.0;
   const sepY = options.scenario === 'm51-flyby' ? 5.5 : 8.0;
   const sepZ = options.scenario === 'm51-flyby' ? -18.0 : -14.0;
@@ -389,7 +500,6 @@ export function createMergerSandbox(options: {
   const inwardSpeed =
     options.scenario === 'm51-flyby' ? vCircPair * 0.34 : vCircPair * 0.42;
 
-  // Unit separation vector & orthogonal prograde tangent in XZ
   const ux = sepX / rSep;
   const uy = sepY / rSep;
   const uz = sepZ / rSep;
@@ -472,7 +582,7 @@ export function createMergerSandbox(options: {
   );
 
   // Initialize a(t=0) for Kick-Drift-Kick Velocity Verlet
-  computeCorePairAccelerations(core0, core1, state.dynamicalFriction);
+  computeAllCoreAccelerations(state.cores, state.dynamicalFriction);
   computeAllStarAccelerations(state);
 
   return state;
@@ -487,7 +597,7 @@ export function updateSandboxDarkMatter(
   for (const core of state.cores) {
     core.potential = buildPotentialParams(
       state.darkMatterHalo,
-      core.id === 0 ? blackHoleMass : blackHoleMass * 0.7,
+      core.id === 0 ? blackHoleMass : blackHoleMass * Math.max(0.55, core.massScale),
       core.massScale,
       core.tiltX,
       core.tiltZ
@@ -498,10 +608,7 @@ export function updateSandboxDarkMatter(
 
 export function computeAllStarAccelerations(state: NBodySandboxState): void {
   const { positions, accelerations, starCount, cores, rogues } = state;
-  const c0 = cores[0];
-  const c1 = cores[1];
-  const p0 = c0.potential;
-  const p1 = c1.potential;
+  const coreCount = cores.length;
   const rogueCount = rogues.length;
 
   for (let i = 0; i < starCount; i++) {
@@ -514,8 +621,10 @@ export function computeAllStarAccelerations(state: NBodySandboxState): void {
     accelerations[o3 + 1] = 0;
     accelerations[o3 + 2] = 0;
 
-    addGalaxyAcceleration(x, y, z, c0.x, c0.y, c0.z, p0, accelerations, o3);
-    addGalaxyAcceleration(x, y, z, c1.x, c1.y, c1.z, p1, accelerations, o3);
+    for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+      const c = cores[cIdx]!;
+      addGalaxyAcceleration(x, y, z, c.x, c.y, c.z, c.potential, accelerations, o3);
+    }
 
     for (let rIdx = 0; rIdx < rogueCount; rIdx++) {
       const rogue = rogues[rIdx]!;
@@ -532,7 +641,7 @@ export function computeAllStarAccelerations(state: NBodySandboxState): void {
 }
 
 /**
- * Advances the two-galaxy + rogue-black-hole system by one Kick-Drift-Kick
+ * Advances the multi-galaxy + rogue-body system by one Kick-Drift-Kick
  * Velocity-Verlet step of fixed duration dt (symplectic only with friction = 0
  * and no active one-way rogue perturbers).
  */
@@ -540,53 +649,40 @@ const TMP_ROGUE_ACC = new Float64Array(3);
 
 export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt): void {
   const halfDt = 0.5 * dt;
-  const c0 = state.cores[0];
-  const c1 = state.cores[1];
-  const { positions, velocities, accelerations, starCount, rogues } = state;
+  const { cores, positions, velocities, accelerations, starCount, rogues } = state;
+  const coreCount = cores.length;
 
   // 1. Half-kick cores + drift cores
-  c0.vx += c0.ax * halfDt;
-  c0.vy += c0.ay * halfDt;
-  c0.vz += c0.az * halfDt;
-  c0.x += c0.vx * dt;
-  c0.y += c0.vy * dt;
-  c0.z += c0.vz * dt;
+  for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+    const c = cores[cIdx]!;
+    c.vx += c.ax * halfDt;
+    c.vy += c.ay * halfDt;
+    c.vz += c.az * halfDt;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.z += c.vz * dt;
+  }
 
-  c1.vx += c1.ax * halfDt;
-  c1.vy += c1.ay * halfDt;
-  c1.vz += c1.az * halfDt;
-  c1.x += c1.vx * dt;
-  c1.y += c1.vy * dt;
-  c1.z += c1.vz * dt;
-
-  // Advance rogue black holes (KDK under both galactic potentials)
+  // Advance rogue bodies (KDK under all galactic potentials)
   for (let i = 0; i < rogues.length; i++) {
     const rogue = rogues[i]!;
     TMP_ROGUE_ACC[0] = 0;
     TMP_ROGUE_ACC[1] = 0;
     TMP_ROGUE_ACC[2] = 0;
-    addGalaxyAcceleration(
-      rogue.x,
-      rogue.y,
-      rogue.z,
-      c0.x,
-      c0.y,
-      c0.z,
-      c0.potential,
-      TMP_ROGUE_ACC,
-      0
-    );
-    addGalaxyAcceleration(
-      rogue.x,
-      rogue.y,
-      rogue.z,
-      c1.x,
-      c1.y,
-      c1.z,
-      c1.potential,
-      TMP_ROGUE_ACC,
-      0
-    );
+    for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+      const c = cores[cIdx]!;
+      addGalaxyAcceleration(
+        rogue.x,
+        rogue.y,
+        rogue.z,
+        c.x,
+        c.y,
+        c.z,
+        c.potential,
+        TMP_ROGUE_ACC,
+        0
+      );
+    }
     rogue.vx += TMP_ROGUE_ACC[0]! * halfDt;
     rogue.vy += TMP_ROGUE_ACC[1]! * halfDt;
     rogue.vz += TMP_ROGUE_ACC[2]! * halfDt;
@@ -603,45 +699,36 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
   }
 
   // 3. Recompute a(t + dt) for cores, rogues, and stars
-  computeCorePairAccelerations(c0, c1, state.dynamicalFriction);
+  computeAllCoreAccelerations(cores, state.dynamicalFriction);
   computeAllStarAccelerations(state);
 
   // 4. Second half-kick cores, rogues, and stars using a(t + dt)
-  c0.vx += c0.ax * halfDt;
-  c0.vy += c0.ay * halfDt;
-  c0.vz += c0.az * halfDt;
-
-  c1.vx += c1.ax * halfDt;
-  c1.vy += c1.ay * halfDt;
-  c1.vz += c1.az * halfDt;
+  for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+    const c = cores[cIdx]!;
+    c.vx += c.ax * halfDt;
+    c.vy += c.ay * halfDt;
+    c.vz += c.az * halfDt;
+  }
 
   for (let i = 0; i < rogues.length; i++) {
     const rogue = rogues[i]!;
     TMP_ROGUE_ACC[0] = 0;
     TMP_ROGUE_ACC[1] = 0;
     TMP_ROGUE_ACC[2] = 0;
-    addGalaxyAcceleration(
-      rogue.x,
-      rogue.y,
-      rogue.z,
-      c0.x,
-      c0.y,
-      c0.z,
-      c0.potential,
-      TMP_ROGUE_ACC,
-      0
-    );
-    addGalaxyAcceleration(
-      rogue.x,
-      rogue.y,
-      rogue.z,
-      c1.x,
-      c1.y,
-      c1.z,
-      c1.potential,
-      TMP_ROGUE_ACC,
-      0
-    );
+    for (let cIdx = 0; cIdx < coreCount; cIdx++) {
+      const c = cores[cIdx]!;
+      addGalaxyAcceleration(
+        rogue.x,
+        rogue.y,
+        rogue.z,
+        c.x,
+        c.y,
+        c.z,
+        c.potential,
+        TMP_ROGUE_ACC,
+        0
+      );
+    }
     rogue.vx += TMP_ROGUE_ACC[0]! * halfDt;
     rogue.vy += TMP_ROGUE_ACC[1]! * halfDt;
     rogue.vz += TMP_ROGUE_ACC[2]! * halfDt;
@@ -655,9 +742,50 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
 }
 
 /**
- * Spawns a moving Plummer-potential rogue black hole. It orbits under both galactic
- * potentials and perturbs stars one-way without pulling back on the galaxy cores
- * (total momentum is not conserved while rogues are active).
+ * Spawns a moving Plummer-potential rogue black hole or luminous hypergiant rogue star.
+ */
+export function spawnRogueBody(
+  state: NBodySandboxState,
+  options: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    mass?: number;
+    kind?: RogueBodyKind;
+  }
+): RogueBlackHole {
+  const kind: RogueBodyKind = options.kind ?? 'black-hole';
+  const defaultMass = kind === 'rogue-star' ? 1.7 : 4.6;
+  const softening = kind === 'rogue-star' ? 0.95 : 1.4;
+  const nextId =
+    state.rogues.length > 0
+      ? Math.max(...state.rogues.map((r) => r.id)) + 1
+      : 1;
+
+  const rogue: RogueBlackHole = {
+    id: nextId,
+    kind,
+    x: options.x,
+    y: options.y,
+    z: options.z,
+    vx: options.vx,
+    vy: options.vy,
+    vz: options.vz,
+    mass: clamp(options.mass ?? defaultMass, 0.5, 18.0),
+    softening,
+  };
+  state.rogues.push(rogue);
+  if (state.rogues.length > MAX_SANDBOX_ROGUES) {
+    state.rogues.shift();
+  }
+  return rogue;
+}
+
+/**
+ * Backward-compatible helper to spawn a Plummer rogue black hole.
  */
 export function spawnRogueBlackHole(
   state: NBodySandboxState,
@@ -669,34 +797,156 @@ export function spawnRogueBlackHole(
   vz: number,
   mass = 4.2
 ): RogueBlackHole {
-  const rogue: RogueBlackHole = {
-    id: state.rogues.length + 1,
+  return spawnRogueBody(state, {
     x,
     y,
     z,
     vx,
     vy,
     vz,
-    mass: clamp(mass, 0.5, 18.0),
-    softening: 1.4,
-  };
-  state.rogues.push(rogue);
-  // Keep rogue list bounded
-  if (state.rogues.length > 6) {
-    state.rogues.shift();
+    mass,
+    kind: 'black-hole',
+  });
+}
+
+/**
+ * Drops a brand-new rotating custom spiral galaxy (up to MAX_SANDBOX_CORES = 4)
+ * into the live sandbox at any position and launch velocity, expanding the tracer
+ * star buffers seamlessly.
+ */
+export function spawnCustomGalaxy(
+  state: NBodySandboxState,
+  options: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    blackHoleMass: number;
+    massScale?: number;
+    addStarCount?: number;
+    tiltX?: number;
+    tiltZ?: number;
+    seed?: number;
   }
-  return rogue;
+): GalaxyCoreState | null {
+  if (state.cores.length >= MAX_SANDBOX_CORES) {
+    return null;
+  }
+
+  const coreIndex = state.cores.length;
+  const massScale = clamp(options.massScale ?? (coreIndex === 1 ? 0.62 : 0.48), 0.3, 1.0);
+  const tiltPresets: Array<[number, number]> = [
+    [0.08, -0.05],
+    [0.44, 0.26],
+    [-0.52, 0.34],
+    [0.36, -0.48],
+  ];
+  const [defaultTiltX, defaultTiltZ] = tiltPresets[coreIndex % tiltPresets.length]!;
+  const tiltX = options.tiltX ?? defaultTiltX;
+  const tiltZ = options.tiltZ ?? defaultTiltZ;
+
+  const potential = buildPotentialParams(
+    state.darkMatterHalo,
+    options.blackHoleMass * Math.max(0.55, massScale),
+    massScale,
+    tiltX,
+    tiltZ
+  );
+
+  const newCore: GalaxyCoreState = {
+    id: coreIndex,
+    x: options.x,
+    y: options.y,
+    z: options.z,
+    vx: options.vx,
+    vy: options.vy,
+    vz: options.vz,
+    ax: 0,
+    ay: 0,
+    az: 0,
+    massScale,
+    tiltX,
+    tiltZ,
+    effectiveMass: computeEffectiveCoreMass(potential),
+    potential,
+  };
+  state.cores.push(newCore);
+
+  const prevCount = state.starCount;
+  const maxTotal = 72_000;
+  const desiredAdd = clamp(
+    Math.floor(options.addStarCount ?? Math.min(9_500, Math.max(5_000, prevCount * 0.26))),
+    2_000,
+    Math.max(2_000, maxTotal - prevCount)
+  );
+  const nextCount = prevCount + desiredAdd;
+
+  const nextPositions = new Float32Array(nextCount * 3);
+  nextPositions.set(state.positions);
+  const nextVelocities = new Float32Array(nextCount * 3);
+  nextVelocities.set(state.velocities);
+  const nextAccelerations = new Float32Array(nextCount * 3);
+  nextAccelerations.set(state.accelerations);
+  const nextColors = new Float32Array(nextCount * 3);
+  nextColors.set(state.colors);
+  const nextSizes = new Float32Array(nextCount);
+  nextSizes.set(state.sizes);
+  const nextBrightness = new Float32Array(nextCount);
+  nextBrightness.set(state.brightness);
+  const nextGalaxyIndex = new Uint8Array(nextCount);
+  nextGalaxyIndex.set(state.galaxyIndex);
+  const nextParticleKind = new Float32Array(nextCount);
+  nextParticleKind.set(state.particleKind);
+
+  state.positions = nextPositions;
+  state.velocities = nextVelocities;
+  state.accelerations = nextAccelerations;
+  state.colors = nextColors;
+  state.sizes = nextSizes;
+  state.brightness = nextBrightness;
+  state.galaxyIndex = nextGalaxyIndex;
+  state.particleKind = nextParticleKind;
+  state.starCount = nextCount;
+
+  const diskRadius = 14.5 + massScale * 10.5;
+  const seed = options.seed ?? (31337 + coreIndex * 9973 + Math.round(state.simTime * 100));
+  populateGalaxyStars(state, coreIndex, prevCount, desiredAdd, diskRadius, seed);
+
+  computeAllCoreAccelerations(state.cores, state.dynamicalFriction);
+  computeAllStarAccelerations(state);
+  return newCore;
 }
 
 export function getBarycenter(state: NBodySandboxState): [number, number, number] {
-  const c0 = state.cores[0];
-  const c1 = state.cores[1];
-  const mTot = c0.effectiveMass + c1.effectiveMass;
-  return [
-    (c0.x * c0.effectiveMass + c1.x * c1.effectiveMass) / mTot,
-    (c0.y * c0.effectiveMass + c1.y * c1.effectiveMass) / mTot,
-    (c0.z * c0.effectiveMass + c1.z * c1.effectiveMass) / mTot,
-  ];
+  let mTot = 0;
+  let bx = 0;
+  let by = 0;
+  let bz = 0;
+  for (let i = 0; i < state.cores.length; i++) {
+    const c = state.cores[i]!;
+    mTot += c.effectiveMass;
+    bx += c.x * c.effectiveMass;
+    by += c.y * c.effectiveMass;
+    bz += c.z * c.effectiveMass;
+  }
+  if (mTot <= 1e-6) return [0, 0, 0];
+  return [bx / mTot, by / mTot, bz / mTot];
+}
+
+export function computeClosestCoreSeparation(cores: GalaxyCoreState[]): number {
+  if (cores.length < 2) return 0;
+  let minSep = Infinity;
+  for (let i = 0; i < cores.length; i++) {
+    const a = cores[i]!;
+    for (let j = i + 1; j < cores.length; j++) {
+      const b = cores[j]!;
+      const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (d < minSep) minSep = d;
+    }
+  }
+  return Number.isFinite(minSep) ? minSep : 0;
 }
 
 export interface MergerPhaseTracker {
@@ -718,7 +968,7 @@ export function createMergerPhaseTracker(initialSepWorld = 46): MergerPhaseTrack
 }
 
 /**
- * Classifies the live two-galaxy encounter phase using hysteresis around
+ * Classifies the live galactic encounter phase using hysteresis around
  * core separation minima (pericenter) and maxima (apocenter turnaround).
  */
 export function advanceMergerPhaseTracker(
