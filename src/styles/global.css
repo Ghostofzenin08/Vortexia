@@ -1633,10 +1633,38 @@ body,
 
 .about-footer {
   margin-top: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.03em;
   color: rgba(185, 192, 204, 0.56);
+}
+
+.about-replay-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 197, 160, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(230, 203, 165, 0.78);
+  cursor: pointer;
+  transition: border-color 180ms ease, background 180ms ease, color 180ms ease;
+}
+
+.about-replay-btn:hover {
+  border-color: rgba(230, 203, 165, 0.52);
+  background: rgba(217, 197, 160, 0.1);
+  color: #f7f5f0;
 }
 
 .about-backdrop-switcher {
@@ -1781,6 +1809,192 @@ body,
     animation: none;
     opacity: 1;
     transform: none;
+  }
+}
+
+/* =========================================================================
+   Cinematic "OLDEST DREAM 08" Zero-Portal Opening Intro
+   ========================================================================= */
+.intro-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  user-select: none;
+  opacity: 1;
+  transition: opacity 250ms ease;
+}
+
+.intro-root.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.intro-portal-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  transform: scale(1) translateZ(0);
+  will-change: transform;
+  transition: transform 1270ms cubic-bezier(0.72, 0, 0.22, 1);
+}
+
+.intro-portal-layer.is-zooming {
+  transform: scale(var(--intro-zoom-scale, 52)) translateZ(0);
+}
+
+.intro-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Beat 2: Pure CSS transition locking "0" dead-center onto (50vw, 50vh) with zero jump */
+.intro-wordmark-lock {
+  transform: translateX(var(--intro-lock-dx, 0px));
+  transition: transform 330ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-wordmark-lock.is-locked {
+  transform: translateX(0px);
+}
+
+/* Beat 1: Left-to-center studio reveal with luxury directional alpha-mask sweep */
+.intro-wordmark-reveal {
+  animation: introSlideReveal 1120ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.intro-alpha-mask-rect {
+  animation: introAlphaSweep 1080ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.intro-flank-text {
+  font-family: 'Space Grotesk', 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  opacity: 1;
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms ease;
+}
+
+.intro-flank-text.is-dimmed {
+  opacity: 0.06;
+  filter: blur(2.5px);
+}
+
+.intro-zero-stroke {
+  opacity: 1;
+}
+
+.intro-zero-rim {
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-zero-rim.is-lit {
+  opacity: 0.95;
+}
+
+/* True concentric portal cutout opening smoothly right as "0" locks dead-center */
+.intro-aperture-group {
+  transform: scale(0.001);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.intro-aperture-group.is-open {
+  transform: scale(1);
+}
+
+.intro-subtitle {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 62;
+  pointer-events: none;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: clamp(9px, 1.05vw, 11.5px);
+  font-weight: 500;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: rgba(235, 226, 210, 0.66);
+  opacity: 0;
+  animation: introSubtitleIn 720ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards;
+  transition: opacity 280ms ease, filter 280ms ease;
+}
+
+.intro-subtitle.is-dimmed {
+  animation: none;
+  opacity: 0;
+  filter: blur(2px);
+}
+
+.intro-skip-btn {
+  appearance: none;
+  position: fixed;
+  right: clamp(16px, 2.8vw, 34px);
+  bottom: max(18px, env(safe-area-inset-bottom));
+  z-index: 64;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(6, 9, 16, 0.45);
+  backdrop-filter: blur(8px);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #efe7d8;
+  opacity: 0.45;
+  cursor: pointer;
+  transition: opacity 180ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.intro-skip-btn:hover {
+  opacity: 1;
+  border-color: rgba(217, 197, 160, 0.48);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+@keyframes introSlideReveal {
+  0% {
+    opacity: 0;
+    transform: translateX(-14vw);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes introAlphaSweep {
+  0% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+@keyframes introSubtitleIn {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-wordmark-reveal,
+  .intro-alpha-mask-rect {
+    animation: none;
+  }
+  .intro-subtitle {
+    animation: none;
+    opacity: 0.7;
   }
 }
 
