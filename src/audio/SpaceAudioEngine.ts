@@ -150,6 +150,8 @@ export class SpaceAudioEngine {
     this.masterGain.gain.setTargetAtTime(active ? 0.55 : 0.0, now, 0.08);
     if (!active) return;
 
+    const isReversing = (telemetry.timeScale ?? 1) < 0;
+
     // Default silence on chirp channels unless in Binary BH
     let chirpAmp = 0.0;
     let chirpFreq = 55;
@@ -271,6 +273,14 @@ export class SpaceAudioEngine {
       fifthAmp = 0.018 + coreNear * 0.03;
       windFreq = 200 + coreNear * 460;
       windAmp = 0.012 + coreNear * 0.045;
+    }
+
+    if (isReversing) {
+      // Softly pitch-drop ambient drone and mute forward-only ticks/chirp peaks while rewinding
+      droneFreq *= 0.84;
+      fifthFreq *= 0.84;
+      chirpAmp *= 0.35;
+      pulsarActive = false;
     }
 
     this.chirpOsc?.frequency.setTargetAtTime(chirpFreq, now, 0.04);
