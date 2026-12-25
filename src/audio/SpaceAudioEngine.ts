@@ -73,6 +73,15 @@ export class SpaceAudioEngine {
 
   private noiseFilter: BiquadFilterNode | null = null;
   private noiseGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  // Synthesized radio-pulsar voice (lookahead ticks <= 38 Hz + continuous AM buzz > 38 Hz)
+  private nextPulsarTickTime = 0;
+  private pulsarTickCounter = 0;
+  private pulsarBuzzGain: GainNode | null = null;
+  private pulsarLfoOsc: OscillatorNode | null = null;
+  private pulsarLfoGain: GainNode | null = null;
+  private pulsarBuzzFilter: BiquadFilterNode | null = null;
 
   public isEnabled(): boolean {
     return this.enabled;
@@ -89,10 +98,17 @@ export class SpaceAudioEngine {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) {
+      this.nextPulsarTickTime = 0;
+    }
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const target = this.enabled && !paused ? 0.55 : 0.0;
     this.masterGain.gain.setTargetAtTime(target, now, 0.08);
+    if (paused) {
+      this.pulsarBuzzGain?.gain.setTargetAtTime(0.0, now, 0.03);
+      this.pulsarLfoGain?.gain.setTargetAtTime(0.0, now, 0.03);
+    }
   }
 
   public async setEnabled(enable: boolean): Promise<boolean> {
@@ -145,6 +161,9 @@ export class SpaceAudioEngine {
     let fifthAmp = 0.02;
     let windFreq = 260;
     let windAmp = 0.015;
+    let pulsarActive = false;
+    let pulsarHz = 11.2;
+    let pulsarPower = 0.0;
 
     if (telemetry.mode === 'cosmos') {
       if (telemetry.cosmosScenario === 'bh-merger') {
@@ -191,6 +210,36 @@ export class SpaceAudioEngine {
         fifthAmp = telemetry.voidInside ? 0.012 : 0.024;
         windFreq = telemetry.voidInside ? 170 : 250;
         windAmp = telemetry.voidInside ? 0.008 : 0.018;
+      } else if (telemetry.cosmosScenario === 'supernova') {
+        const phase = telemetry.supernovaPhase;
+        pulsarPower = Math.min(1, Math.max(0, telemetry.supernovaPulsarPower || 0));
+        pulsarHz = Math.min(120, Math.max(0.5, telemetry.supernovaPulsarHz || 11.2));
+
+        if (phase === 'red-supergiant') {
+          // Deep simmering convective plasma sub-rumble
+          droneFreq = 46;
+          fifthFreq = 69;
+          droneAmp = 0.115;
+          fifthAmp = 0.024;
+          windFreq = 290;
+          windAmp = 0.038;
+        } else if (phase === 'core-collapse') {
+          droneFreq = 64;
+          fifthFreq = 96;
+          droneAmp = 0.14;
+          fifthAmp = 0.045;
+          windFreq = 780;
+          windAmp = 0.055;
+        } else {
+          // Glowing Crab Nebula synchrotron hum + real synthesized radio-pulsar signal
+          droneFreq = 54;
+          fifthFreq = 81;
+          droneAmp = 0.075;
+          fifthAmp = 0.038 + pulsarPower * 0.022;
+          windFreq = 420 + pulsarPower * 220;
+          windAmp = 0.022 + pulsarPower * 0.016;
+          pulsarActive = pulsarPower > 0.05;
+        }
       } else if (telemetry.cosmosScenario === 'multiverse') {
         // Serene 5D M-Theory hyperspace hum + subtle crystalline fifths
         const between = telemetry.multiverseEvent === 'between-branes';
@@ -240,6 +289,185 @@ export class SpaceAudioEngine {
 
     this.noiseFilter?.frequency.setTargetAtTime(windFreq, now, 0.1);
     this.noiseGain?.gain.setTargetAtTime(windAmp, now, 0.1);
+
+    this.updatePulsarRadioAudio(now, pulsarActive, pulsarHz, pulsarPower);
+  }
+
+  private updatePulsarRadioAudio(
+    now: number,
+    active: boolean,
+    pulsarHz: number,
+    power: number
+  ): void {
+    if (!this.ctx || !this.masterGain || !active || this.paused) {
+      this.nextPulsarTickTime = 0;
+      this.pulsarBuzzGain?.gain.setTargetAtTime(0.0, now, 0.05);
+      this.pulsarLfoGain?.gain.setTargetAtTime(0.0, now, 0.04);
+      return;
+    }
+
+    // Above 38 Hz (millisecond pulsar regime), crossfade smoothly to continuous AM radio buzz
+    if (pulsarHz > 38) {
+      this.nextPulsarTickTime = 0;
+      const buzzAmp = 0.095 * power;
+      this.pulsarLfoOsc?.frequency.setTargetAtTime(pulsarHz, now, 0.03);
+      this.pulsarLfoGain?.gain.setTargetAtTime(buzzAmp * 0.72, now, 0.04);
+      this.pulsarBuzzFilter?.frequency.setTargetAtTime(
+        Math.min(1800, 680 + pulsarHz * 7.5),
+        now,
+        0.06
+      );
+      this.pulsarBuzzGain?.gain.setTargetAtTime(buzzAmp, now, 0.05);
+      return;
+    }
+
+    this.pulsarBuzzGain?.gain.setTargetAtTime(0.0, now, 0.04);
+    this.pulsarLfoGain?.gain.setTargetAtTime(0.0, now, 0.04);
+
+    // Authentic Vela / Crab radio-telescope pulse train (0.5 Hz Magnetar -> 11.2 Hz Vela -> 30.2 Hz Crab)
+    const periodSec = 1.0 / Math.max(0.4, pulsarHz);
+    const lookaheadSec = 0.12;
+    if (this.nextPulsarTickTime < now - 0.02 || this.nextPulsarTickTime > now + periodSec + 0.5) {
+      this.nextPulsarTickTime = now + 0.012;
+    }
+
+    let scheduled = 0;
+    while (this.nextPulsarTickTime < now + lookaheadSec && scheduled < 8) {
+      this.scheduleRadioPulsarTick(this.nextPulsarTickTime, periodSec, power);
+      this.nextPulsarTickTime += periodSec;
+      scheduled++;
+    }
+  }
+
+  private scheduleRadioPulsarTick(atTime: number, periodSec: number, power: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const ctx = this.ctx;
+    this.pulsarTickCounter = (this.pulsarTickCounter + 1) % 1024;
+    // Realistic interstellar scintillation: subtle pulse-to-pulse amplitude variation
+    const scint = 0.82 + 0.30 * Math.abs(Math.sin(this.pulsarTickCounter * 1.73 + 0.4));
+    const pulseDur = Math.min(0.028, Math.max(0.011, periodSec * 0.22));
+    const amp = Math.min(0.24, 0.17 * power * scint);
+
+    // Band-limited cosmic radio static burst (Parkes / Jodrell Bank pulsar signature)
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const offset = ((this.pulsarTickCounter * 0.173) % 1.6);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1020 + (scint - 0.95) * 260, atTime);
+    bp.Q.setValueAtTime(1.85, atTime);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0005, atTime);
+    env.gain.linearRampToValueAtTime(amp, atTime + pulseDur * 0.22);
+    env.gain.exponentialRampToValueAtTime(0.0005, atTime + pulseDur);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(this.masterGain);
+    src.start(atTime, offset, pulseDur + 0.008);
+
+    // Subtle low-end magnetic kick for Magnetar / Vela rates (< 18 Hz)
+    if (periodSec >= 0.055) {
+      const thump = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(165, atTime);
+      thump.frequency.exponentialRampToValueAtTime(62, atTime + pulseDur * 1.15);
+      thumpGain.gain.setValueAtTime(0.0005, atTime);
+      thumpGain.gain.linearRampToValueAtTime(amp * 0.42, atTime + 0.003);
+      thumpGain.gain.exponentialRampToValueAtTime(0.0005, atTime + pulseDur * 1.25);
+      thump.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      thump.start(atTime);
+      thump.stop(atTime + pulseDur * 1.3 + 0.01);
+    }
+  }
+
+  public playSupernovaImplosion(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Gravitational vacuum collapse suck-in right ahead of core bounce
+    const osc = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.43);
+
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(260, now);
+    filt.frequency.exponentialRampToValueAtTime(1650, now + 0.42);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.20, now + 0.36);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  public playSupernovaDetonation(): void {
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Monumental iron-core bounce sub-bass shockwave boom
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(132, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 2.2);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.42, now + 0.018);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 2.55);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 2.65);
+
+    // Broadband incandescent plasma shock blast
+    if (this.noiseBuffer) {
+      const blast = this.ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      blast.loop = true;
+      const blastFilt = this.ctx.createBiquadFilter();
+      blastFilt.type = 'lowpass';
+      blastFilt.frequency.setValueAtTime(3400, now);
+      blastFilt.frequency.exponentialRampToValueAtTime(210, now + 2.7);
+      const blastGain = this.ctx.createGain();
+      blastGain.gain.setValueAtTime(0.001, now);
+      blastGain.gain.linearRampToValueAtTime(0.32, now + 0.025);
+      blastGain.gain.exponentialRampToValueAtTime(0.001, now + 2.95);
+      blast.connect(blastFilt);
+      blastFilt.connect(blastGain);
+      blastGain.connect(this.masterGain);
+      blast.start(now);
+      blast.stop(now + 3.05);
+    }
+
+    // Synchrotron crystalline shock overtone ring
+    const harmonics = [293.66, 440.0, 587.33];
+    for (const f of harmonics) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f * 1.12, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.94, now + 2.4);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.045, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.65);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 2.75);
+    }
   }
 
   public playPortalSweep(): void {
@@ -597,6 +825,7 @@ export class SpaceAudioEngine {
       b2 = 0.950 * b2 + white * 0.048;
       data[i] = (b0 + b1 + b2 + white * 0.04) * 0.28;
     }
+    this.noiseBuffer = noiseBuf;
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = noiseBuf;
     noiseSrc.loop = true;
@@ -612,5 +841,35 @@ export class SpaceAudioEngine {
     noiseSrc.start();
     this.noiseFilter = noiseFilter;
     this.noiseGain = noiseGain;
+
+    // Continuous AM radio-noise voice for high-rate millisecond pulsars (> 38 Hz)
+    const buzzSrc = ctx.createBufferSource();
+    buzzSrc.buffer = noiseBuf;
+    buzzSrc.loop = true;
+    const pulsarBuzzFilter = ctx.createBiquadFilter();
+    pulsarBuzzFilter.type = 'bandpass';
+    pulsarBuzzFilter.frequency.setValueAtTime(980, ctx.currentTime);
+    pulsarBuzzFilter.Q.setValueAtTime(1.6, ctx.currentTime);
+    const pulsarBuzzGain = ctx.createGain();
+    pulsarBuzzGain.gain.setValueAtTime(0.0, ctx.currentTime);
+
+    const pulsarLfoOsc = ctx.createOscillator();
+    pulsarLfoOsc.type = 'sawtooth';
+    pulsarLfoOsc.frequency.setValueAtTime(60, ctx.currentTime);
+    const pulsarLfoGain = ctx.createGain();
+    pulsarLfoGain.gain.setValueAtTime(0.0, ctx.currentTime);
+    pulsarLfoOsc.connect(pulsarLfoGain);
+    pulsarLfoGain.connect(pulsarBuzzGain.gain);
+    pulsarLfoOsc.start();
+
+    buzzSrc.connect(pulsarBuzzFilter);
+    pulsarBuzzFilter.connect(pulsarBuzzGain);
+    pulsarBuzzGain.connect(masterGain);
+    buzzSrc.start();
+
+    this.pulsarBuzzFilter = pulsarBuzzFilter;
+    this.pulsarBuzzGain = pulsarBuzzGain;
+    this.pulsarLfoOsc = pulsarLfoOsc;
+    this.pulsarLfoGain = pulsarLfoGain;
   }
 }
