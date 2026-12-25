@@ -441,6 +441,47 @@ export class SpaceAudioEngine {
     oscR.stop(now + 4.0);
   }
 
+  public playIntroPortalSwell(): void {
+    // Strictly never attempts unauthorized autoplay — fires only when user already enabled audio
+    if (!this.enabled || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Deep Interstellar-style sub-bass swell + warm muted fifth as camera passes through the "0"
+    const sub = this.ctx.createOscillator();
+    const fifth = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    sub.type = 'sine';
+    fifth.type = 'triangle';
+    sub.frequency.setValueAtTime(38, now);
+    sub.frequency.exponentialRampToValueAtTime(64, now + 0.85);
+    sub.frequency.exponentialRampToValueAtTime(44, now + 2.4);
+
+    fifth.frequency.setValueAtTime(57, now);
+    fifth.frequency.exponentialRampToValueAtTime(96, now + 0.85);
+    fifth.frequency.exponentialRampToValueAtTime(66, now + 2.4);
+
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(140, now);
+    filt.frequency.exponentialRampToValueAtTime(420, now + 0.9);
+    filt.frequency.exponentialRampToValueAtTime(160, now + 2.4);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.72);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.55);
+
+    sub.connect(filt);
+    fifth.connect(filt);
+    filt.connect(g);
+    g.connect(this.masterGain);
+
+    sub.start(now);
+    fifth.start(now);
+    sub.stop(now + 2.65);
+    fifth.stop(now + 2.65);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       try {
