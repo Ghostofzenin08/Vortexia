@@ -3091,7 +3091,10 @@ export class VortexiaEngine {
       this.fpsSamples = 0;
       this.fpsAccumulator = 0;
 
+      const inIntroNow = this.introLocked || nowMs < this.introPullbackUntilMs;
+
       if (
+        !inIntroNow &&
         this.warmupSeconds >= 1.4 &&
         !this.paused &&
         !document.hidden &&
@@ -3150,6 +3153,7 @@ export class VortexiaEngine {
 
       // Dedicated raymarch DPR budget: stay <= 1.15 and step cleanly to 0.85 if FPS < 50
       if (
+        !inIntroNow &&
         this.isHeavyRaymarchActive() &&
         this.warmupSeconds >= 1.4 &&
         !this.paused &&
@@ -3585,21 +3589,27 @@ export class VortexiaEngine {
     setUniform(
       this.blackHoleMat,
       'uMaxSteps',
-      inIntroReveal ? 62.0 : this.getBlackHoleMaxSteps()
+      inIntroReveal ? (this.capabilities.isMobileOrLowEnd ? 50.0 : 58.0) : this.getBlackHoleMaxSteps()
     );
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
-    // Lazily capture live galaxy cubemap on dirty transitions (avoid periodic frame spikes)
+    // Lazily capture live galaxy cubemap on dirty transitions (avoid periodic spikes during intro reveal)
     if (this.mode === 'observatory' && (coreReveal > 0.005 || camDistKpc < 24.0)) {
       this.envCubeFrameCounter++;
-      if (this.envCubeDirty || (coreReveal > 0.08 && this.envCubeFrameCounter % 180 === 0)) {
+      if (
+        this.envCubeDirty ||
+        (!inIntroReveal && coreReveal > 0.08 && this.envCubeFrameCounter % 180 === 0)
+      ) {
         this.updateEnvCubemap();
       }
     }
 
-    // While Beat 1 opaque studio curtain fully covers the viewport (after 3 warmup frames compile shaders
-    // & bake cubemaps), skip redundant WebGL2 composer passes so the intro hits locked 60-120 FPS.
-    if (this.introCurtainCovered && this.renderedIntroWarmupFrames >= 3) {
+    // While Beat 1 opaque studio curtain fully covers the viewport — ONLY AFTER galaxy worker
+    // VBOs are uploaded, cubemap is baked, and 2 full WebGL2 frames have compiled every shader —
+    // skip redundant composer passes so Beat 1 runs at effortless locked 60-120 FPS.
+    const sceneWarmed =
+      this.generatedData !== null && !this.envCubeDirty && this.renderedIntroWarmupFrames >= 2;
+    if (this.introCurtainCovered && sceneWarmed) {
       return;
     }
 
@@ -3611,12 +3621,14 @@ export class VortexiaEngine {
       this.composer.render();
     }
 
-    if (this.renderedIntroWarmupFrames < 4) {
-      this.renderedIntroWarmupFrames++;
-    }
-    if (!this.firstFrameSignaled && this.renderedIntroWarmupFrames >= 2) {
-      this.firstFrameSignaled = true;
-      this.callbacks.onFirstFrameReady?.();
+    if (this.generatedData !== null && !this.envCubeDirty) {
+      if (this.renderedIntroWarmupFrames < 4) {
+        this.renderedIntroWarmupFrames++;
+      }
+      if (!this.firstFrameSignaled && this.renderedIntroWarmupFrames >= 2) {
+        this.firstFrameSignaled = true;
+        this.callbacks.onFirstFrameReady?.();
+      }
     }
 
     if (nowMs - this.lastLandmarksTimeMs >= 33) {
