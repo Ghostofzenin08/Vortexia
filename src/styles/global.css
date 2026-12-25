@@ -1813,7 +1813,7 @@ body,
 }
 
 /* =========================================================================
-   Cinematic "OLDEST DREAM 08" Zero-Portal Opening Intro
+   Cinematic "OLDEST DREAM 08" Zero-Portal Opening Intro (Zero-Lag 60 FPS)
    ========================================================================= */
 .intro-root {
   position: fixed;
@@ -1821,111 +1821,99 @@ body,
   z-index: 60;
   overflow: hidden;
   user-select: none;
-  opacity: 1;
-  transition: opacity 250ms ease;
+  pointer-events: auto;
 }
 
-.intro-root.is-fading {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.intro-portal-layer {
+.intro-canvas {
   position: absolute;
   inset: 0;
-  transform-origin: 50% 50%;
-  transform: scale(1) translateZ(0);
-  will-change: transform;
-  transition: transform 1270ms cubic-bezier(0.72, 0, 0.22, 1);
-}
-
-.intro-portal-layer.is-zooming {
-  transform: scale(var(--intro-zoom-scale, 52)) translateZ(0);
-}
-
-.intro-svg {
   display: block;
   width: 100%;
   height: 100%;
+  pointer-events: none;
 }
 
-/* Beat 2: Pure CSS transition locking "0" dead-center onto (50vw, 50vh) with zero jump */
-.intro-wordmark-lock {
-  transform: translateX(var(--intro-lock-dx, 0px));
-  transition: transform 330ms cubic-bezier(0.22, 1, 0.36, 1);
+.intro-wordmark-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
 }
 
-.intro-wordmark-lock.is-locked {
-  transform: translateX(0px);
-}
-
-/* Beat 1: Left-to-center studio reveal with luxury directional alpha-mask sweep */
-.intro-wordmark-reveal {
-  animation: introSlideReveal 1120ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.intro-alpha-mask-rect {
-  animation: introAlphaSweep 1080ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.intro-flank-text {
+.intro-wordmark-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   font-family: 'Space Grotesk', 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  font-size: clamp(23px, 6.4vw, 82px);
   font-weight: 600;
-  letter-spacing: -0.035em;
-  opacity: 1;
-  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms ease;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  will-change: transform, opacity;
 }
 
-.intro-flank-text.is-dimmed {
-  opacity: 0.06;
-  filter: blur(2.5px);
-}
-
-.intro-zero-stroke {
-  opacity: 1;
-}
-
-.intro-zero-rim {
+.intro-flank {
+  display: inline-block;
+  background: linear-gradient(125deg, #ffffff 0%, #efe7d8 54%, #b89f7d 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   opacity: 0;
-  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
 }
 
-.intro-zero-rim.is-lit {
-  opacity: 0.95;
+.intro-flank-left {
+  margin-right: 0.24em;
 }
 
-/* True concentric portal cutout opening smoothly right as "0" locks dead-center */
-.intro-aperture-group {
-  transform: scale(0.001);
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+.intro-flank-right {
+  margin-left: 0.07em;
 }
 
-.intro-aperture-group.is-open {
-  transform: scale(1);
+/* Exact geometric slot matching Space Grotesk 600 cap-height & baseline */
+.intro-zero-slot {
+  display: inline-block;
+  width: 0.58em;
+  height: 0.70em;
+  margin-bottom: 0.035em;
+  flex-shrink: 0;
+}
+
+.intro-hairline {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + clamp(24px, 4.4vw, 54px));
+  width: clamp(110px, 18vw, 240px);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(217, 197, 160, 0.48) 50%,
+    transparent 100%
+  );
+  transform: translateX(-50%) scaleX(0);
+  transform-origin: center;
+  opacity: 0;
+  will-change: transform, opacity;
 }
 
 .intro-subtitle {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  transform: translateX(-50%);
-  z-index: 62;
-  pointer-events: none;
+  top: calc(50% + clamp(36px, 5.8vw, 72px));
+  transform: translate3d(-50%, 8px, 0);
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: clamp(9px, 1.05vw, 11.5px);
+  font-size: clamp(8.5px, 1vw, 11px);
   font-weight: 500;
-  letter-spacing: 0.32em;
+  letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: rgba(235, 226, 210, 0.66);
+  color: rgba(235, 226, 210, 0.7);
   opacity: 0;
-  animation: introSubtitleIn 720ms cubic-bezier(0.16, 1, 0.3, 1) 360ms forwards;
-  transition: opacity 280ms ease, filter 280ms ease;
-}
-
-.intro-subtitle.is-dimmed {
-  animation: none;
-  opacity: 0;
-  filter: blur(2px);
+  will-change: transform, opacity;
 }
 
 .intro-skip-btn {
@@ -1934,18 +1922,17 @@ body,
   right: clamp(16px, 2.8vw, 34px);
   bottom: max(18px, env(safe-area-inset-bottom));
   z-index: 64;
-  padding: 5px 11px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(6, 9, 16, 0.45);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 9, 16, 0.52);
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 500;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: #efe7d8;
-  opacity: 0.45;
+  opacity: 0.48;
   cursor: pointer;
   transition: opacity 180ms ease, border-color 180ms ease, background 180ms ease;
 }
@@ -1954,48 +1941,6 @@ body,
   opacity: 1;
   border-color: rgba(217, 197, 160, 0.48);
   background: rgba(255, 255, 255, 0.08);
-}
-
-@keyframes introSlideReveal {
-  0% {
-    opacity: 0;
-    transform: translateX(-14vw);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes introAlphaSweep {
-  0% {
-    transform: translateX(-115%);
-  }
-  100% {
-    transform: translateX(0%);
-  }
-}
-
-@keyframes introSubtitleIn {
-  0% {
-    opacity: 0;
-    transform: translateX(-50%) translateY(6px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .intro-wordmark-reveal,
-  .intro-alpha-mask-rect {
-    animation: none;
-  }
-  .intro-subtitle {
-    animation: none;
-    opacity: 0.7;
-  }
 }
 
 /* Modal & Recovery Overlay */
