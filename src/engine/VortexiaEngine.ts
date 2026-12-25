@@ -97,6 +97,7 @@ import {
   GALAXY_VOLUME_VERTEX_SHADER,
 } from '../shaders/galaxyVolumeShaders';
 import { MultiverseScene } from '../scene/MultiverseScene';
+import { SupernovaScene } from '../scene/SupernovaScene';
 import type {
   CameraMode,
   CosmosScenarioId,
@@ -108,6 +109,7 @@ import type {
   QualityTier,
   SimTelemetry,
   SimulationMode,
+  SupernovaAudioEvent,
 } from '../types/galaxy';
 import {
   buildPostcardStampData,
@@ -148,6 +150,7 @@ export interface EngineCallbacks {
   onAudioTick?: (telemetry: SimTelemetry) => void;
   onLandmarks?: (landmarks: ProjectedLandmark[]) => void;
   onMultiverseEvent?: (event: MultiverseAudioEvent) => void;
+  onSupernovaEvent?: (event: SupernovaAudioEvent) => void;
   onFirstFrameReady?: () => void;
   onError: (message: string) => void;
   onAutoTierChange: (tier: QualityTier, reason: string) => void;
@@ -322,6 +325,12 @@ export class VortexiaEngine {
   private multiverseScene: MultiverseScene | null = null;
   private multiverseChromaticPulse = 0;
   private multiverseFovPulse = 0;
+  private supernovaScene: SupernovaScene | null = null;
+  private supernovaChromaticPulse = 0;
+  private supernovaFovPulse = 0;
+  private supernovaBlastEnergy = 1.0;
+  private supernovaPulsarHz = 11.2;
+  private supernovaFilamentGain = 1.0;
   private aboutActive = false;
   private aboutBackdrop: AboutBackdropPreset = 'core';
   private aboutParallaxX = 0;
@@ -1381,6 +1390,23 @@ export class VortexiaEngine {
     this.cosmosGroup.add(this.multiverseScene.group);
   }
 
+  private ensureSupernovaScene(): void {
+    if (this.supernovaScene || !this.cosmosGroup) return;
+    this.supernovaScene = new SupernovaScene({
+      isMobile: this.capabilities.isMobileOrLowEnd,
+      pixelRatio: this.renderer.getPixelRatio(),
+      onAudioEvent: (event) => {
+        this.callbacks.onSupernovaEvent?.(event);
+      },
+    });
+    this.supernovaScene.setSettings({
+      blastEnergy: this.supernovaBlastEnergy,
+      pulsarHz: this.supernovaPulsarHz,
+      filamentGain: this.supernovaFilamentGain,
+    });
+    this.cosmosGroup.add(this.supernovaScene.group);
+  }
+
   private ensureCosmicVoidScene(): void {
     if (this.cosmicVoidPoints || !this.cosmosGroup) return;
     const totalCount = this.capabilities.isMobileOrLowEnd ? 16_000 : 26_000;
@@ -1616,6 +1642,7 @@ export class VortexiaEngine {
     if (this.tdePoints) this.tdePoints.visible = scenario === 'tde';
     if (this.tdeBhSphere) this.tdeBhSphere.visible = scenario === 'tde';
     if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = scenario === 'tde';
+    if (this.supernovaScene) this.supernovaScene.group.visible = scenario === 'supernova';
     if (this.multiverseScene) this.multiverseScene.group.visible = scenario === 'multiverse';
 
     if (scenario === 'wormhole') {
@@ -1636,6 +1663,13 @@ export class VortexiaEngine {
       if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = true;
       this.restartTdeSimulation(false);
       this.flyTo([4.8, 11.2, 25.0], [0, 0, 0], 950);
+    } else if (scenario === 'supernova') {
+      this.ensureSupernovaScene();
+      if (this.supernovaScene) {
+        this.supernovaScene.restart();
+        this.supernovaScene.group.visible = true;
+      }
+      this.flyTo([2.2, 5.4, 24.5], [0, 0, 0], 1000);
     } else if (scenario === 'multiverse') {
       this.ensureMultiverseScene();
       if (this.multiverseScene) {
@@ -1652,9 +1686,11 @@ export class VortexiaEngine {
             ? 2.2
             : scenario === 'tde'
               ? 8.5
-              : scenario === 'multiverse'
-                ? 3.2
-                : 5.6;
+              : scenario === 'supernova'
+                ? 3.8
+                : scenario === 'multiverse'
+                  ? 3.2
+                  : 5.6;
     }
     this.syncCosmosSkyDome();
     this.handleResize();
@@ -1811,6 +1847,32 @@ export class VortexiaEngine {
     this.emitTelemetryNow();
   }
 
+  public triggerSupernovaDetonation(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'supernova') return;
+    this.ensureSupernovaScene();
+    this.bhShockElapsedSec = null;
+    this.supernovaScene?.detonateNow();
+    this.emitTelemetryNow();
+  }
+
+  public jumpToSupernovaPulsar(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'supernova') return;
+    this.ensureSupernovaScene();
+    this.bhShockElapsedSec = null;
+    this.supernovaScene?.jumpToPulsar();
+    this.flyTo([2.4, 5.8, 22.0], [0, 0, 0], 950);
+    this.emitTelemetryNow();
+  }
+
+  public restartSupernova(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'supernova') return;
+    this.ensureSupernovaScene();
+    this.bhShockElapsedSec = null;
+    this.supernovaScene?.restart();
+    this.flyTo([2.2, 5.4, 24.5], [0, 0, 0], 900);
+    this.emitTelemetryNow();
+  }
+
   public updateCosmosSettings(options: {
     throatRadius?: number;
     wormholeLensing?: number;
@@ -1823,6 +1885,9 @@ export class VortexiaEngine {
     tdeBhMass?: number;
     tdeImpact?: number;
     tdeSpeed?: number;
+    supernovaEnergy?: number;
+    supernovaPulsarHz?: number;
+    supernovaFilaments?: number;
   }): void {
     if (options.throatRadius !== undefined) {
       this.wormholeThroatRadius = clamp(options.throatRadius, 1.8, 5.2);
@@ -1873,6 +1938,26 @@ export class VortexiaEngine {
     }
     if (rebuildTde && this.mode === 'cosmos' && this.cosmosScenario === 'tde') {
       this.restartTdeSimulation(false);
+    }
+    if (options.supernovaEnergy !== undefined) {
+      this.supernovaBlastEnergy = clamp(options.supernovaEnergy, 0.6, 1.8);
+    }
+    if (options.supernovaPulsarHz !== undefined) {
+      this.supernovaPulsarHz = clamp(options.supernovaPulsarHz, 0.5, 120.0);
+    }
+    if (options.supernovaFilaments !== undefined) {
+      this.supernovaFilamentGain = clamp(options.supernovaFilaments, 0.4, 1.6);
+    }
+    if (
+      options.supernovaEnergy !== undefined ||
+      options.supernovaPulsarHz !== undefined ||
+      options.supernovaFilaments !== undefined
+    ) {
+      this.supernovaScene?.setSettings({
+        blastEnergy: this.supernovaBlastEnergy,
+        pulsarHz: this.supernovaPulsarHz,
+        filamentGain: this.supernovaFilamentGain,
+      });
     }
   }
 
@@ -2860,6 +2945,7 @@ export class VortexiaEngine {
       if (this.tdePoints) this.tdePoints.visible = false;
       if (this.tdeBhSphere) this.tdeBhSphere.visible = false;
       if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = false;
+      if (this.supernovaScene) this.supernovaScene.group.visible = false;
       if (this.multiverseScene) {
         this.multiverseScene.reset();
         this.multiverseScene.group.visible = true;
@@ -2956,6 +3042,9 @@ export class VortexiaEngine {
       if (this.tdePoints) this.tdePoints.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
       if (this.tdeBhSphere) this.tdeBhSphere.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
       if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'tde';
+      if (this.supernovaScene) {
+        this.supernovaScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'supernova';
+      }
       if (this.multiverseScene) {
         this.multiverseScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'multiverse';
       }
@@ -3014,6 +3103,7 @@ export class VortexiaEngine {
       setUniform(mat, 'uViewportWidth', vpWidth);
     }
     this.multiverseScene?.setPixelRatio(pixelRatio);
+    this.supernovaScene?.setPixelRatio(pixelRatio);
     if (this.activeShakeOffset.lengthSq() > 0) {
       this.camera.position.add(this.activeShakeOffset);
       this.composer.render();
@@ -3041,9 +3131,11 @@ export class VortexiaEngine {
           ? this.cosmicVoidData?.count ?? 0
           : this.cosmosScenario === 'tde'
             ? this.tdeState?.count ?? 0
-            : this.cosmosScenario === 'multiverse'
-              ? this.multiverseScene?.getStarCount() ?? 0
-              : 0
+            : this.cosmosScenario === 'supernova'
+              ? this.supernovaScene?.getStarCount() ?? 0
+              : this.cosmosScenario === 'multiverse'
+                ? this.multiverseScene?.getStarCount() ?? 0
+                : 0
         : this.generatedData?.stars.count ?? 0;
     const nebulaParticles = isMerger || isCosmos ? 0 : this.generatedData?.nebulae.count ?? 0;
     const dustParticles = isMerger || isCosmos ? 0 : this.generatedData?.dust.count ?? 0;
@@ -3061,13 +3153,24 @@ export class VortexiaEngine {
       label: '5D Bulk',
       eventMode: 'idle' as const,
     };
+    const snSlice = this.supernovaScene?.getTelemetrySlice() ?? {
+      phase: 'red-supergiant' as const,
+      shockRadiusPc: 0,
+      expansionSpeedKms: 0,
+      pulsarHz: this.supernovaPulsarHz,
+      pulsarPower: 0,
+      simTimeSec: 0,
+      particleCount: 0,
+    };
 
     const currentTimeMyr = isCosmos
       ? this.cosmosScenario === 'bh-merger'
         ? this.binaryBhSimTime
         : this.cosmosScenario === 'tde'
           ? this.tdeState?.simTime ?? 0
-          : this.visualTime
+          : this.cosmosScenario === 'supernova'
+            ? snSlice.simTimeSec
+            : this.visualTime
       : (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
     return {
@@ -3096,6 +3199,11 @@ export class VortexiaEngine {
       voidGalaxyCount: this.cosmicVoidData?.voidGalaxyCount ?? 140,
       tdePhase: this.tdeState?.phase ?? 'approach',
       tdeStretchRatio: this.tdeState?.stretchRatio ?? 1.0,
+      supernovaPhase: snSlice.phase,
+      supernovaShockRadiusPc: snSlice.shockRadiusPc,
+      supernovaExpansionKms: snSlice.expansionSpeedKms,
+      supernovaPulsarHz: snSlice.pulsarHz,
+      supernovaPulsarPower: snSlice.pulsarPower,
       multiverseBubbleCount: mvSlice.braneCount,
       multiverseInsideId: null,
       multiverseInsideName: null,
@@ -3354,6 +3462,23 @@ export class VortexiaEngine {
       this.multiverseFovPulse = 0;
     }
 
+    // Step Core-Collapse Supernova -> Spinning Pulsar Birth scene
+    if (this.mode === 'cosmos' && this.cosmosScenario === 'supernova' && this.supernovaScene) {
+      const snDt = this.aboutActive ? rawDt * 0.55 : this.paused ? 0 : rawDt;
+      const snFb = this.supernovaScene.update(snDt, this.visualTime);
+      this.supernovaChromaticPulse = snFb.chromaticPulse;
+      this.supernovaFovPulse = snFb.fovPulse;
+      if (snFb.triggerCameraShock) {
+        this.bhShockElapsedSec = 0;
+      }
+      if (snFb.stateChanged) {
+        this.emitTelemetryNow();
+      }
+    } else {
+      this.supernovaChromaticPulse = 0;
+      this.supernovaFovPulse = 0;
+    }
+
     // Camera Flight / Catmull-Rom Director Spline / Gentle Orbit
     if (this.aboutActive) {
       // Silky damped mouse parallax + slow dignified orbital showcase drift
@@ -3530,7 +3655,9 @@ export class VortexiaEngine {
     if (
       this.bhShockElapsedSec !== null &&
       this.mode === 'cosmos' &&
-      (this.cosmosScenario === 'bh-merger' || this.cosmosScenario === 'multiverse')
+      (this.cosmosScenario === 'bh-merger' ||
+        this.cosmosScenario === 'multiverse' ||
+        this.cosmosScenario === 'supernova')
     ) {
       if (!this.paused || this.aboutActive) {
         this.bhShockElapsedSec += rawDt;
@@ -3567,7 +3694,12 @@ export class VortexiaEngine {
         ? clamp(48 / Math.pow(Math.max(this.camera.aspect, 0.35), 0.25), 48, 58)
         : 48;
     const targetFov =
-      baseFov - 10 * zoomReveal + warpPulse + shockFovPulse + this.multiverseFovPulse;
+      baseFov -
+      10 * zoomReveal +
+      warpPulse +
+      shockFovPulse +
+      this.multiverseFovPulse +
+      this.supernovaFovPulse;
     const targetNear = 0.2 - 0.16 * zoomReveal;
     if (
       Math.abs(this.camera.fov - targetFov) > 0.05 ||
@@ -3582,7 +3714,8 @@ export class VortexiaEngine {
     if (this.bloomPass) {
       this.bloomPass.threshold = heavyNow
         ? 1.04
-        : this.mode === 'cosmos' && this.cosmosScenario === 'multiverse'
+        : this.mode === 'cosmos' &&
+            (this.cosmosScenario === 'multiverse' || this.cosmosScenario === 'supernova')
           ? 0.94
           : 0.86;
       const baseBloom = this.glowEnabled
@@ -3591,9 +3724,11 @@ export class VortexiaEngine {
             ? Math.min(this.config.bloomStrength, 0.52)
             : this.cosmosScenario === 'tde'
               ? Math.min(this.config.bloomStrength, 0.48)
-              : this.cosmosScenario === 'multiverse'
-                ? Math.min(this.config.bloomStrength, 0.56)
-                : Math.min(this.config.bloomStrength, 0.58)
+              : this.cosmosScenario === 'supernova'
+                ? Math.min(this.config.bloomStrength, 0.58)
+                : this.cosmosScenario === 'multiverse'
+                  ? Math.min(this.config.bloomStrength, 0.56)
+                  : Math.min(this.config.bloomStrength, 0.58)
           : this.config.bloomStrength
         : 0.0;
       this.bloomPass.strength = baseBloom * (1.0 - 0.44 * coreReveal);
@@ -3609,7 +3744,8 @@ export class VortexiaEngine {
     this.chromaticPulseUniform.value = Math.max(
       contactChromatic,
       wormholeChromatic,
-      this.multiverseChromaticPulse
+      this.multiverseChromaticPulse,
+      this.supernovaChromaticPulse
     );
 
     if (this.blackHoleSphere) {
@@ -3786,6 +3922,8 @@ export class VortexiaEngine {
 
     this.multiverseScene?.dispose();
     this.multiverseScene = null;
+    this.supernovaScene?.dispose();
+    this.supernovaScene = null;
     this.composer?.dispose();
     this.renderer?.dispose();
   }
