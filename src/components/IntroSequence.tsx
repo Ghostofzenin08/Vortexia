@@ -1,125 +1,138 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * Timing constants for the ~3.0s OLDEST DREAM 08 Zero-Portal opening intro:
- *   - Beat 1 (0.00s – 1.25s): Left-to-center studio reveal on opaque #010205 curtain
- *   - Beat 2 (1.25s – 1.58s): "0" locks dead-center, aperture opens onto live black hole, photon rim ignites
- *   - Beat 3 (1.58s – 2.85s): GPU-composited scale(1 -> 54) zoom through the "0" synced with camera pullback
- *   - Fade   (2.85s – 3.10s): 250ms residual fade -> complete DOM unmount
+ * Cinema choreography timings (~3.15s total — locked 60 FPS vector canvas + GPU HTML transforms):
+ *   - Beat 1 (0.00s – 1.30s): Atmospheric obsidian studio reveal; OLDEST DREAM 08 glides cleanly left -> center
+ *   - Beat 2 (1.30s – 1.88s): Exact measured "0" locks dead-center, vector aperture opens onto live black hole,
+ *                             photon ring + horizontal IMAX anamorphic flare ignite
+ *   - Beat 3 (1.88s – 3.10s): Analytical vector 2D canvas zoom through the "0" (1x -> full viewport clear, zero blur,
+ *                             zero SVG mask repaints!) synced with quintic Observatory galaxy pullback -> DOM unmount
  */
 export const INTRO_TIMING = {
-  BEAT1_MS: 1250,
-  MAX_READY_WAIT_MS: 1400,
-  BEAT2_LOCK_MS: 330,
-  BEAT3_ZOOM_MS: 1270,
-  FADE_OUT_MS: 250,
+  BEAT1_MS: 1300,
+  MAX_READY_WAIT_MS: 1450,
+  BEAT2_LOCK_MS: 580,
+  BEAT3_ZOOM_MS: 1220,
+  SKIP_FADE_MS: 240,
 } as const;
-
-type IntroPhase = 'reveal' | 'lock' | 'zoom' | 'fade' | 'skipping';
 
 interface IntroSequenceProps {
   engineReady: boolean;
+  onApertureOpen: () => void;
   onPortalZoomStart: () => void;
   onSkip: () => void;
   onComplete: () => void;
 }
 
+interface DustMote {
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+  alpha: number;
+  warm: boolean;
+  phase: number;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function easeOutExpo(t: number): number {
+  return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+function easeInOutQuart(t: number): number {
+  return t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2;
+}
+
+function easeInQuart(t: number): number {
+  return t * t * t * t;
+}
+
+function drawStadiumPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number
+): void {
+  const halfW = w * 0.5;
+  const halfH = h * 0.5;
+  const r = Math.min(halfW, halfH);
+  const x = cx - halfW;
+  const y = cy - halfH;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+function createStudioMotes(count: number): DustMote[] {
+  const motes: DustMote[] = [];
+  let s = 918273;
+  const next = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < count; i++) {
+    motes.push({
+      x: next(),
+      y: next(),
+      r: 0.65 + next() * 1.45,
+      vx: (next() - 0.5) * 0.008,
+      vy: -0.003 - next() * 0.007,
+      alpha: 0.14 + next() * 0.34,
+      warm: next() > 0.38,
+      phase: next() * Math.PI * 2,
+    });
+  }
+  return motes;
+}
+
 export const IntroSequence: React.FC<IntroSequenceProps> = ({
   engineReady,
+  onApertureOpen,
   onPortalZoomStart,
   onSkip,
   onComplete,
 }) => {
-  const [phase, setPhase] = useState<IntroPhase>('reveal');
-  const [beat1Elapsed, setBeat1Elapsed] = useState(false);
-  const [readyCapHit, setReadyCapHit] = useState(false);
-  const [viewport, setViewport] = useState(() => ({
-    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
-    h: typeof window !== 'undefined' ? window.innerHeight : 900,
-  }));
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wordmarkRowRef = useRef<HTMLDivElement | null>(null);
+  const zeroSlotRef = useRef<HTMLSpanElement | null>(null);
+  const leftTextRef = useRef<HTMLSpanElement | null>(null);
+  const rightTextRef = useRef<HTMLSpanElement | null>(null);
+  const subtitleRef = useRef<HTMLDivElement | null>(null);
+  const hairlineRef = useRef<HTMLDivElement | null>(null);
 
-  const phaseRef = useRef<IntroPhase>('reveal');
-  const zoomCallbackFiredRef = useRef(false);
+  const engineReadyRef = useRef(engineReady);
+  engineReadyRef.current = engineReady;
+
+  const apertureOpenedRef = useRef(false);
+  const zoomStartedRef = useRef(false);
   const finishedRef = useRef(false);
-  const timersRef = useRef<number[]>([]);
-
-  const schedule = useCallback((fn: () => void, ms: number) => {
-    const id = window.setTimeout(fn, ms);
-    timersRef.current.push(id);
-    return id;
-  }, []);
-
-  const clearAllTimers = useCallback(() => {
-    for (const id of timersRef.current) {
-      window.clearTimeout(id);
-    }
-    timersRef.current = [];
-  }, []);
-
-  // Keep SVG viewBox 1:1 with CSS pixels so (cx, cy) = (50vw, 50vh) with zero font-metric drift
-  useEffect(() => {
-    const onResize = () => {
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
-    };
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  // Beat 1 timer + max readiness safety cap (1.40s) so intro never stalls
-  useEffect(() => {
-    schedule(() => setBeat1Elapsed(true), INTRO_TIMING.BEAT1_MS);
-    schedule(() => setReadyCapHit(true), INTRO_TIMING.MAX_READY_WAIT_MS);
-    return () => clearAllTimers();
-  }, [clearAllTimers, schedule]);
-
-  // Trigger Beat 2 -> Beat 3 -> Unmount once Beat 1 completes and WebGL2 first frame is ready (or safety cap hit)
-  useEffect(() => {
-    if (phaseRef.current !== 'reveal') return;
-    if (!beat1Elapsed) return;
-    if (!engineReady && !readyCapHit) return;
-
-    phaseRef.current = 'lock';
-    setPhase('lock');
-
-    // Beat 3: Zoom directly through the inner "0" into the Schwarzschild core & galaxy
-    schedule(() => {
-      if (phaseRef.current !== 'lock') return;
-      phaseRef.current = 'zoom';
-      setPhase('zoom');
-      if (!zoomCallbackFiredRef.current) {
-        zoomCallbackFiredRef.current = true;
-        onPortalZoomStart();
-      }
-
-      // Residual fade out right as the "0" clears viewport edges
-      schedule(() => {
-        if (phaseRef.current !== 'zoom') return;
-        phaseRef.current = 'fade';
-        setPhase('fade');
-
-        schedule(() => {
-          if (finishedRef.current) return;
-          finishedRef.current = true;
-          onComplete();
-        }, INTRO_TIMING.FADE_OUT_MS);
-      }, INTRO_TIMING.BEAT3_ZOOM_MS);
-    }, INTRO_TIMING.BEAT2_LOCK_MS);
-  }, [beat1Elapsed, engineReady, onComplete, onPortalZoomStart, readyCapHit, schedule]);
+  const skippingRef = useRef(false);
+  const skipStartMsRef = useRef(0);
+  const [hideSkipBtn, setHideSkipBtn] = useState(false);
 
   const handleSkip = useCallback(() => {
-    if (finishedRef.current || phaseRef.current === 'skipping') return;
-    clearAllTimers();
-    phaseRef.current = 'skipping';
-    setPhase('skipping');
+    if (finishedRef.current || skippingRef.current) return;
+    skippingRef.current = true;
+    skipStartMsRef.current = performance.now();
+    setHideSkipBtn(true);
     onSkip();
-    schedule(() => {
-      if (finishedRef.current) return;
-      finishedRef.current = true;
-      onComplete();
-    }, INTRO_TIMING.FADE_OUT_MS);
-  }, [clearAllTimers, onComplete, onSkip, schedule]);
+  }, [onSkip]);
 
-  // Allow Space or Escape to skip cleanly at any moment during the intro
+  // Allow Space / Escape to skip cleanly at any moment during the intro
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.key === 'Escape') {
@@ -132,211 +145,462 @@ export const IntroSequence: React.FC<IntroSequenceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [handleSkip]);
 
-  // Exact mathematical SVG layout: guaranteed sub-pixel concentric alignment across 4K, 1080p, & 390px mobile
-  const W = Math.max(viewport.w, 320);
-  const H = Math.max(viewport.h, 320);
-  const cx = W * 0.5;
-  const cy = H * 0.5;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
 
-  // Responsive cap height S so "OLDEST DREAM 08" fits cleanly inside 390px mobile without overflow
-  const S = Math.max(24, Math.min(90, Math.min(W * 0.088, H * 0.135)));
-  const zeroW = S * 0.66;
-  const zeroH = S * 0.94;
-  const strokeW = S * 0.132;
-  const ringW = zeroW - strokeW;
-  const ringH = zeroH - strokeW;
-  const ringRx = ringW * 0.5;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Exact inner aperture matching the hollow interior of the "0" glyph
-  const holeW = Math.max(4, zeroW - strokeW * 1.94);
-  const holeH = Math.max(6, zeroH - strokeW * 1.94);
-  const holeRx = holeW * 0.5;
+    let rafId = 0;
+    let disposed = false;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-  // Horizontal offset so "OLDEST DREAM 08" sits visually centered in Beat 1, then locks "0" to (cx, cy) in Beat 2
-  const gapLeft = S * 0.24;
-  const gapRight = S * 0.09;
-  const lockDeltaX = S * 2.95;
+    // Exact measured "0" slot geometry in CSS pixels relative to centered wordmark row
+    let slotOffsetX = 0;
+    let slotOffsetY = 0;
+    let slotW = 36;
+    let slotH = 44;
+    let strokeW = 6.2;
 
-  // Ensure scale factor pushes the inner aperture completely past all edges on both portrait mobile & 4K desktop
-  const minApertureDim = Math.max(Math.min(holeW, holeH), 8);
-  const zoomScale = Math.max(48, Math.ceil((Math.max(W, H) * 1.45) / minApertureDim));
+    const motes = createStudioMotes(38);
 
-  const isLockedOrBeyond = phase === 'lock' || phase === 'zoom' || phase === 'fade';
-  const isZooming = phase === 'zoom' || phase === 'fade';
-  const isFading = phase === 'fade' || phase === 'skipping';
+    const resizeAndMeasure = () => {
+      width = Math.max(window.innerWidth, 320);
+      height = Math.max(window.innerHeight, 320);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+
+      const rowEl = wordmarkRowRef.current;
+      const slotEl = zeroSlotRef.current;
+      if (rowEl && slotEl) {
+        // Measure un-transformed natural slot offset inside the centered flexbox row
+        const prevTransform = rowEl.style.transform;
+        rowEl.style.transform = 'translate3d(0px, 0px, 0px)';
+        const slotRect = slotEl.getBoundingClientRect();
+        rowEl.style.transform = prevTransform;
+
+        if (slotRect.width > 4 && slotRect.height > 4) {
+          slotOffsetX = slotRect.left + slotRect.width * 0.5 - width * 0.5;
+          slotOffsetY = slotRect.top + slotRect.height * 0.5 - height * 0.5;
+          slotW = slotRect.width;
+          slotH = slotRect.height;
+          // Exact Space Grotesk 600 cap-height stroke match (~15% of cap height)
+          strokeW = Math.max(3.0, slotH * 0.148);
+        }
+      }
+    };
+
+    const onResize = () => resizeAndMeasure();
+    window.addEventListener('resize', onResize, { passive: true });
+
+    let startMs = 0;
+    let beat2StartMs = -1;
+    let beat3StartMs = -1;
+
+    const tick = (nowMs: number) => {
+      if (disposed) return;
+
+      if (startMs === 0) {
+        startMs = nowMs;
+      }
+
+      // Skip fade-out path (240ms crisp dissolve)
+      if (skippingRef.current) {
+        const skipT = clamp01((nowMs - skipStartMsRef.current) / INTRO_TIMING.SKIP_FADE_MS);
+        const alpha = 1 - skipT;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = `rgba(1, 2, 5, ${alpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+
+        if (wordmarkRowRef.current) wordmarkRowRef.current.style.opacity = `${alpha}`;
+        if (subtitleRef.current) subtitleRef.current.style.opacity = `${alpha}`;
+        if (hairlineRef.current) hairlineRef.current.style.opacity = `${alpha}`;
+
+        if (skipT >= 1) {
+          if (!finishedRef.current) {
+            finishedRef.current = true;
+            onComplete();
+          }
+          return;
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const elapsed = nowMs - startMs;
+
+      // Reduced motion fallback: brief dignified 850ms fade
+      if (reducedMotion) {
+        const rmT = clamp01(elapsed / 850);
+        if (!apertureOpenedRef.current) {
+          apertureOpenedRef.current = true;
+          onApertureOpen();
+        }
+        if (rmT > 0.35 && !zoomStartedRef.current) {
+          zoomStartedRef.current = true;
+          onPortalZoomStart();
+        }
+        const a = 1 - clamp01((rmT - 0.5) / 0.5);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = `rgba(1, 2, 5, ${a.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+        if (wordmarkRowRef.current) wordmarkRowRef.current.style.opacity = `${a}`;
+        if (subtitleRef.current) subtitleRef.current.style.opacity = `${a}`;
+        if (hairlineRef.current) hairlineRef.current.style.opacity = `${a}`;
+        if (rmT >= 1) {
+          if (!finishedRef.current) {
+            finishedRef.current = true;
+            onComplete();
+          }
+          return;
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      // Phase transition gating: Beat 2 begins once Beat 1 finishes AND first WebGL2 frame is ready (or safety cap hit)
+      if (
+        beat2StartMs < 0 &&
+        elapsed >= INTRO_TIMING.BEAT1_MS &&
+        (engineReadyRef.current || elapsed >= INTRO_TIMING.MAX_READY_WAIT_MS)
+      ) {
+        // Re-measure right before lock in case font finished painting & wake live WebGL2 canvas
+        resizeAndMeasure();
+        beat2StartMs = nowMs;
+        if (!apertureOpenedRef.current) {
+          apertureOpenedRef.current = true;
+          onApertureOpen();
+        }
+      }
+
+      if (beat2StartMs >= 0 && beat3StartMs < 0 && nowMs - beat2StartMs >= INTRO_TIMING.BEAT2_LOCK_MS) {
+        beat3StartMs = nowMs;
+        setHideSkipBtn(true);
+        if (!zoomStartedRef.current) {
+          zoomStartedRef.current = true;
+          onPortalZoomStart();
+        }
+      }
+
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+
+      // Compute normalized beat progress
+      const beat1T = clamp01(elapsed / 1080);
+      const beat1Ease = easeOutExpo(beat1T);
+      const beat2T = beat2StartMs >= 0 ? clamp01((nowMs - beat2StartMs) / INTRO_TIMING.BEAT2_LOCK_MS) : 0;
+      const beat2Ease = easeInOutQuart(beat2T);
+      const beat3T = beat3StartMs >= 0 ? clamp01((nowMs - beat3StartMs) / INTRO_TIMING.BEAT3_ZOOM_MS) : 0;
+
+      // Horizontal wordmark glide: Beat 1 (-10vw -> 0), Beat 2 (0 -> -slotOffsetX so "0" locks dead-center!)
+      const glideInX = -(width * 0.095) * (1 - beat1Ease);
+      const lockShiftX = -slotOffsetX * beat2Ease;
+      const rowTranslateX = glideInX + lockShiftX;
+
+      // Exact live center of the "0" glyph in CSS pixels (aligned to capital baseline -> dead center)
+      const zeroX = cx + slotOffsetX + rowTranslateX;
+      const zeroY = cy + slotOffsetY * (1 - beat2Ease);
+
+      // Update GPU-composited HTML flanking text (pure transform + opacity, zero layout thrash!)
+      const wordmarkFadeIn = clamp01(elapsed / 680);
+      const flankDissolve = beat2StartMs >= 0 ? 1 - clamp01(beat2T * 1.35) : 1;
+      const flankOpacity = wordmarkFadeIn * flankDissolve;
+      const leftDrift = -24 * easeInOutQuart(beat2T);
+      const rightDrift = 24 * easeInOutQuart(beat2T);
+
+      if (wordmarkRowRef.current) {
+        wordmarkRowRef.current.style.transform = `translate3d(${rowTranslateX.toFixed(2)}px, 0px, 0px)`;
+        wordmarkRowRef.current.style.opacity = `${beat3T > 0.02 ? 0 : 1}`;
+      }
+      if (leftTextRef.current) {
+        leftTextRef.current.style.opacity = `${flankOpacity.toFixed(3)}`;
+        leftTextRef.current.style.transform = `translate3d(${leftDrift.toFixed(2)}px, 0px, 0px)`;
+      }
+      if (rightTextRef.current) {
+        rightTextRef.current.style.opacity = `${flankOpacity.toFixed(3)}`;
+        rightTextRef.current.style.transform = `translate3d(${rightDrift.toFixed(2)}px, 0px, 0px)`;
+      }
+
+      const subFadeIn = clamp01((elapsed - 260) / 620);
+      const subOpacity = subFadeIn * flankDissolve;
+      if (subtitleRef.current) {
+        const subY = (1 - easeOutExpo(subFadeIn)) * 8;
+        subtitleRef.current.style.opacity = `${subOpacity.toFixed(3)}`;
+        subtitleRef.current.style.transform = `translate3d(-50%, ${subY.toFixed(2)}px, 0px)`;
+      }
+      if (hairlineRef.current) {
+        const lineDraw = easeOutExpo(clamp01((elapsed - 160) / 760));
+        hairlineRef.current.style.opacity = `${(subFadeIn * flankDissolve * 0.9).toFixed(3)}`;
+        hairlineRef.current.style.transform = `translateX(-50%) scaleX(${lineDraw.toFixed(4)})`;
+      }
+
+      // Compute analytical vector portal scale in Beat 3 (zero bitmap scaling, razor-sharp at every frame!)
+      const innerBaseW = Math.max(8, slotW - strokeW * 1.9);
+      const innerBaseH = Math.max(12, slotH - strokeW * 1.9);
+      const minDim = Math.min(innerBaseW, innerBaseH);
+      const maxClearScale = Math.max(46, (Math.hypot(width, height) * 1.18) / minDim);
+
+      let portalScale = 1;
+      let curtainAlpha = 1;
+      if (beat3StartMs >= 0) {
+        // Exponential zoom curve gives genuine physical camera-plunge acceleration through the "0"
+        const zoomCurve = Math.pow(beat3T, 2.25) * 0.72 + easeInQuart(beat3T) * 0.28;
+        portalScale = Math.pow(maxClearScale, zoomCurve);
+        curtainAlpha = 1 - clamp01((beat3T - 0.56) / 0.38);
+      }
+
+      // Aperture iris opens smoothly during Beat 2 (0 -> 1) to unveil live Schwarzschild Black Hole inside "0"
+      const apertureOpen = beat2StartMs >= 0 ? easeInOutQuart(clamp01((beat2T - 0.10) / 0.90)) : 0;
+      const rimIgnite = beat2StartMs >= 0 ? easeInOutQuart(clamp01((beat2T - 0.16) / 0.78)) : 0;
+
+      // === RENDER VECTOR 2D CANVAS (typically < 0.35ms per frame) ===
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      if (curtainAlpha > 0.002) {
+        ctx.save();
+        ctx.globalAlpha = curtainAlpha;
+
+        // 1. Velvety deep-space obsidian studio curtain + subtle radial atmospheric depth
+        ctx.fillStyle = '#010205';
+        ctx.fillRect(0, 0, width, height);
+
+        const bgGrad = ctx.createRadialGradient(
+          zeroX,
+          zeroY,
+          Math.min(width, height) * 0.02,
+          cx,
+          cy,
+          Math.max(width, height) * 0.65
+        );
+        const warmLift = 0.055 + rimIgnite * 0.085 * (1 - beat3T);
+        bgGrad.addColorStop(0, `rgba(218, 172, 108, ${warmLift.toFixed(4)})`);
+        bgGrad.addColorStop(0.32, 'rgba(26, 36, 62, 0.05)');
+        bgGrad.addColorStop(1, 'rgba(1, 2, 5, 0)');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // 2. Whisper-fine drifting cosmic dust motes (fade smoothly during Beat 2 -> 3)
+        const moteVis = wordmarkFadeIn * (1 - beat3T * 1.4);
+        if (moteVis > 0.01) {
+          const sec = elapsed * 0.001;
+          for (let i = 0; i < motes.length; i++) {
+            const m = motes[i]!;
+            const mx = ((m.x + m.vx * sec) % 1 + 1) % 1;
+            const my = ((m.y + m.vy * sec) % 1 + 1) % 1;
+            const twinkle = 0.65 + 0.35 * Math.sin(sec * 2.1 + m.phase);
+            const ma = m.alpha * twinkle * moteVis;
+            ctx.fillStyle = m.warm
+              ? `rgba(235, 206, 162, ${ma.toFixed(3)})`
+              : `rgba(182, 208, 248, ${ma.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(mx * width, my * height, m.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 3. Subtle 2.39:1 architectural cinema frame hairlines (matches AboutOverlay)
+        const frameVis = wordmarkFadeIn * flankDissolve * 0.075;
+        if (frameVis > 0.003) {
+          const padX = Math.max(14, Math.min(28, width * 0.02));
+          const padY = Math.max(14, Math.min(26, height * 0.024));
+          ctx.strokeStyle = `rgba(243, 236, 224, ${frameVis.toFixed(3)})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(padX, padY);
+          ctx.lineTo(width - padX, padY);
+          ctx.moveTo(padX, height - padY);
+          ctx.lineTo(width - padX, height - padY);
+          ctx.stroke();
+        }
+
+        // 4. PUNCH TRUE TRANSPARENT VECTOR PORTAL APERTURE inside the "0" (destination-out)
+        const holeW = innerBaseW * apertureOpen * portalScale;
+        const holeH = innerBaseH * apertureOpen * portalScale;
+        if (holeW > 0.5 && holeH > 0.5) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'destination-out';
+          drawStadiumPath(ctx, zeroX, zeroY, holeW, holeH);
+          ctx.fillStyle = '#000000';
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 5. Razor-sharp Vector "0" Metallic Glyph + Smooth Optical Photon Halo (zero thick flat bands!)
+        const curRingW = (slotW - strokeW) * portalScale;
+        const curRingH = (slotH - strokeW) * portalScale;
+        // Solid metallic body dissolves smoothly right as the portal plunges so it never becomes a thick grey donut
+        const solidZeroAlpha = wordmarkFadeIn * (1 - clamp01(beat3T / 0.28));
+        const rimRingAlpha = rimIgnite * (1 - clamp01((beat3T - 0.34) / 0.44));
+
+        // Soft optical radial champagne glow around the locked "0" (zero stepped outer outline!)
+        if (rimRingAlpha > 0.01 && curRingW < Math.max(width, height) * 2.2) {
+          const haloInner = Math.max(2, (holeW + holeH) * 0.24);
+          const haloOuter = haloInner + Math.max(28, slotH * 0.95 * Math.pow(portalScale, 0.38));
+          const haloGrad = ctx.createRadialGradient(
+            zeroX,
+            zeroY,
+            haloInner,
+            zeroX,
+            zeroY,
+            haloOuter
+          );
+          haloGrad.addColorStop(0, `rgba(255, 224, 170, ${(rimRingAlpha * 0.26).toFixed(3)})`);
+          haloGrad.addColorStop(0.35, `rgba(235, 174, 96, ${(rimRingAlpha * 0.11).toFixed(3)})`);
+          haloGrad.addColorStop(1, 'rgba(235, 174, 96, 0)');
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(zeroX, zeroY, haloOuter, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Primary metallic titanium-to-champagne "0" glyph stroke (crisp in Beat 1 & Beat 2, melts cleanly into light in Beat 3)
+        if (solidZeroAlpha > 0.004 && curRingW < Math.max(width, height) * 3.0) {
+          const curStroke = strokeW * (1 + (portalScale - 1) * 0.18);
+          const ringGrad = ctx.createLinearGradient(
+            zeroX - curRingW * 0.5,
+            zeroY - curRingH * 0.5,
+            zeroX + curRingW * 0.5,
+            zeroY + curRingH * 0.5
+          );
+          ringGrad.addColorStop(0, `rgba(255, 255, 255, ${solidZeroAlpha.toFixed(3)})`);
+          ringGrad.addColorStop(0.52, `rgba(240, 231, 214, ${solidZeroAlpha.toFixed(3)})`);
+          ringGrad.addColorStop(1, `rgba(184, 159, 125, ${solidZeroAlpha.toFixed(3)})`);
+
+          drawStadiumPath(ctx, zeroX, zeroY, curRingW, curRingH);
+          ctx.strokeStyle = ringGrad;
+          ctx.lineWidth = curStroke;
+          ctx.stroke();
+        }
+
+        // Razor-thin incandescent champagne-gold photon ring clinging strictly to the transparent portal edge
+        if (rimRingAlpha > 0.01 && holeW > 2 && holeW < Math.max(width, height) * 3.2) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          drawStadiumPath(ctx, zeroX, zeroY, holeW + 2, holeH + 2);
+          ctx.strokeStyle = `rgba(240, 186, 114, ${(rimRingAlpha * 0.42).toFixed(3)})`;
+          ctx.lineWidth = 4.2;
+          ctx.stroke();
+
+          drawStadiumPath(ctx, zeroX, zeroY, holeW + 1, holeH + 1);
+          ctx.strokeStyle = `rgba(255, 246, 224, ${(rimRingAlpha * 0.92).toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 6. Signature horizontal IMAX anamorphic gold light streak sweeping on Beat 2 ignition
+        const flareEnv =
+          beat2StartMs >= 0
+            ? Math.sin(clamp01(beat2T) * Math.PI * 0.85) * (1 - clamp01(beat3T * 2.1))
+            : Math.sin(clamp01((elapsed - 280) / 900) * Math.PI) * 0.25;
+        if (flareEnv > 0.01) {
+          const flareHalfW = Math.min(width * 0.46, slotW * (4.2 + flareEnv * 5.2));
+          const flareGrad = ctx.createLinearGradient(
+            zeroX - flareHalfW,
+            zeroY,
+            zeroX + flareHalfW,
+            zeroY
+          );
+          flareGrad.addColorStop(0, 'rgba(240, 195, 130, 0)');
+          flareGrad.addColorStop(0.35, `rgba(240, 195, 130, ${(flareEnv * 0.16).toFixed(3)})`);
+          flareGrad.addColorStop(0.5, `rgba(255, 246, 226, ${(flareEnv * 0.52).toFixed(3)})`);
+          flareGrad.addColorStop(0.65, `rgba(240, 195, 130, ${(flareEnv * 0.16).toFixed(3)})`);
+          flareGrad.addColorStop(1, 'rgba(240, 195, 130, 0)');
+
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.fillStyle = flareGrad;
+          ctx.fillRect(zeroX - flareHalfW, zeroY - 1.1, flareHalfW * 2, 2.2);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      if (beat3StartMs >= 0 && beat3T >= 1) {
+        if (!finishedRef.current) {
+          finishedRef.current = true;
+          onComplete();
+        }
+        return;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    // Wait briefly for Space Grotesk font metrics (capped at 220ms) so zero FOUT jump occurs
+    let started = false;
+    const begin = () => {
+      if (disposed || started) return;
+      started = true;
+      resizeAndMeasure();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const fontTimeout = window.setTimeout(begin, 220);
+    if (document.fonts && document.fonts.ready) {
+      void document.fonts.ready.then(() => {
+        window.clearTimeout(fontTimeout);
+        begin();
+      });
+    } else {
+      window.clearTimeout(fontTimeout);
+      begin();
+    }
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(fontTimeout);
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [onApertureOpen, onComplete, onPortalZoomStart]);
 
   return (
     <div
-      className={`intro-root ${isFading ? 'is-fading' : ''} ${phase === 'skipping' ? 'is-skipping' : ''}`}
+      className="intro-root"
       role="presentation"
       aria-label="Vortexia opening title sequence"
     >
-      {/* Zoomable GPU-composited curtain + pixel-locked SVG "0" portal */}
-      <div
-        className={`intro-portal-layer ${isZooming ? 'is-zooming' : ''}`}
-        style={
-          {
-            '--intro-zoom-scale': zoomScale,
-            '--intro-lock-dx': `${lockDeltaX.toFixed(2)}px`,
-          } as React.CSSProperties
-        }
-      >
-        <svg
-          className="intro-svg"
-          width={W}
-          height={H}
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <defs>
-            {/* Luxury brushed titanium-to-champagne metallic gradient matching AboutOverlay */}
-            <linearGradient id="intro-metallic-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="52%" stopColor="#efe7d8" />
-              <stop offset="100%" stopColor="#b89f7d" />
-            </linearGradient>
+      {/* Hardware-accelerated 2D vector canvas: curtain, motes, true transparent "0" cutout & photon ring */}
+      <canvas ref={canvasRef} className="intro-canvas" aria-hidden="true" />
 
-            {/* Warm champagne-gold photon ring rim gradient */}
-            <linearGradient id="intro-photon-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#fff8eb" />
-              <stop offset="48%" stopColor="#f0c78a" />
-              <stop offset="100%" stopColor="#d99f5e" />
-            </linearGradient>
+      {/* Exact-metric HTML wordmark row flanking the measured vector "0" slot */}
+      <div className="intro-wordmark-stage" aria-hidden="true">
+        <div ref={wordmarkRowRef} className="intro-wordmark-row">
+          <span ref={leftTextRef} className="intro-flank intro-flank-left">
+            OLDEST DREAM
+          </span>
+          <span ref={zeroSlotRef} className="intro-zero-slot" />
+          <span ref={rightTextRef} className="intro-flank intro-flank-right">
+            8
+          </span>
+        </div>
 
-            <filter id="intro-rim-glow" x="-60%" y="-60%" width="220%" height="220%">
-              <feGaussianBlur stdDeviation="3.4" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
+        <div ref={hairlineRef} className="intro-hairline" />
 
-            {/* True concentric portal cutout concentric with the "0" at exact (cx, cy) */}
-            <mask id="vortexia-zero-portal">
-              <rect x={0} y={0} width={W} height={H} fill="#ffffff" />
-              <g
-                className={`intro-aperture-group ${isLockedOrBeyond ? 'is-open' : ''}`}
-                style={{ transformOrigin: `${cx}px ${cy}px` }}
-              >
-                <rect
-                  x={cx - holeW * 0.5}
-                  y={cy - holeH * 0.5}
-                  width={holeW}
-                  height={holeH}
-                  rx={holeRx}
-                  ry={holeRx}
-                  fill="#000000"
-                />
-              </g>
-            </mask>
-
-            {/* Luxury directional left-to-right alpha-mask sweep for Beat 1 studio reveal */}
-            <linearGradient id="intro-alpha-sweep" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
-              <stop offset="78%" stopColor="#ffffff" stopOpacity="1" />
-              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-            </linearGradient>
-            <mask id="vortexia-wordmark-reveal">
-              <rect
-                x={0}
-                y={0}
-                width={W * 1.45}
-                height={H}
-                fill="url(#intro-alpha-sweep)"
-                className="intro-alpha-mask-rect"
-              />
-            </mask>
-          </defs>
-
-          {/* Full-viewport opaque obsidian curtain punched open by the exact inner "0" aperture */}
-          <rect
-            x={0}
-            y={0}
-            width={W}
-            height={H}
-            fill="#010205"
-            mask="url(#vortexia-zero-portal)"
-          />
-
-          {/* Outer group: pure CSS transition locking "0" dead-center at (cx, cy) in Beat 2 */}
-          <g className={`intro-wordmark-lock ${isLockedOrBeyond ? 'is-locked' : ''}`}>
-            {/* Inner group: Beat 1 left-to-center glide + directional alpha-mask reveal */}
-            <g className="intro-wordmark-reveal" mask="url(#vortexia-wordmark-reveal)">
-              {/* Left flanking words: OLDEST DREAM */}
-              <text
-                x={cx - zeroW * 0.5 - gapLeft}
-                y={cy + S * 0.03}
-                textAnchor="end"
-                dominantBaseline="central"
-                fill="url(#intro-metallic-grad)"
-                className={`intro-flank-text ${isLockedOrBeyond ? 'is-dimmed' : ''}`}
-                style={{
-                  fontSize: `${S * 0.96}px`,
-                }}
-              >
-                OLDEST DREAM
-              </text>
-
-              {/* Mathematical SVG "0" glyph centered precisely at (cx, cy) */}
-              <rect
-                x={cx - ringW * 0.5}
-                y={cy - ringH * 0.5}
-                width={ringW}
-                height={ringH}
-                rx={ringRx}
-                ry={ringRx}
-                fill="none"
-                stroke="url(#intro-metallic-grad)"
-                strokeWidth={strokeW}
-                className="intro-zero-stroke"
-              />
-
-              {/* Razor-thin warm champagne-gold photon ring rim igniting right before zoom */}
-              <rect
-                x={cx - holeW * 0.5 - strokeW * 0.14}
-                y={cy - holeH * 0.5 - strokeW * 0.14}
-                width={holeW + strokeW * 0.28}
-                height={holeH + strokeW * 0.28}
-                rx={holeRx + strokeW * 0.14}
-                ry={holeRx + strokeW * 0.14}
-                fill="none"
-                stroke="url(#intro-photon-grad)"
-                strokeWidth={Math.max(1.5, strokeW * 0.22)}
-                filter="url(#intro-rim-glow)"
-                className={`intro-zero-rim ${isLockedOrBeyond ? 'is-lit' : ''}`}
-              />
-
-              {/* Right flanking glyph: 8 */}
-              <text
-                x={cx + zeroW * 0.5 + gapRight}
-                y={cy + S * 0.03}
-                textAnchor="start"
-                dominantBaseline="central"
-                fill="url(#intro-metallic-grad)"
-                className={`intro-flank-text ${isLockedOrBeyond ? 'is-dimmed' : ''}`}
-                style={{
-                  fontSize: `${S * 0.96}px`,
-                }}
-              >
-                8
-              </text>
-            </g>
-          </g>
-        </svg>
+        <div ref={subtitleRef} className="intro-subtitle">
+          PRESENTS &nbsp;&middot;&nbsp; VORTEXIA
+        </div>
       </div>
 
-      {/* Whisper-quiet tracked monospace presenter tag */}
-      <div
-        className={`intro-subtitle ${isLockedOrBeyond ? 'is-dimmed' : ''}`}
-        style={{ top: `calc(50% + ${(zeroH * 0.5 + Math.max(20, S * 0.34)).toFixed(0)}px)` }}
-        aria-hidden="true"
-      >
-        PRESENTS &nbsp;&middot;&nbsp; VORTEXIA
-      </div>
-
-      {/* Whisper-quiet Skip trigger in bottom-right */}
-      {!isFading && (
+      {!hideSkipBtn && (
         <button
           type="button"
           className="intro-skip-btn"
