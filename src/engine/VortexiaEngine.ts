@@ -102,6 +102,7 @@ import {
   GALAXY_VOLUME_VERTEX_SHADER,
 } from '../shaders/galaxyVolumeShaders';
 import { MultiverseScene } from '../scene/MultiverseScene';
+import { ScaleDiveScene } from '../scene/ScaleDiveScene';
 import { SupernovaScene } from '../scene/SupernovaScene';
 import type {
   CameraMode,
@@ -114,6 +115,7 @@ import type {
   QualityTier,
   RogueBodyKind,
   SandboxToolId,
+  ScaleDiveTargetId,
   SimTelemetry,
   SimulationMode,
   SupernovaAudioEvent,
@@ -341,6 +343,7 @@ export class VortexiaEngine {
   private supernovaBlastEnergy = 1.0;
   private supernovaPulsarHz = 11.2;
   private supernovaFilamentGain = 1.0;
+  private scaleDiveScene: ScaleDiveScene | null = null;
   private aboutActive = false;
   private aboutBackdrop: AboutBackdropPreset = 'core';
   private aboutParallaxX = 0;
@@ -870,6 +873,7 @@ export class VortexiaEngine {
         uDiskMap: { value: this.diskMapRT?.texture ?? null },
         uHasDiskMap: { value: this.diskMapRT ? 1.0 : 0.0 },
         uInvMapDiameter: { value: invMapDiameter },
+        uScaleOpacity: { value: 1.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -1454,6 +1458,15 @@ export class VortexiaEngine {
     this.cosmosGroup.add(this.supernovaScene.group);
   }
 
+  private ensureScaleDiveScene(): void {
+    if (this.scaleDiveScene || !this.cosmosGroup) return;
+    this.scaleDiveScene = new ScaleDiveScene({
+      isMobile: this.capabilities.isMobileOrLowEnd,
+      pixelRatio: this.renderer.getPixelRatio(),
+    });
+    this.cosmosGroup.add(this.scaleDiveScene.group);
+  }
+
   private ensureCosmicVoidScene(): void {
     if (this.cosmicVoidPoints || !this.cosmosGroup) return;
     const totalCount = this.capabilities.isMobileOrLowEnd ? 16_000 : 26_000;
@@ -1677,10 +1690,22 @@ export class VortexiaEngine {
     this.cosmosGroup.add(this.wormholeSphere, this.binaryBhSphere);
   }
 
+  private restoreObservatoryLayerVisibility(): void {
+    const showObs = this.mode === 'observatory';
+    this.observatoryGroup.visible = showObs;
+    if (this.starPoints) this.starPoints.visible = true;
+    if (this.nebulaPoints) this.nebulaPoints.visible = this.nebulaEnabled;
+    if (this.dustPoints) this.dustPoints.visible = this.dustEnabled;
+    if (this.galaxyVolumeMesh) this.galaxyVolumeMesh.visible = true;
+    if (this.blackHoleGroup) this.blackHoleGroup.visible = true;
+    setUniform(this.galaxyVolumeMat, 'uScaleOpacity', 1.0);
+  }
+
   public setCosmosScenario(scenario: CosmosScenarioId): void {
     this.cosmosScenario = scenario;
     this.wormholePortalAnim = null;
     this.bhShockElapsedSec = null;
+    this.flight = null;
 
     if (this.wormholeSphere) this.wormholeSphere.visible = scenario === 'wormhole';
     if (this.binaryBhSphere) this.binaryBhSphere.visible = scenario === 'bh-merger';
@@ -1690,7 +1715,12 @@ export class VortexiaEngine {
     if (this.tdeBhSphere) this.tdeBhSphere.visible = scenario === 'tde';
     if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = scenario === 'tde';
     if (this.supernovaScene) this.supernovaScene.group.visible = scenario === 'supernova';
+    if (this.scaleDiveScene) this.scaleDiveScene.group.visible = scenario === 'scale-dive';
     if (this.multiverseScene) this.multiverseScene.group.visible = scenario === 'multiverse';
+
+    if (scenario !== 'scale-dive') {
+      this.restoreObservatoryLayerVisibility();
+    }
 
     if (scenario === 'wormhole') {
       this.ensureWormholeSkyCube();
@@ -1717,6 +1747,14 @@ export class VortexiaEngine {
         this.supernovaScene.group.visible = true;
       }
       this.flyTo([2.2, 5.4, 24.5], [0, 0, 0], 1000);
+    } else if (scenario === 'scale-dive') {
+      this.ensureScaleDiveScene();
+      if (this.scaleDiveScene) {
+        this.scaleDiveScene.reset();
+        this.scaleDiveScene.group.visible = true;
+      }
+      this.controls.target.set(0, 0, 0);
+      this.camera.position.set(28, 62, 161);
     } else if (scenario === 'multiverse') {
       this.ensureMultiverseScene();
       if (this.multiverseScene) {
@@ -1726,6 +1764,7 @@ export class VortexiaEngine {
     }
 
     if (this.controls) {
+      this.controls.enableZoom = scenario !== 'scale-dive';
       this.controls.minDistance =
         scenario === 'wormhole'
           ? this.wormholeThroatRadius * 1.72
@@ -1735,9 +1774,11 @@ export class VortexiaEngine {
               ? 8.5
               : scenario === 'supernova'
                 ? 3.8
-                : scenario === 'multiverse'
-                  ? 3.2
-                  : 5.6;
+                : scenario === 'scale-dive'
+                  ? 3.0
+                  : scenario === 'multiverse'
+                    ? 3.2
+                    : 5.6;
     }
     this.syncCosmosSkyDome();
     this.handleResize();
@@ -1920,6 +1961,36 @@ export class VortexiaEngine {
     this.emitTelemetryNow();
   }
 
+  public setScaleDiveTarget(target: ScaleDiveTargetId): void {
+    this.ensureScaleDiveScene();
+    this.scaleDiveScene?.setTarget(target);
+    this.emitTelemetryNow();
+  }
+
+  public setScaleDiveProgress(progress: number): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'scale-dive') return;
+    this.ensureScaleDiveScene();
+    this.scaleDiveScene?.setProgress(progress);
+    this.emitTelemetryNow();
+  }
+
+  public toggleScaleDiveAutoPlay(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'scale-dive') return;
+    this.ensureScaleDiveScene();
+    if (!this.scaleDiveScene) return;
+    this.scaleDiveScene.setAutoPlay(!this.scaleDiveScene.isAutoPlaying());
+    this.emitTelemetryNow();
+  }
+
+  public resetScaleDive(): void {
+    if (this.mode !== 'cosmos' || this.cosmosScenario !== 'scale-dive') return;
+    this.ensureScaleDiveScene();
+    this.scaleDiveScene?.reset();
+    this.controls.target.set(0, 0, 0);
+    this.camera.position.set(28, 62, 161);
+    this.emitTelemetryNow();
+  }
+
   public updateCosmosSettings(options: {
     throatRadius?: number;
     wormholeLensing?: number;
@@ -2042,6 +2113,10 @@ export class VortexiaEngine {
     this.observatoryGroup.visible = mode === 'observatory';
     this.sandboxGroup.visible = mode === 'merger';
     this.cosmosGroup.visible = mode === 'cosmos';
+    if (mode !== 'cosmos') {
+      this.restoreObservatoryLayerVisibility();
+      if (this.controls) this.controls.enableZoom = true;
+    }
     this.setRogueLaunchArmed(false);
     this.wormholePortalAnim = null;
     this.bhShockElapsedSec = null;
@@ -2744,8 +2819,25 @@ export class VortexiaEngine {
     this.emitTelemetryNow();
   };
 
+  private readonly onCanvasWheel = (e: WheelEvent): void => {
+    if (
+      this.mode !== 'cosmos' ||
+      this.cosmosScenario !== 'scale-dive' ||
+      this.aboutActive ||
+      this.introLocked ||
+      !this.scaleDiveScene
+    ) {
+      return;
+    }
+    e.preventDefault();
+    const clampedDy = clamp(e.deltaY, -160, 160);
+    // Scroll down/in zooms deeper toward smaller powers of 10; scroll up/out pulls back toward 100 Mpc
+    this.scaleDiveScene.nudgeLogMeters(-clampedDy * 0.0048);
+  };
+
   private bindCanvasEvents(): void {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('wheel', this.onCanvasWheel, { passive: false });
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('webglcontextlost', this.onWebGLContextLost);
@@ -2823,7 +2915,14 @@ export class VortexiaEngine {
 
   private isHeavyRaymarchActive(coreReveal = this.lastCoreReveal): boolean {
     if (this.mode === 'cosmos') {
-      return this.cosmosScenario !== 'cosmic-void' && this.cosmosScenario !== 'multiverse';
+      if (this.cosmosScenario === 'scale-dive') {
+        return coreReveal > 0.35;
+      }
+      return (
+        this.cosmosScenario !== 'cosmic-void' &&
+        this.cosmosScenario !== 'multiverse' &&
+        this.cosmosScenario !== 'supernova'
+      );
     }
     return (
       this.mode === 'observatory' &&
@@ -3318,6 +3417,7 @@ export class VortexiaEngine {
       if (this.tdeBhSphere) this.tdeBhSphere.visible = false;
       if (this.tdePlungeStarMesh) this.tdePlungeStarMesh.visible = false;
       if (this.supernovaScene) this.supernovaScene.group.visible = false;
+      if (this.scaleDiveScene) this.scaleDiveScene.group.visible = false;
       if (this.multiverseScene) {
         this.multiverseScene.reset();
         this.multiverseScene.group.visible = true;
@@ -3417,6 +3517,12 @@ export class VortexiaEngine {
       if (this.supernovaScene) {
         this.supernovaScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'supernova';
       }
+      if (this.scaleDiveScene) {
+        this.scaleDiveScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'scale-dive';
+      }
+      if (this.controls) {
+        this.controls.enableZoom = !(saved.mode === 'cosmos' && saved.cosmosScenario === 'scale-dive');
+      }
       if (this.multiverseScene) {
         this.multiverseScene.group.visible = saved.mode === 'cosmos' && saved.cosmosScenario === 'multiverse';
       }
@@ -3476,6 +3582,7 @@ export class VortexiaEngine {
     }
     this.multiverseScene?.setPixelRatio(pixelRatio);
     this.supernovaScene?.setPixelRatio(pixelRatio);
+    this.scaleDiveScene?.setPixelRatio(pixelRatio);
     if (this.activeShakeOffset.lengthSq() > 0) {
       this.camera.position.add(this.activeShakeOffset);
       this.composer.render();
@@ -3505,9 +3612,12 @@ export class VortexiaEngine {
             ? this.tdeState?.count ?? 0
             : this.cosmosScenario === 'supernova'
               ? this.supernovaScene?.getStarCount() ?? 0
-              : this.cosmosScenario === 'multiverse'
-                ? this.multiverseScene?.getStarCount() ?? 0
-                : 0
+              : this.cosmosScenario === 'scale-dive'
+                ? (this.scaleDiveScene?.getParticleCount() ?? 0) +
+                  (this.generatedData?.stars.count ?? 0)
+                : this.cosmosScenario === 'multiverse'
+                  ? this.multiverseScene?.getStarCount() ?? 0
+                  : 0
         : this.generatedData?.stars.count ?? 0;
     const nebulaParticles = isMerger || isCosmos ? 0 : this.generatedData?.nebulae.count ?? 0;
     const dustParticles = isMerger || isCosmos ? 0 : this.generatedData?.dust.count ?? 0;
@@ -3534,6 +3644,8 @@ export class VortexiaEngine {
       simTimeSec: 0,
       particleCount: 0,
     };
+
+    const sdRig = this.scaleDiveScene?.getRigState();
 
     const currentTimeMyr = isCosmos
       ? this.cosmosScenario === 'bh-merger'
@@ -3576,6 +3688,13 @@ export class VortexiaEngine {
       supernovaExpansionKms: snSlice.expansionSpeedKms,
       supernovaPulsarHz: snSlice.pulsarHz,
       supernovaPulsarPower: snSlice.pulsarPower,
+      scaleDiveTarget: sdRig?.target ?? 'solar-system',
+      scaleDiveLogMeters: sdRig ? Number(sdRig.logMeters.toFixed(2)) : 24.49,
+      scaleDiveProgress: sdRig ? Number(sdRig.progress.toFixed(4)) : 0,
+      scaleDiveBand: sdRig?.band ?? 'cosmic-web',
+      scaleDiveBandLabel: sdRig?.bandLabel ?? 'Cosmic Web Filaments',
+      scaleDiveFormattedScale: sdRig?.formattedScale ?? '100 Mpc',
+      scaleDiveAutoPlaying: this.scaleDiveScene?.isAutoPlaying() ?? false,
       multiverseBubbleCount: mvSlice.braneCount,
       multiverseInsideId: null,
       multiverseInsideName: null,
@@ -3904,6 +4023,26 @@ export class VortexiaEngine {
       this.supernovaFovPulse = 0;
     }
 
+    // Step Seamless Powers of 10 Cosmic Scale Dive nested floating-origin rig
+    const isScaleDiveActive =
+      !this.aboutActive &&
+      this.mode === 'cosmos' &&
+      this.cosmosScenario === 'scale-dive' &&
+      Boolean(this.scaleDiveScene);
+    let scaleDiveRig: ReturnType<ScaleDiveScene['update']> | null = null;
+    if (isScaleDiveActive && this.scaleDiveScene) {
+      const sdDt = this.paused ? 0 : rawDt * this.timeScale;
+      scaleDiveRig = this.scaleDiveScene.update(sdDt, this.visualTime);
+      // Smoothly move orbit target along Orion Arm pivot while preserving user's 360° orbit angle
+      this.tmpOffset.copy(this.camera.position).sub(this.controls.target);
+      if (this.tmpOffset.lengthSq() < 1e-4) {
+        this.tmpOffset.set(0.2, 0.35, 0.9);
+      }
+      this.tmpOffset.normalize().multiplyScalar(scaleDiveRig.cameraDistance);
+      this.controls.target.set(scaleDiveRig.pivotX, 0, 0);
+      this.camera.position.copy(this.controls.target).add(this.tmpOffset);
+    }
+
     // Camera Flight / Catmull-Rom Director Spline / Gentle Orbit
     if (this.aboutActive) {
       // Silky damped mouse parallax + slow dignified orbital showcase drift
@@ -4051,7 +4190,11 @@ export class VortexiaEngine {
     const camDist = this.camera.position.length();
     const camDistKpc = camDist * WORLD_TO_KPC;
     const zoomReveal =
-      this.mode === 'observatory' ? 1.0 - smoothstep(10.8, 16.5, camDistKpc) : 0.0;
+      this.mode === 'observatory'
+        ? 1.0 - smoothstep(10.8, 16.5, camDistKpc)
+        : scaleDiveRig
+          ? scaleDiveRig.sgrACoreReveal
+          : 0.0;
     const coreReveal =
       this.mode === 'observatory'
         ? this.aboutActive && this.aboutBackdrop === 'core'
@@ -4059,8 +4202,32 @@ export class VortexiaEngine {
           : this.config.alwaysShowCore
             ? 1.0
             : zoomReveal
-        : 0.0;
+        : scaleDiveRig
+          ? scaleDiveRig.sgrACoreReveal
+          : 0.0;
     this.lastCoreReveal = coreReveal;
+
+    if (scaleDiveRig) {
+      const showObs =
+        scaleDiveRig.galaxyOpacity > 0.004 || scaleDiveRig.sgrACoreReveal > 0.004;
+      this.observatoryGroup.visible = showObs;
+      if (this.starPoints) this.starPoints.visible = scaleDiveRig.galaxyOpacity > 0.004;
+      if (this.nebulaPoints) {
+        this.nebulaPoints.visible = this.nebulaEnabled && scaleDiveRig.galaxyOpacity > 0.004;
+      }
+      if (this.dustPoints) {
+        this.dustPoints.visible = this.dustEnabled && scaleDiveRig.galaxyOpacity > 0.004;
+      }
+      if (this.galaxyVolumeMesh) {
+        this.galaxyVolumeMesh.visible = scaleDiveRig.galaxyOpacity > 0.004;
+      }
+      if (this.blackHoleGroup) {
+        this.blackHoleGroup.visible = scaleDiveRig.sgrACoreReveal > 0.004;
+      }
+      setUniform(this.galaxyVolumeMat, 'uScaleOpacity', scaleDiveRig.galaxyOpacity);
+    } else if (this.galaxyVolumeMat) {
+      setUniform(this.galaxyVolumeMat, 'uScaleOpacity', 1.0);
+    }
 
     const inIntroReveal = this.introLocked || nowMs < this.introPullbackUntilMs;
     const heavyNow = this.isHeavyRaymarchActive(coreReveal);
@@ -4158,7 +4325,8 @@ export class VortexiaEngine {
         : 0.0;
       this.bloomPass.strength = baseBloom * (1.0 - 0.44 * coreReveal);
     }
-    const coreExposure = 1.0 - 0.92 * coreReveal;
+    const coreExposure =
+      (scaleDiveRig ? scaleDiveRig.galaxyOpacity : 1.0) * (1.0 - 0.92 * coreReveal);
 
     // Drive filmic chromatic shock pulse during Binary BH Horizon Contact, Wormhole & Multiverse Breach
     const contactChromatic =
@@ -4219,7 +4387,10 @@ export class VortexiaEngine {
     setUniform(this.jetMat, 'uTime', this.visualTime);
 
     // Lazily capture live galaxy cubemap on dirty transitions (avoid periodic spikes during intro reveal)
-    if (this.mode === 'observatory' && (coreReveal > 0.005 || camDistKpc < 24.0)) {
+    if (
+      (this.mode === 'observatory' || isScaleDiveActive) &&
+      (coreReveal > 0.005 || (this.mode === 'observatory' && camDistKpc < 24.0))
+    ) {
       this.envCubeFrameCounter++;
       if (
         this.envCubeDirty ||
@@ -4280,6 +4451,7 @@ export class VortexiaEngine {
     }
     this.resizeObserver.disconnect();
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.canvas.removeEventListener('wheel', this.onCanvasWheel);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('webglcontextlost', this.onWebGLContextLost);
@@ -4351,6 +4523,8 @@ export class VortexiaEngine {
     this.multiverseScene = null;
     this.supernovaScene?.dispose();
     this.supernovaScene = null;
+    this.scaleDiveScene?.dispose();
+    this.scaleDiveScene = null;
     this.composer?.dispose();
     this.renderer?.dispose();
   }
