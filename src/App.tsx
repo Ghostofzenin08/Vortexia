@@ -36,6 +36,7 @@ import { AboutOverlay } from './components/AboutOverlay';
 import { AstrophysicsLab } from './components/AstrophysicsLab';
 import { IntroSequence } from './components/IntroSequence';
 import { LigoStrainHud } from './components/LigoStrainHud';
+import { ScaleRulerHud } from './components/ScaleRulerHud';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { VortexiaEngine, type AboutBackdropPreset } from './engine/VortexiaEngine';
 import { MAX_SANDBOX_CORES, type MergerScenarioId } from './physics/nbodySolver';
@@ -56,6 +57,7 @@ import type {
   QualityTier,
   RecordAspectRatio,
   SandboxToolId,
+  ScaleDiveTargetId,
   SimTelemetry,
   SimulationMode,
   SupernovaAudioEvent,
@@ -120,6 +122,13 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   supernovaExpansionKms: 0,
   supernovaPulsarHz: 11.2,
   supernovaPulsarPower: 0,
+  scaleDiveTarget: 'solar-system',
+  scaleDiveLogMeters: 24.49,
+  scaleDiveProgress: 0,
+  scaleDiveBand: 'cosmic-web',
+  scaleDiveBandLabel: 'Cosmic Web Filaments',
+  scaleDiveFormattedScale: '100 Mpc',
+  scaleDiveAutoPlaying: false,
   multiverseBubbleCount: 3,
   multiverseInsideId: null,
   multiverseInsideName: null,
@@ -369,6 +378,15 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
                   : 'Iron-core collapse'}
               </span>
             </>
+          ) : telemetry.cosmosScenario === 'scale-dive' ? (
+            <>
+              <span>
+                Scale <strong>{telemetry.scaleDiveFormattedScale}</strong>
+              </span>
+              <span className="telemetry-secondary">
+                {telemetry.scaleDiveBandLabel}
+              </span>
+            </>
           ) : (
             <>
               <span>
@@ -561,6 +579,8 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
       | 'supernova-core-collapse'
       | 'supernova-nebula-expansion'
       | 'supernova-pulsar-remnant'
+      | 'scale-dive-solar'
+      | 'scale-dive-sgra'
       | 'multiverse-idle'
       | 'multiverse-between-branes'
       | 'multiverse-colliding'
@@ -660,6 +680,19 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
                     title: `Act 3 · Spinning Pulsar (${telemetry.supernovaPulsarHz.toFixed(1)} Hz Radio)`,
                     body: 'Twin electric-blue relativistic beams and curved dipole field lines sweep inside the glowing Crab wreckage. Enable Sound for real radio-pulsar ticks.',
                   };
+      } else if (cosmosScenario === 'scale-dive') {
+        momentKey =
+          telemetry.scaleDiveTarget === 'sgr-a' ? 'scale-dive-sgra' : 'scale-dive-solar';
+        caption =
+          telemetry.scaleDiveTarget === 'sgr-a'
+            ? {
+                title: `Powers of 10 · ${telemetry.scaleDiveBandLabel} (${telemetry.scaleDiveFormattedScale})`,
+                body: 'Scroll continuously or click Auto-Dive to plunge from 100 Mpc Cosmic Web through our Milky Way straight into Sagittarius A* — drag anytime to orbit 360°.',
+              }
+            : {
+                title: `Powers of 10 · ${telemetry.scaleDiveBandLabel} (${telemetry.scaleDiveFormattedScale})`,
+                body: 'Scroll continuously or click Auto-Dive to glide from 100 Mpc Cosmic Web through the Milky Way Orion Arm into our Sun, ringed Saturn & living Blue Earth.',
+              };
       } else {
         const mv = telemetry.multiverseEvent;
         momentKey = `multiverse-${mv}`;
@@ -1242,6 +1275,31 @@ export function App(): React.ReactElement {
     engineRef.current?.restartSupernova();
   }, []);
 
+  const handleSelectScaleDiveTarget = useCallback(
+    (target: ScaleDiveTargetId) => {
+      dismissFirstVisitHint();
+      engineRef.current?.setScaleDiveTarget(target);
+    },
+    [dismissFirstVisitHint]
+  );
+
+  const handleSetScaleDiveProgress = useCallback(
+    (progress: number) => {
+      dismissFirstVisitHint();
+      engineRef.current?.setScaleDiveProgress(progress);
+    },
+    [dismissFirstVisitHint]
+  );
+
+  const handleToggleScaleDiveAutoPlay = useCallback(() => {
+    dismissFirstVisitHint();
+    engineRef.current?.toggleScaleDiveAutoPlay();
+  }, [dismissFirstVisitHint]);
+
+  const handleResetScaleDive = useCallback(() => {
+    engineRef.current?.resetScaleDive();
+  }, []);
+
   const handleBetweenBranes = useCallback(() => {
     dismissFirstVisitHint();
     engineRef.current?.toggleMultiverseBetweenBranes();
@@ -1393,6 +1451,8 @@ export function App(): React.ReactElement {
         engineRef.current?.flyTo([0, 14.0, 54.0], [0, 0, 0], 1100);
       } else if (cosmosScenario === 'supernova') {
         engineRef.current?.flyTo([2.2, 5.4, 24.5], [0, 0, 0], 950);
+      } else if (cosmosScenario === 'scale-dive') {
+        engineRef.current?.resetScaleDive();
       } else if (cosmosScenario === 'multiverse') {
         engineRef.current?.flyTo([4.0, 14.8, 56.5], [0, 0, 0], 1050);
       } else {
@@ -2331,6 +2391,10 @@ export function App(): React.ReactElement {
             onTriggerSupernovaDetonation={handleTriggerSupernovaDetonation}
             onJumpToSupernovaPulsar={handleJumpToSupernovaPulsar}
             onRestartSupernova={handleRestartSupernova}
+            onSelectScaleDiveTarget={handleSelectScaleDiveTarget}
+            onSetScaleDiveProgress={handleSetScaleDiveProgress}
+            onToggleScaleDiveAutoPlay={handleToggleScaleDiveAutoPlay}
+            onResetScaleDive={handleResetScaleDive}
             onBetweenBranes={handleBetweenBranes}
             onCollideMultiverse={handleCollideMultiverse}
             onFractureMultiverse={handleFractureMultiverse}
@@ -2388,6 +2452,17 @@ export function App(): React.ReactElement {
               timeScale={timeScale}
               onSetTimeScale={handleSetTimeScale}
               onScrubMyr={handleScrubSandboxMyr}
+            />
+          )}
+
+          {mode === 'cosmos' && cosmosScenario === 'scale-dive' && (
+            <ScaleRulerHud
+              subscribe={subscribeTelemetry}
+              getSnapshot={getTelemetrySnapshot}
+              onSetProgress={handleSetScaleDiveProgress}
+              onSelectTarget={handleSelectScaleDiveTarget}
+              onToggleAutoDive={handleToggleScaleDiveAutoPlay}
+              onResetDive={handleResetScaleDive}
             />
           )}
 
@@ -2505,6 +2580,13 @@ export function App(): React.ReactElement {
                 </button>
                 <button
                   type="button"
+                  className={`dock-btn ${cosmosScenario === 'scale-dive' ? 'active' : ''}`}
+                  onClick={() => handleSelectCosmosScenario('scale-dive')}
+                >
+                  Cosmic Dive
+                </button>
+                <button
+                  type="button"
                   className={`dock-btn ${cosmosScenario === 'multiverse' ? 'active' : ''}`}
                   onClick={() => handleSelectCosmosScenario('multiverse')}
                 >
@@ -2600,6 +2682,23 @@ export function App(): React.ReactElement {
                       onClick={handleRestartSupernova}
                     >
                       Replay Act 1
+                    </button>
+                  </>
+                ) : cosmosScenario === 'scale-dive' ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleToggleScaleDiveAutoPlay}
+                    >
+                      Auto-Dive
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-btn"
+                      onClick={handleResetScaleDive}
+                    >
+                      100 Mpc
                     </button>
                   </>
                 ) : (
