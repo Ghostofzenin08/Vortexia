@@ -210,6 +210,7 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uDiskMap;
   uniform float uHasDiskMap;
   uniform float uInvMapDiameter;
+  uniform float uScaleOpacity;
 
   varying vec3 vWorldPos;
 
@@ -516,10 +517,11 @@ export const GALAXY_VOLUME_FRAGMENT_SHADER = /* glsl */ `
     }
 
     lumaTrans = dot(transmittance, vec3(0.299, 0.587, 0.114));
-    float alpha = clamp(1.0 - lumaTrans, 0.0, 1.0);
-    float maxEmit = max(accumLight.r, max(accumLight.g, accumLight.b));
+    float alpha = clamp(1.0 - lumaTrans, 0.0, 1.0) * uScaleOpacity;
+    vec3 outLight = accumLight * uScaleOpacity;
+    float maxEmit = max(outLight.r, max(outLight.g, outLight.b));
     if (alpha < 0.002 && maxEmit < 0.001) discard;
 
-    gl_FragColor = vec4(accumLight, alpha);
+    gl_FragColor = vec4(outLight, alpha);
   }
 `;
