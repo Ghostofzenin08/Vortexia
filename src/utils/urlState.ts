@@ -139,6 +139,7 @@ export function decodeCosmosScenarioFromQuery(search: string): CosmosScenarioId 
     ph === 'cosmic-void' ||
     ph === 'tde' ||
     ph === 'supernova' ||
+    ph === 'scale-dive' ||
     ph === 'multiverse'
   ) {
     return ph;
