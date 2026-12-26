@@ -242,6 +242,25 @@ export class SpaceAudioEngine {
           windAmp = 0.022 + pulsarPower * 0.016;
           pulsarActive = pulsarPower > 0.05;
         }
+      } else if (telemetry.cosmosScenario === 'scale-dive') {
+        // Continuous harmonic pitch sweep across 19.5 orders of magnitude (100 Mpc -> 100 km / Sgr A*)
+        const p = Math.min(1, Math.max(0, telemetry.scaleDiveProgress || 0));
+        if (telemetry.scaleDiveTarget === 'sgr-a' && p > 0.65) {
+          const plunge = (p - 0.65) / 0.35;
+          droneFreq = 56 - plunge * 16; // Deepening gravitational sub-bass near Sgr A* horizon
+          fifthFreq = droneFreq * 1.498;
+          droneAmp = 0.09 + plunge * 0.10;
+          fifthAmp = 0.03 + plunge * 0.025;
+          windFreq = 260 + plunge * 380;
+          windAmp = 0.02 + plunge * 0.038;
+        } else {
+          droneFreq = 40 + p * 44; // Vast 40 Hz Cosmic Web -> warm 84 Hz Earth orbital shimmer
+          fifthFreq = droneFreq * 1.5;
+          droneAmp = 0.075 + Math.sin(p * Math.PI) * 0.035;
+          fifthAmp = 0.024 + p * 0.038;
+          windFreq = 190 + p * 360;
+          windAmp = 0.016 + Math.sin(p * Math.PI) * 0.022;
+        }
       } else if (telemetry.cosmosScenario === 'multiverse') {
         // Serene 5D M-Theory hyperspace hum + subtle crystalline fifths
         const between = telemetry.multiverseEvent === 'between-branes';
