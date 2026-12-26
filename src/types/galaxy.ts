@@ -67,7 +67,20 @@ export type CosmosScenarioId =
   | 'cosmic-void'
   | 'tde'
   | 'supernova'
+  | 'scale-dive'
   | 'multiverse';
+
+export type ScaleDiveTargetId = 'solar-system' | 'sgr-a';
+
+export type ScaleDiveBandId =
+  | 'cosmic-web'
+  | 'supercluster'
+  | 'milky-way'
+  | 'interstellar'
+  | 'solar-system'
+  | 'earth-horizon'
+  | 'nuclear-cluster'
+  | 'event-horizon';
 
 export type SupernovaPhaseId =
   | 'red-supergiant'
@@ -132,6 +145,13 @@ export interface SimTelemetry {
   supernovaExpansionKms: number;
   supernovaPulsarHz: number;
   supernovaPulsarPower: number;
+  scaleDiveTarget: ScaleDiveTargetId;
+  scaleDiveLogMeters: number;
+  scaleDiveProgress: number;
+  scaleDiveBand: ScaleDiveBandId;
+  scaleDiveBandLabel: string;
+  scaleDiveFormattedScale: string;
+  scaleDiveAutoPlaying: boolean;
   multiverseBubbleCount: number;
   multiverseInsideId: string | null;
   multiverseInsideName: string | null;
