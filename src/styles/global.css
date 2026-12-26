@@ -1459,6 +1459,236 @@ body,
   cursor: not-allowed;
 }
 
+/* Powers of 10 Logarithmic Cosmic Scale Ruler HUD */
+.scale-ruler-card {
+  width: min(760px, calc(100vw - 24px));
+  padding: 8px 12px 9px;
+  border-radius: 11px;
+  background: rgba(7, 10, 17, 0.88);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56), 0 0 24px rgba(56, 189, 248, 0.08);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.scale-ruler-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scale-ruler-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-mono);
+  min-width: 0;
+}
+
+.scale-ruler-power {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.scale-ruler-power sup {
+  font-size: 9px;
+  margin-left: 1px;
+}
+
+.scale-ruler-sep {
+  width: 1px;
+  height: 11px;
+  background: rgba(255, 255, 255, 0.18);
+  align-self: center;
+}
+
+.scale-ruler-unit {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.scale-ruler-band {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scale-ruler-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scale-target-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.scale-target-btn,
+.scale-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.scale-action-btn {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+}
+
+.scale-action-btn.icon-only {
+  padding: 4px 6px;
+}
+
+.scale-target-btn:hover,
+.scale-action-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.scale-target-btn.active,
+.scale-action-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.52);
+  color: #e0f2fe;
+}
+
+.scale-ruler-track-wrap {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+}
+
+.scale-ruler-ticks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  padding: 0 6px;
+}
+
+.scale-tick {
+  width: 1px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.scale-tick.major {
+  height: 11px;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+.scale-ruler-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #818cf8, #38bdf8, #f8fafc);
+  pointer-events: none;
+}
+
+.scale-ruler-slider {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.10);
+  height: 3px;
+  border-radius: 999px;
+  outline: none;
+  cursor: ew-resize;
+}
+
+.scale-ruler-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #e0f2fe;
+  border: 2px solid #02040a;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+  cursor: ew-resize;
+}
+
+.scale-ruler-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #e0f2fe;
+  border: 2px solid #02040a;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.9);
+  cursor: ew-resize;
+}
+
+.scale-ruler-milestones {
+  position: relative;
+  height: 16px;
+  margin: 0 4px;
+}
+
+.scale-ms-btn {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease;
+}
+
+.scale-ms-btn:first-child {
+  transform: translateX(0);
+}
+
+.scale-ms-btn:last-child {
+  transform: translateX(-100%);
+}
+
+.scale-ms-btn:hover,
+.scale-ms-btn.active {
+  color: #bae6fd;
+}
+
 .toast-banner {
   max-width: 100%;
   padding: 6px 12px;
@@ -2375,6 +2605,19 @@ body,
   .time-scrubber-track {
     width: 100%;
     order: 2;
+  }
+
+  .scale-ruler-card {
+    width: 100%;
+    padding: 7px 9px;
+  }
+
+  .scale-ruler-band {
+    display: none;
+  }
+
+  .scale-ms-btn {
+    font-size: 8.5px;
   }
 
   .landmark-label {
