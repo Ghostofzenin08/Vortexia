@@ -38,6 +38,13 @@ function makeTelemetry(overrides: Partial<SimTelemetry> = {}): SimTelemetry {
     supernovaExpansionKms: 0,
     supernovaPulsarHz: 11.2,
     supernovaPulsarPower: 0,
+    scaleDiveTarget: 'solar-system',
+    scaleDiveLogMeters: 24.49,
+    scaleDiveProgress: 0,
+    scaleDiveBand: 'cosmic-web',
+    scaleDiveBandLabel: 'Cosmic Web Filaments',
+    scaleDiveFormattedScale: '100 Mpc',
+    scaleDiveAutoPlaying: false,
     multiverseBubbleCount: 3,
     multiverseInsideId: null,
     multiverseInsideName: null,
@@ -215,6 +222,27 @@ describe('buildPostcardStampData', () => {
     expect(supernovaPulsar.subject).toBe('SUPERNOVA · SPINNING PULSAR');
     expect(supernovaPulsar.telemetryLine).toBe('REMNANT 1.84 pc · 11.2 Hz RADIO');
     expect(supernovaPulsar.bulletTime).toBe(true);
+
+    const scaleDive = buildPostcardStampData({
+      telemetry: makeTelemetry({
+        mode: 'cosmos',
+        cosmosScenario: 'scale-dive',
+        scaleDiveTarget: 'solar-system',
+        scaleDiveLogMeters: 11.17,
+        scaleDiveProgress: 0.68,
+        scaleDiveBand: 'solar-system',
+        scaleDiveBandLabel: 'Inner Solar System',
+        scaleDiveFormattedScale: '1.00 AU',
+      }),
+      presetName: 'Vortexia Grand',
+      mergerScenario: 'mw-andromeda',
+      infraredBlend: 0,
+      splitEnabled: false,
+      alwaysShowCore: false,
+      paused: false,
+    });
+    expect(scaleDive.subject).toBe('POWERS OF 10 · COSMIC DIVE');
+    expect(scaleDive.telemetryLine).toBe('INNER SOLAR SYSTEM · 1.00 AU · 10^11.2 m');
 
     const multiverse = buildPostcardStampData({
       telemetry: makeTelemetry({
