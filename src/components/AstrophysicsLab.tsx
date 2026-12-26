@@ -14,6 +14,7 @@ import type {
   QualityTier,
   RecordAspectRatio,
   SandboxToolId,
+  ScaleDiveTargetId,
   SimTelemetry,
   SimulationMode,
 } from '../types/galaxy';
@@ -63,6 +64,10 @@ interface AstrophysicsLabProps {
   onTriggerSupernovaDetonation: () => void;
   onJumpToSupernovaPulsar: () => void;
   onRestartSupernova: () => void;
+  onSelectScaleDiveTarget: (target: ScaleDiveTargetId) => void;
+  onSetScaleDiveProgress: (progress: number) => void;
+  onToggleScaleDiveAutoPlay: () => void;
+  onResetScaleDive: () => void;
   onBetweenBranes: () => void;
   onCollideMultiverse: () => void;
   onFractureMultiverse: () => void;
@@ -149,6 +154,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
   onTriggerSupernovaDetonation,
   onJumpToSupernovaPulsar,
   onRestartSupernova,
+  onSelectScaleDiveTarget,
+  onSetScaleDiveProgress,
+  onToggleScaleDiveAutoPlay,
+  onResetScaleDive,
   onBetweenBranes,
   onCollideMultiverse,
   onFractureMultiverse,
@@ -305,6 +314,14 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 onClick={() => onSelectCosmosScenario('multiverse')}
               >
                 Multiverse 5D
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${cosmosScenario === 'scale-dive' ? 'active' : ''}`}
+                onClick={() => onSelectCosmosScenario('scale-dive')}
+                style={{ gridColumn: '1 / -1' }}
+              >
+                Cosmic Dive · Powers of 10 (100 Mpc → 100 km)
               </button>
             </div>
 
@@ -589,6 +606,56 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                   shell → spinning Neutron Star with dipole lines r = R·sin²θ. Enable Sound for
                   synthesized Vela/Crab radio ticks (visual beams time-dilate ≤ 1.6 Hz to avoid
                   strobing).
+                </p>
+              </>
+            ) : cosmosScenario === 'scale-dive' ? (
+              <>
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className={`seg-btn ${telemetry.scaleDiveTarget === 'solar-system' ? 'active' : ''}`}
+                    onClick={() => onSelectScaleDiveTarget('solar-system')}
+                  >
+                    Solar System / Earth
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${telemetry.scaleDiveTarget === 'sgr-a' ? 'active' : ''}`}
+                    onClick={() => onSelectScaleDiveTarget('sgr-a')}
+                  >
+                    Sagittarius A*
+                  </button>
+                </div>
+                <SliderControl
+                  label="Logarithmic Scale Depth"
+                  value={telemetry.scaleDiveProgress}
+                  displayValue={`${telemetry.scaleDiveFormattedScale} (10^${telemetry.scaleDiveLogMeters.toFixed(1)} m)`}
+                  min={0}
+                  max={1}
+                  step={0.002}
+                  onChange={(v) => onSetScaleDiveProgress(v)}
+                />
+                <div className="btn-row-2">
+                  <button
+                    type="button"
+                    className={`seg-btn ${telemetry.scaleDiveAutoPlaying ? 'active' : ''}`}
+                    onClick={onToggleScaleDiveAutoPlay}
+                  >
+                    {telemetry.scaleDiveAutoPlaying ? 'Stop Auto-Dive' : 'Run Auto-Dive'}
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    onClick={onResetScaleDive}
+                  >
+                    Reset 100 Mpc
+                  </button>
+                </div>
+                <p className="lab-note">
+                  Scroll wheel or drag the bottom logarithmic ruler to plunge seamlessly across
+                  19.5 orders of magnitude: Cosmic Web → Laniakea → live Milky Way spiral →
+                  Orion Arm Solar System (Sun, ringed Saturn, living Blue Earth) or straight into
+                  Sagittarius A*&apos;s Schwarzschild Event Horizon.
                 </p>
               </>
             ) : (
