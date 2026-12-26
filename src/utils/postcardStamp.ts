@@ -115,6 +115,12 @@ export function buildPostcardStampData(input: PostcardStampInput): PostcardStamp
       subject = 'SUPERNOVA · SPINNING PULSAR';
       telemetryLine = `REMNANT ${telemetry.supernovaShockRadiusPc.toFixed(2)} pc · ${telemetry.supernovaPulsarHz.toFixed(1)} Hz RADIO`;
     }
+  } else if (telemetry.cosmosScenario === 'scale-dive') {
+    subject =
+      telemetry.scaleDiveTarget === 'sgr-a'
+        ? 'POWERS OF 10 · SGR A* DIVE'
+        : 'POWERS OF 10 · COSMIC DIVE';
+    telemetryLine = `${telemetry.scaleDiveBandLabel.toUpperCase()} · ${telemetry.scaleDiveFormattedScale.toUpperCase()} · 10^${telemetry.scaleDiveLogMeters.toFixed(1)} m`;
   } else {
     subject = '5D M-THEORY BRANES';
     const eventLabel = formatMultiverseEventLabel(telemetry.multiverseEvent);
