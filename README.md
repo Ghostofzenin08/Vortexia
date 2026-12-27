@@ -1,58 +1,117 @@
 <div align="center">
 
-# VORTEXIA
+# V O R T E X I A
 
-**Real-Time GPU Astrophysics, Relativistic Raymarching & 5D Cosmology in the Browser**
+**Real-Time GPU Astrophysics, Relativistic Raymarching, Powers-of-10 Scale Dive & 5D Cosmology in the Browser**
 
-[**Live Demo &nearr;**](https://vortexia-ten.vercel.app) &nbsp;&middot;&nbsp;
-[**GitHub Pages Mirror &nearr;**](https://ghostofzenin08.github.io/Vortexia/) &nbsp;&middot;&nbsp;
-[**Built by @Ghostofzenin08**](https://github.com/Ghostofzenin08)
+[![Live Demo](https://img.shields.io/badge/Launch-Vortexia_Live-0ea5e9?style=for-the-badge&logo=vercel&logoColor=white)](https://vortexia-ten.vercel.app)
+[![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub_Pages-0f172a?style=for-the-badge&logo=github&logoColor=white)](https://ghostofzenin08.github.io/Vortexia/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](./tsconfig.json)
+[![Three.js](https://img.shields.io/badge/WebGL2-Three.js_GLSL-000000?style=for-the-badge&logo=threedotjs&logoColor=white)](./package.json)
+
+<br />
+
+[**Observatory ↗**](https://vortexia-ten.vercel.app) &nbsp;·&nbsp;
+[**Powers of 10 Dive ↗**](https://vortexia-ten.vercel.app/?mode=cosmos&ph=scale-dive&nointro=1) &nbsp;·&nbsp;
+[**Supernova → Pulsar ↗**](https://vortexia-ten.vercel.app/?mode=cosmos&ph=supernova&nointro=1) &nbsp;·&nbsp;
+[**Play-God Sandbox ↗**](https://vortexia-ten.vercel.app/?mode=merger&nointro=1) &nbsp;·&nbsp;
+[**Binary BH + LIGO ↗**](https://vortexia-ten.vercel.app/?mode=cosmos&ph=bh-merger&nointro=1) &nbsp;·&nbsp;
+[**5D Branes ↗**](https://vortexia-ten.vercel.app/?mode=cosmos&ph=multiverse&nointro=1)
+
+<br />
 
 ![Vortexia Preview](public/og-preview.png)
 
-<sub>WebGL2 &middot; TypeScript &middot; Three.js &middot; Custom GLSL &middot; Linear AgX HDR &middot; Web Workers &middot; Procedural Web Audio &middot; Zero Pre-Rendered Video</sub>
+<sub>WebGL2 &middot; TypeScript &middot; React 19 &middot; Three.js &middot; Custom GLSL &middot; Linear AgX HDR &middot; Web Workers &middot; Procedural Web Audio &middot; Zero Baked Textures or Video</sub>
 
 </div>
 
 ---
 
-## What Makes Vortexia Different
-
-Vortexia runs physically grounded galactic dynamics, general-relativistic null-geodesic raymarching, and real-time gravitational-wave audio synthesis **entirely on the GPU and Web Workers at interactive framerates** — no baked textures, no offline renders, no video loops.
-
-- **Observatory Mode (`Optical` ↔ `JWST`):** Hybrid split-slab volumetric Beer–Lambert dust + up to **340K** GPU stars with real-time Hubble Optical ↔ JWST Infrared switching (`I`), live draggable **Split** wipe, morphing 4-point ↔ 6-point diffraction spikes, and interactive 3D landmark pins (`N`).
-- **Schwarzschild Black Hole Core Dive (`C`):** Adaptive RK4 null-geodesic raymarcher (`d²u/dφ² + u = 1.5u²`) with Doppler-beamed turbulent plasma, pure `#000000` shadow, razor-thin Einstein photon ring, seamless outer-sphere fade, and `CubeCamera` starfield lensing.
-- **Restricted N-Body Merger Sandbox:** Off-thread **Velocity-Verlet** Web Worker (`24K–48K` tracer stars, transferable `Float32Array` buffers) with tilted 3-component galaxy potentials, optional Chandrasekhar dynamical friction, pericenter starburst ignition, and interactive **Launch Rogue Black Hole**.
-- **Binary Black Hole Merger + Live LIGO Chirp:** Dual-center geodesic raymarcher driven by Peters–Mathews quadrupole orbital decay, outward spacetime strain ripples (`h_+`, `h_×`), ringdown shockwave flash/camera tremor, live `h(t)` oscilloscope HUD, and real-time Web Audio chirp + sub-bass synthesis.
-- **Spaghettification (TDE):** Paczyński–Wiita SMBH tidal disruption event tearing a granulated plunging star into continuous molten plasma streams, self-intersecting Eddington shock flare, and a newborn accretion disk.
-- **Morris–Thorne Traversable Wormhole:** Null-geodesic raymarching across $r(l) = \sqrt{b_0^2 + l^2}$ connecting Universe A and a vibrant alien Universe B with animated **Traverse Portal** camera flight and FOV warp.
-- **Boötes Cosmic Void:** Voronoi-inspired supercluster walls & translucent IllustrisTNG-style dark-matter filament ribbons surrounding an underdense ~352 Mly supervoid with **Dive / Exit Void** flight and Dark Energy (`Λ`) scaling.
-- **5D M-Theory Parallel Branes (`Multiverse`):** Three vast stacked universe branes (`Brane +1`, `Brane 0`, `Brane −1`) rendered in a single GPU `Points` draw call (`~65K` stars desktop / `~42K` mobile), warped Lorentzian metric grids, asymmetric Einstein–Rosen hourglass flux bridges, plus **`Between Branes`**, **`Collide Branes`** (Ekpyrotic Big Bang), **`Timeline Fracture`** (4 Everett probability echoes), and **`Phase Split`** (dimensional rift crosscut).
-- **Cinema Mode (`F`), Smart HUD & Export:** Smooth `2.39:1` anamorphic letterbox bars, 4-second peripheral HUD auto-hide, clean `.webm` recording (`V`), PNG snapshot (`P`), `CatmullRomCurve3` director rails, and full URL state sharing.
-- **Luxury Editorial About Showcase (`A`):** Swiss split-screen developer profile over live `camera.setViewOffset`-framed backdrops (`Black Hole` · `Galaxy` · `5D Branes`) with damped mouse parallax and cached GitHub API metadata.
+| **340,000** | **19.5 Orders** | **7 Cosmos Scenes** | **−2× ↔ +4×** | **0 Pre-Rendered Assets** |
+| :---: | :---: | :---: | :---: | :---: |
+| Real-time GPU stars + volumetric Beer–Lambert dust | Continuous zoom from `100 Mpc` Cosmic Web to `100 km` Earth | Relativistic raymarching, supernovae, wormholes & 5D branes | Universal Time Reversal & quantized N-body rewind scrubber | 100% procedural GLSL shaders, Web Workers & Web Audio |
 
 ---
 
-## Physics & Rendering Pipeline
+## Why Vortexia Exists
+
+Most browser space demos play baked skybox loops or canned camera clips. **Vortexia computes everything live**—galactic gravitational potentials, general-relativistic null-geodesic raymarching, off-thread N-body tidal mergers, Sedov–Taylor supernova remnants, magnetic dipole fields, procedural planets, and real-time gravitational-wave & radio-pulsar audio—entirely in your browser with **zero external textures and zero pre-rendered video**.
+
+---
+
+## Headline V2 Capabilities
+
+### 1. Seamless Powers of 10 Cosmic Scale Dive (`100 Mpc → 100 km`)
+One unbroken logarithmic scroll across **19.5 orders of magnitude** driven by a nested floating-origin rig (zero `float32` Z-fighting, monotonically smooth camera radius, full 360° orbiting at any scale) with a live bottom **Logarithmic Scale Ruler** (`10^24.5 m → 10^5.0 m`) and one-click cinematic **`Auto-Dive`**:
+- **Destination A — Solar System & Living Blue Earth:** Start outside the glowing **Cosmic Web** → plunge into the **Laniakea Supercluster** → resolve seamlessly into Vortexia's live **340K-star Milky Way** → glide down into the **Orion Arm (`8.2 kpc`)** → pass through the **Local Interstellar Bubble (`1 ly`)** → enter a fully procedural **Solar System (`1 AU`)** with a blazing convective Sun, coronal streamers, orbital loops, and **Ringed Saturn** (Cassini & Encke divisions + analytical planet-cast ring shadow) → descend to a **Living Blue Earth (`100 km`)** with fractal continents, bathymetry oceans with sun glint, animated cloud deck, sunset terminator, golden night-side city lights, and an electric-blue Rayleigh atmospheric rim.
+- **Destination B — Sagittarius A\* Event Horizon:** Dive straight from the `100 Mpc` Cosmic Web through the live Milky Way bulge and swirling **Galactic Center S-Stars** directly into Vortexia's real **RK4 Schwarzschild geodesic raymarcher**.
+
+### 2. Core-Collapse Supernova → Spinning Pulsar Birth
+A dramatic three-act astrophysical spectacle paired with real-time procedural Web Audio:
+- **Act 1 — Boiling Red Supergiant:** Betelgeuse-scale 3D displaced convective supergranules, chromospheric rim glow, radial stellar wind embers, and late iron-core instability tremor.
+- **Act 2 — Iron-Core Implosion & Shock Breakout:** Sudden gravitational pinch → nuclear core bounce → blinding horizontal **anamorphic detonation flare**, elastic FOV/chromatic camera recoil, electric-cyan forward blast shell, and a dual-layered 3D **Crab Nebula filamentary shock shell** (`O III` emerald-teal + `H-α` crimson + synchrotron sapphire + up to `13.5K` sculpted Rayleigh–Taylor ejecta knots).
+- **Act 3 — Spinning Young Pulsar / Magnetar:** Inside the glowing wreckage, a hyper-dense Neutron Star ignites twin electric-blue relativistic lighthouse beams, an equatorial Chandra-style synchrotron wisp torus, and **exact 3D magnetic dipole field lines** ($r(\theta) = R_{\max}\sin^2\theta$) with streaming charge pulses.
+- **Synthesized Radio-Pulsar Audio:** Authentic Parkes / Jodrell Bank-style cosmic radio static ticks in Web Audio across **Magnetar (`0.8 Hz`)**, **Vela (`11.2 Hz`)**, **Crab (`30.2 Hz`)**, and **Millisecond (`90–120 Hz`)** regimes—while visual lighthouse beams gracefully time-dilate ($\le 1.6\text{ Hz}$) for photosensitive comfort.
+
+### 3. Interactive "Play God" Sandbox & Universal Time Reversal (`−2× ↔ 0× ↔ +4×`)
+Break cosmic reality yourself—then rewind the wreckage back into perfection:
+- **Multi-Object Slingshot Tools:** Toggle **Black Hole**, **Rogue Star** (blazing blue-white hypergiant), or **`+Galaxy`** (up to **4 live interacting spiral galaxies**, each with its own volumetric core halo and custom palette) across **`MW × M31`**, **`M51 Flyby`**, or **`Solo Canvas`**. A translucent galactic polar aiming reticle and color-coded launch vector let you sling bodies at any angle and velocity.
+- **Artifact-Free Checkpoint Rewind & Timeline Branching:** Because running Chandrasekhar dynamical friction backward with `-dt` causes exponential anti-damping, the N-body Web Worker maintains a bounded **`Int16`-quantized checkpoint ring buffer** (`140` desktop / `90` mobile frames) with 60 FPS linear interpolation. Smash 3 galaxies together, drag the **Time Machine Scrubber** backward to watch them un-collide and un-spawn dropped galaxies cleanly, then press play or sling a new intruder to branch into an alternate timeline.
+- **Universal Speed & Rewind (`[` / `]`):** Step smoothly across `-2×, -1×, -0.5×, 0×, +0.5×, +1×, +2×, +4×`—even rewinding a **Spinning Pulsar** back through the **Supernova detonation** into a calm Red Supergiant, or un-merging **Binary Black Holes** out of ringdown back into inspiral.
+
+### 4. True Bullet-Time Freeze (`Space`) & Branded Museum Postcards (`P`)
+- **Bullet-Time Orbit (`Space`):** Pause-aware shock, chromatic, and portal timers lock time (`0×`) on the exact millisecond of a **Supernova anamorphic flash**, **Binary BH Horizon Contact**, or **Ekpyrotic Brane Collision**—holding the recoil FOV and shockwave ring indefinitely while you orbit 360° freely.
+- **Museum Postcards (`P`):** Lossless high-DPI PNG capture with an understated Swiss-editorial bottom-right observatory telemetry stamp (live scene subject, `kpc` / `Mpc` / `AU` / `Hz` / `R_s` readout, cyan `BULLET-TIME` marker when frozen) and `VORTEXIA · BY OLDEST DREAM` watermark behind a whisper-soft radial scrim—toggleable anytime in **Astrophysics Lab** for clean raw plates.
+
+---
+
+## Complete Simulation Suite
+
+### Observatory Mode (`Optical` ↔ `Split` ↔ `JWST IR`) & Schwarzschild Core (`C`)
+- **6 Galactic Morphologies:** `Vortexia Grand`, `Milky Way Barred`, `Whirlpool M51` (with `NGC 5195` companion), `Sombrero M104` (with `280` halo globular clusters), `Hoag's Ring`, and `Quasar AGN` (with bipolar relativistic jets).
+- **Hybrid Volumetric Dust & Stars:** Analytical golden bulge + `10–16` IGN-dithered Beer–Lambert dust slab steps + up to **340K GPU stars** with ray–midplane extinction, draggable live **Optical ↔ JWST Split Wipe**, morphing 4-point ↔ 6-point diffraction spikes, and interactive 3D landmark pins (`N`).
+- **Schwarzschild Black Hole Core Dive (`C`):** Adaptive RK4 null-geodesic raymarcher ($d^2u/d\phi^2 + u = 1.5u^2$) with Doppler-beamed turbulent plasma, `#000000` event horizon shadow, razor-thin Einstein photon ring, and live `CubeCamera` starfield lensing.
+
+### Cosmos Phenomena (`7` Interactive Relativistic & Cosmological Scenes)
+
+| Phenomenon | Core Physics & Rendering | Interactive Highlight | Launch |
+| --- | --- | --- | --- |
+| **Powers of 10 Cosmic Dive** | Nested floating-origin logarithmic scale rig (`100 Mpc → 100 km`) + live Milky Way & Sgr A\* | Continuous scroll wheel dive, live bottom scale ruler, `Auto-Dive`, Solar System ↔ Sgr A\* | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=scale-dive&nointro=1) |
+| **Core-Collapse Supernova** | 3-Act convective star → Sedov–Taylor Crab Nebula shell → magnetic dipole Pulsar ($r = R\sin^2\theta$) | `Detonate Core`, `Skip to Pulsar`, Magnetar/Vela/Crab/ms radio-pulsar Web Audio | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=supernova&nointro=1) |
+| **Binary Black Hole Merger** | Peters–Mathews quadrupole orbital decay + dual-center geodesic raymarcher | Outward $h_+ / h_\times$ ripples, contact flash recoil, live LIGO oscilloscope & audio chirp | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=bh-merger&nointro=1) |
+| **Spaghettification (TDE)** | Paczyński–Wiita SMBH potential (`3 R_s` ISCO + apsidal precession) | Polytrope star shredded across Hills radius $R_t$ into a circularizing Eddington flare | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=tde&nointro=1) |
+| **Traversable Wormhole** | Morris–Thorne metric $r(l) = \sqrt{b_0^2 + l^2}$ connecting Universe A ↔ alien Universe B | Animated `Traverse Portal` camera flight, FOV warp & dual sky cubemaps | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=wormhole&nointro=1) |
+| **Boötes Cosmic Void** | Voronoi supercluster walls & translucent IllustrisTNG filament ribbons (~`352 Mly` cavity) | `Dive / Exit Void` flight through the wall + Dark Energy ($\Lambda$) scaling | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=cosmic-void&nointro=1) |
+| **5D M-Theory Branes** | 3 stacked universe branes (`~65K` stars), Lorentzian metric wells & Einstein–Rosen bridges | `Between Branes`, `Collide Branes` (Ekpyrotic Big Bang), `Timeline Fracture`, `Phase Split` | [Open ↗](https://vortexia-ten.vercel.app/?mode=cosmos&ph=multiverse&nointro=1) |
+
+### Cinema Mode (`F`), Director Rails & About Showcase (`A`)
+- Smooth `2.39:1` anamorphic letterbox bars, 4-second peripheral HUD auto-hide, `CatmullRomCurve3` director rails, clean `.webm` video recording (`V`) in `native` / `16:9` / `9:16`, full URL state sharing, and a Swiss split-screen **About Showcase (`A`)** over live `camera.setViewOffset`-framed backdrops with damped mouse parallax.
+
+---
+
+## Physics, Rendering & Audio Pipeline
 
 ### Galactic Potential & Unit System (`src/physics/potentials.ts`)
-- **Units:** `1 world = 0.5 kpc` · `1 sim time = 10 Myr` · `1 mass = 10¹⁰ M☉` · `1 v = 48.8896 km/s` · `G_sim = 35.9862`
-- **Three-Component Potential** (shared across Observatory speeds, live `v(r)` rotation curve, and Merger accelerations):
-  1. **Hernquist Bulge:** $\Phi_b(r) = -\frac{G M_b}{r + a_b}$
-  2. **Miyamoto–Nagai Disk:** $\Phi_d(R, y) = -\frac{G M_d}{\sqrt{R^2 + (a_d + \sqrt{y^2 + b_d^2})^2}}$
-  3. **NFW Dark Matter Halo:** $M_{\text{NFW}}(<r) = M_h \left[\ln(1 + r/r_s) - \frac{r/r_s}{1 + r/r_s}\right]$
+- **Units:** `1 world = 0.5 kpc` · `1 simTime = 10 Myr` · `1 mass = 10¹⁰ M☉` · `1 v = 48.8896 km/s` · $G_{\text{sim}} = 35.9862$
+- **Three-Component Potential** (shared across Observatory speeds, live $v(r)$ rotation curve plot, and Merger Sandbox accelerations):
+  1. **Hernquist Bulge:** $\Phi_b(r) = -\dfrac{G M_b}{r + a_b}$
+  2. **Miyamoto–Nagai Disk:** $\Phi_d(R, y) = -\dfrac{G M_d}{\sqrt{R^2 + (a_d + \sqrt{y^2 + b_d^2})^2}}$
+  3. **NFW Dark Matter Halo:** $M_{\text{NFW}}(<r) = M_h \left[\ln(1 + r/r_s) - \dfrac{r/r_s}{1 + r/r_s}\right]$
 
-### Linear HDR & Tone Mapping (`src/engine/VortexiaEngine.ts`)
-- Planckian blackbody temperatures convert via exact IEC 61966-2-1 `sRGB → Linear` (`temperatureToLinearColor`) into a `HalfFloatType` intermediate buffer before calibrated horizontal-bias `UnrealBloomPass` (`threshold >= 0.86–1.04`) and `OutputPass` with **`THREE.AgXToneMapping`**, vignette, transient chromatic shock pulse (merger contact, wormhole dive, brane impact), and `1/255` dithering.
-- **Hybrid Observatory:** Analytical golden bulge + `10–16` IGN-dithered slab steps sampling 2D spiral-sheared ridged noise, exact analytical ray–midplane star extinction (`STAR_VERTEX_SHADER`), Whirlpool M51 companion **`NGC 5195`**, and `280` Sombrero M104 halo globular clusters.
-- **Deep-Space Sky:** Zero external textures — procedural Milky Way dome (`pos.xyww`), dark absorption rift, `64` distant galaxies, and `3,400` power-law chromatic stars.
+### Linear AgX HDR Rendering (`src/engine/VortexiaEngine.ts`)
+- Planckian blackbody temperatures convert via exact IEC 61966-2-1 `sRGB → Linear` (`temperatureToLinearColor`) into a `HalfFloatType` intermediate buffer before calibrated horizontal-bias `UnrealBloomPass` (`threshold 0.86–1.04`) and `OutputPass` with **`THREE.AgXToneMapping`**, vignette, transient chromatic shock pulse, and `1/255` dithering.
+- **Deep-Space Sky:** Zero external textures—procedural Milky Way dome (`pos.xyww`), dark absorption rift, `64` distant galaxies, and `3,400` power-law chromatic stars.
+
+### Procedural Web Audio Engine (`src/audio/SpaceAudioEngine.ts`)
+- Synthesizes live LIGO $h_+/h_\times$ gravitational-wave chirps (`45 → 310 Hz` + `40–90 Hz` sub-bass), supernova vacuum implosions & shockwave detonations, jitter-free lookahead **radio-pulsar static pulse trains** (transitioning smoothly to continuous AM radio buzz above `38 Hz`), continuous **Powers of 10** harmonic pitch sweeps, Ekpyrotic brane impacts, portal swoops, and reverse-playback tonal shifts—strictly user-activated (zero unauthorized autoplay).
 
 ### Scientific Notes & Honest Approximations
-- **Restricted N-Body:** Merger Sandbox computes galaxy/core/rogue forces on tracer stars with **no star–star self-gravity** (Toomre & Toomre style).
-- **Core-Core Effective Mass:** Galaxy cores attract each other as softened point masses ($\epsilon = 1.4\text{ kpc}$) using $M_{\text{bulge}} + M_{\text{disk}} + 0.35 M_{\text{halo}} + M_{\text{SMBH}}$ while stars sample the full extended halo.
-- **Symplecticity & Friction:** Strictly symplectic only with dynamical friction set to `0` and no active rogue black holes; Chandrasekhar friction dissipates energy, and rogue Plummer perturbers apply one-way scattering without back-reacting on cores.
-- **Visual Core Scale:** The Observatory Schwarzschild radius ($R_s \approx 0.31\text{–}0.93\text{ kpc}$) is intentionally enlarged $\sim 10^8\text{–}10^9\times$ so the horizon shadow, photon ring, and accretion disk remain inspectable at galactic distance.
-- **HUD Particle Breakdown:** Selected tier (`30K` / `60K` / `90K` / `190K` / `340K`) sets galactic stars; total `pts` adds volumetric nebulae (`~2.6%`) and `3,464` deep-field stars & galaxies (`dust` is volumetric).
+- **Restricted N-Body:** Merger Sandbox computes pairwise galactic core gravity + all core/rogue forces on tracer stars with **no star–star self-gravity** (Toomre & Toomre style). Cores use effective enclosed mass ($M_b + M_d + 0.35 M_h + M_{\text{SMBH}}$, $\epsilon = 1.4\text{ kpc}$) while stars sample the full extended halo; rogue bodies scatter stars one-way without core back-reaction.
+- **Checkpoint Rewind vs Symplecticity:** Velocity-Verlet is strictly symplectic only with dynamical friction `0` and no active rogues. Rewind uses quantized history checkpoints (`src/physics/sandboxHistory.ts`) so reverse playback remains exact and explosion-free even with friction and dropped galaxies active.
+- **Pulsar Visual Time-Dilation:** Real young pulsars (`11–30 Hz`) and millisecond pulsars (`> 100 Hz`) spin fast enough to pose photosensitive strobing risks if rendered at 1:1 visual flash rate; Vortexia plays true radio frequencies in Web Audio while capping visual lighthouse sweep rate at $\le 1.6\text{ Hz}$.
+- **Visual Core Scale:** The Observatory Schwarzschild radius ($R_s \approx 0.31\text{–}0.93\text{ kpc}$) is intentionally enlarged $\sim 10^8\text{–}10^9\times$ so the horizon shadow, photon ring, and accretion disk remain inspectable from galactic distance.
+- **Nested Scale Dive:** Spanning $10^{19.5}$ in `float32` uses 5 normalized overlapping floating-origin bands (`100 Mpc → 100 km`) with smooth crossfades rather than a single unscaled world coordinate grid.
 
 ---
 
@@ -60,48 +119,75 @@ Vortexia runs physically grounded galactic dynamics, general-relativistic null-g
 
 | Action | Input |
 | --- | --- |
-| Orbit / Pan / Zoom | Drag · Right-Drag · Wheel / Pinch |
-| Pause / Resume | `Space` |
+| Orbit / Pan / Zoom (or Scale Dive Scroll) | Drag · Right-Drag · Wheel / Pinch |
+| **Bullet-Time Freeze / Resume** | `Space` |
+| **Time Scale Reverse / Fast-Forward (`−2× ↔ +4×`)** | `[` · `]` |
+| **Save Museum Postcard PNG** (toggle stamp in Lab) | `P` |
+| Record Clean WebM Video | `V` |
 | Dive to Schwarzschild Core | `C` |
-| Reset Camera / Back to Galaxy | `R` |
+| Reset Camera / Back to Galaxy / Reset 100 Mpc | `R` |
 | Optical ↔ JWST Infrared | `I` (or bottom `Optical \| Split \| JWST` pill) |
-| Toggle Bloom / Dust Lanes | `G` · `D` |
-| Toggle Star & Region Labels | `N` |
-| 2.39:1 Cinema Letterbox Mode | `F` |
-| Hide / Show HUD | `H` |
-| Astrophysics Lab | `L` |
-| About Showcase | `A` |
-| Record Clean WebM / PNG Snapshot | `V` · `P` |
-| Keyboard Shortcuts Modal | `?` |
-| Close Overlay / Restore HUD / Cancel Rogue | `Esc` |
+| Toggle Bloom / Dust Lanes / Landmark Labels | `G` · `D` · `N` |
+| `2.39:1` Cinema Letterbox Mode / Hide HUD | `F` · `H` |
+| Astrophysics Lab / About Showcase / Shortcuts | `L` · `A` · `?` |
+| Close Overlay / Restore HUD / Exit Slingshot Tool | `Esc` |
 
-### Shareable URL Parameters (`src/utils/urlState.ts`)
-`?p=` preset (`vortexia-grand`, `milky-way`, `whirlpool-m51`, `sombrero-m104`, `hoags-ring`, `quasar-agn`) · `?mode=` (`observatory`, `merger`, `cosmos`) · `?ph=` (`wormhole`, `bh-merger`, `cosmic-void`, `tde`, `multiverse`) · `?ir=0..1` · `?n=` star count · `?ac=1` (always show core) · `?hud=0`
+### Shareable Deep-Link URL Parameters (`src/utils/urlState.ts`)
+- `?mode=` `observatory` · `merger` · `cosmos`
+- `?ph=` `scale-dive` · `supernova` · `bh-merger` · `tde` · `wormhole` · `cosmic-void` · `multiverse`
+- `?p=` `vortexia-grand` · `milky-way` · `whirlpool-m51` · `sombrero-m104` · `hoags-ring` · `quasar-agn`
+- `?ir=0..1` · `?n=` star count · `?ac=1` (always show core) · `?hud=0` · `?nointro=1` / `?intro=1`
 
 ---
 
-## Project Layout
+## Project Architecture
 
 ```text
 src/
-├── audio/SpaceAudioEngine.ts        # Web Audio LIGO chirp, sub-bass strain & 5D brane synth
+├── audio/
+│   └── SpaceAudioEngine.ts          # LIGO chirp, Vela/Crab radio pulsar, blast & scale-dive synth
 ├── components/
-│   ├── AboutOverlay.tsx             # Luxury editorial profile showcase (GitHub API + parallax)
-│   ├── AstrophysicsLab.tsx          # Live potential, morphology, spectral & Cosmos controls
+│   ├── AboutOverlay.tsx             # Swiss split-screen showcase over live parallax 3D backdrops
+│   ├── AstrophysicsLab.tsx          # Live potential, morphology, spectral, sandbox & Cosmos drawer
+│   ├── IntroSequence.tsx            # Vector 2D canvas zero-portal opening reveal
 │   ├── LigoStrainHud.tsx            # Real-time h(t) gravitational-wave oscilloscope
-│   └── RotationCurvePlot.tsx        # Live v(r) bulge/disk/halo decomposition
+│   ├── RotationCurvePlot.tsx        # Live v(r) baryonic + NFW halo decomposition plot
+│   ├── ScaleRulerHud.tsx            # Interactive Powers of 10 logarithmic cosmic scale ruler
+│   └── ShortcutsModal.tsx           # Controls & keyboard shortcut reference modal
 ├── engine/
-│   ├── VortexiaEngine.ts            # Main WebGL2 / AgX / bloom / showcase orchestrator
-│   └── directorSplines.ts           # CatmullRomCurve3 cinema rails
-├── physics/                         # Potentials, galaxy generator, N-body, TDE, Cosmos math
-├── scene/MultiverseScene.ts         # 5D M-Theory parallel branes scene & interactive events
-├── shaders/                         # GLSL volumetric, black hole, cosmos, deep-space & brane shaders
-└── workers/                         # Off-thread galaxy generation & Velocity-Verlet N-body
+│   ├── VortexiaEngine.ts            # WebGL2 / AgX HDR / bloom / Bullet-Time / scene orchestrator
+│   └── directorSplines.ts           # CatmullRomCurve3 cinema camera rails
+├── physics/
+│   ├── astrophysics.ts              # Planckian blackbody, sRGB->Linear & seeded PRNG utilities
+│   ├── cosmosPhysics.ts             # Binary BH Peters–Mathews decay, Boötes Void & Paczyński–Wiita TDE
+│   ├── galaxyGenerator.ts           # Multi-morphology star, nebula & globular-cluster synthesis
+│   ├── landmarks.ts                 # Co-rotating 3D galactic landmark projection
+│   ├── nbodySolver.ts               # Multi-galaxy (1–4 cores) Velocity-Verlet + rogue BH / stars
+│   ├── potentials.ts                # Hernquist + Miyamoto–Nagai + NFW galactic gravity model
+│   ├── presets.ts                   # 6 galactic presets & 30K–340K quality tier budgets
+│   ├── sandboxHistory.ts            # Int16-quantized checkpoint ring buffer for 60 FPS rewind
+│   ├── scaleDivePhysics.ts          # 19.5-decade logarithmic band math & astronomical formatters
+│   ├── supernovaPhysics.ts          # 3-Act core-collapse timeline & r = R·sin²θ dipole generator
+│   └── __tests__/                   # Vitest physics, conservation, rewind & scale-dive test suites
+├── scene/
+│   ├── MultiverseScene.ts           # 5D M-Theory parallel branes & Ekpyrotic collision scene
+│   ├── ScaleDiveScene.ts            # Nested floating-origin Cosmic Web -> Solar System / Earth rig
+│   └── SupernovaScene.ts            # 3-Act Red Supergiant -> Crab Nebula -> Spinning Pulsar scene
+├── shaders/                         # 8 Linear AgX HDR GLSL shader suites (galaxy, volume, BH, cosmos, branes, supernova, scale-dive, deep-space)
+├── utils/
+│   ├── capabilities.ts              # GPU / mobile tier detection & DPR budgeting
+│   ├── postcardStamp.ts             # High-DPI Swiss observatory Museum Postcard PNG compositor
+│   ├── snapshot.ts                  # Blob download & clipboard helpers
+│   ├── urlState.ts                  # Shareable deep-link URL encoder / decoder
+│   └── videoRecorder.ts             # Clean MediaRecorder WebM canvas capture
+└── workers/
+    ├── galaxyWorker.ts              # Off-thread procedural galaxy buffer generation
+    └── nbodyWorker.ts               # Off-thread Velocity-Verlet N-body & quantized rewind worker
 ```
 
 ---
 
-## Local Development
+## Local Development & Verification
 
 ```bash
 git clone https://github.com/Ghostofzenin08/Vortexia.git
@@ -110,16 +196,21 @@ npm install
 npm run dev
 ```
 
-Verification:
+Verify types, physics tests, and production bundle:
 
 ```bash
-npm run typecheck
-npm test
-npm run build
-npm audit --omit=dev
+npm run typecheck   # tsc --noEmit
+npm test            # Vitest: 7 test files · 41 physics, rewind, scale-dive & postcard checks
+npm run build       # tsc -b && vite build
 ```
 
-- **Performance & Resilience:** FPS-adaptive Auto quality (`30K–340K`), dedicated raymarch DPR cap (`<= 1.15`, stepping down to `0.85` under `50 FPS`), mobile-aware budgets, portrait FOV adaptation, and `webglcontextlost`/`webglcontextrestored` recovery.
-- **Audit Status:** `npm audit --omit=dev` passes with **0 production vulnerabilities** (`three`, `react`, `react-dom`, `lucide-react`); `devDependencies` advisories are confined to `vitest` tooling.
+- **Performance & Resilience:** FPS-adaptive Auto quality (`30K–340K`), dedicated heavy-raymarch DPR guard (`<= 1.15`, stepping to `0.85` under `50 FPS` while keeping non-raymarched scenes like Supernova & Solar System crisp at native DPR), mobile-aware particle & history budgets, portrait FOV adaptation, and full `webglcontextlost` / `webglcontextrestored` recovery.
 
-Original Python/Pygame prototypes live in [`legacy/`](./legacy/README.md). Copyright © 2026 Oldest_dream08 — All rights reserved. See [LICENSE](./LICENSE).
+---
+
+<div align="center">
+
+Original Python/Pygame prototypes live in [`legacy/`](./legacy/README.md).<br />
+Copyright © 2026 **Oldest Dream** (`@Ghostofzenin08`) — All rights reserved. See [LICENSE](./LICENSE).
+
+</div>
