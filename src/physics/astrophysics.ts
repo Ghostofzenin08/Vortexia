@@ -20,6 +20,55 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
+/** Thorne astrophysical spin limit for thin-disk-fed Kerr black holes. */
+export const KERR_THORNE_LIMIT = 0.998;
+
+export interface KerrMetrics {
+  /** Clamped dimensionless Kerr spin parameter a* = cJ / (GM^2) in [0, 0.998]. */
+  a: number;
+  /** Outer event horizon radius r_+ in gravitational radii (r_g = GM/c^2). */
+  rPlusRg: number;
+  /** Outer event horizon radius r_+ in Schwarzschild radii (R_s = 2 r_g). */
+  rPlusRs: number;
+  /** Prograde ISCO radius (Bardeen–Press–Teukolsky 1972) in r_g. */
+  rIscoRg: number;
+  /** Prograde ISCO radius in Schwarzschild radii (R_s = 2 r_g). */
+  rIscoRs: number;
+  /** Metric regime label for HUD telemetry and postcards. */
+  regime: 'Schwarzschild' | 'Kerr';
+}
+
+export function clampKerrSpin(spin: number): number {
+  if (!Number.isFinite(spin)) return 0;
+  return clamp(spin, 0, KERR_THORNE_LIMIT);
+}
+
+/**
+ * Computes exact Kerr event horizon r_+ and prograde ISCO (Bardeen–Press–Teukolsky 1972)
+ * consistently in gravitational radii (r_g = GM/c^2 = 1, where R_s = 2 r_g).
+ */
+export function computeKerrMetrics(spin: number): KerrMetrics {
+  const a = clampKerrSpin(spin);
+  const a2 = a * a;
+  const rPlusRg = 1.0 + Math.sqrt(Math.max(1.0 - a2, 0.0));
+  const z1 =
+    1.0 +
+    Math.cbrt(Math.max(1.0 - a2, 1e-6)) *
+      (Math.cbrt(1.0 + a) + Math.cbrt(Math.max(1.0 - a, 1e-6)));
+  const z2 = Math.sqrt(3.0 * a2 + z1 * z1);
+  const rIscoRg =
+    3.0 + z2 - Math.sqrt(Math.max((3.0 - z1) * (3.0 + z1 + 2.0 * z2), 0.0));
+
+  return {
+    a,
+    rPlusRg,
+    rPlusRs: 0.5 * rPlusRg,
+    rIscoRg,
+    rIscoRs: 0.5 * rIscoRg,
+    regime: a < 0.005 ? 'Schwarzschild' : 'Kerr',
+  };
+}
+
 export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
