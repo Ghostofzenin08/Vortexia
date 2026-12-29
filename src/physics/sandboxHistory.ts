@@ -22,6 +22,7 @@ interface QuantizedHistoryFrame {
   posQ: Int16Array;
   velScale: number;
   velQ: Int16Array;
+  shockQ: Uint8Array;
   cores: GalaxyCoreState[];
   rogues: RogueBlackHole[];
   topology: VisualTopologyBuffers;
@@ -43,6 +44,15 @@ function quantizeFloat32(src: Float32Array): { data: Int16Array; scale: number }
     out[i] = q > INT16_MAX ? INT16_MAX : q < -INT16_MAX ? -INT16_MAX : q;
   }
   return { data: out, scale };
+}
+
+function quantizeUnitFloat(src: Float32Array): Uint8Array {
+  const out = new Uint8Array(src.length);
+  for (let i = 0; i < src.length; i++) {
+    const v = src[i]!;
+    out[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
+  }
+  return out;
 }
 
 function cloneCores(cores: GalaxyCoreState[]): GalaxyCoreState[] {
@@ -106,6 +116,7 @@ export class SandboxHistoryBuffer {
 
     const pos = quantizeFloat32(state.positions);
     const vel = quantizeFloat32(state.velocities);
+    const shockQ = quantizeUnitFloat(state.shock);
 
     this.frames.push({
       simTime: state.simTime,
@@ -114,6 +125,7 @@ export class SandboxHistoryBuffer {
       posQ: pos.data,
       velScale: vel.scale,
       velQ: vel.data,
+      shockQ,
       cores: cloneCores(state.cores),
       rogues: cloneRogues(state.rogues),
       topology: this.activeTopology,
@@ -204,11 +216,13 @@ export class SandboxHistoryBuffer {
       state.brightness = new Float32Array(a.topology.brightness);
       state.galaxyIndex = new Uint8Array(a.topology.galaxyIndex);
       state.particleKind = new Float32Array(a.topology.particleKind);
+      state.shock = new Float32Array(a.starCount);
       this.activeTopology = a.topology;
     }
 
     const posOut = state.positions;
     const velOut = state.velocities;
+    const shockOut = state.shock;
     const len = a.starCount * 3;
     if (alpha > 0 && canInterpolate) {
       const omA = 1 - alpha;
@@ -219,6 +233,11 @@ export class SandboxHistoryBuffer {
       for (let i = 0; i < len; i++) {
         posOut[i] = a.posQ[i]! * pSa + b.posQ[i]! * pSb;
         velOut[i] = a.velQ[i]! * vSa + b.velQ[i]! * vSb;
+      }
+      const sA = omA / 255;
+      const sB = alpha / 255;
+      for (let i = 0; i < a.starCount; i++) {
+        shockOut[i] = a.shockQ[i]! * sA + b.shockQ[i]! * sB;
       }
 
       state.cores = a.cores.map((ca, idx) => {
@@ -256,6 +275,9 @@ export class SandboxHistoryBuffer {
       for (let i = 0; i < len; i++) {
         posOut[i] = a.posQ[i]! * pSa;
         velOut[i] = a.velQ[i]! * vSa;
+      }
+      for (let i = 0; i < a.starCount; i++) {
+        shockOut[i] = a.shockQ[i]! / 255;
       }
       state.cores = cloneCores(a.cores);
       state.rogues = cloneRogues(a.rogues);
