@@ -1,4 +1,4 @@
-import { computeSpiralAngle } from './astrophysics';
+import { computeKerrMetrics, computeSpiralAngle } from './astrophysics';
 import type { GalaxyConfig } from '../types/galaxy';
 
 export type LandmarkCategory =
@@ -372,7 +372,12 @@ export function evaluateLandmarkWorldPosition(
 
   if (landmark.anchor === 'core-feature') {
     const rs = 0.62 * Math.max(0.3, Math.min(3.0, config.blackHoleMass));
-    const r = landmark.radiusFactor * rs;
+    const kerr = computeKerrMetrics(config.blackHoleSpin);
+    const radiusMult =
+      landmark.id === 'bh-isco'
+        ? Math.max(1.25, kerr.rIscoRs + 0.85)
+        : landmark.radiusFactor;
+    const r = radiusMult * rs;
     const angle = landmark.angleOffsetRad ?? 0;
     const y = (landmark.elevationWorld ?? 0) * rs;
     return [Math.cos(angle) * r, y, Math.sin(angle) * r];
