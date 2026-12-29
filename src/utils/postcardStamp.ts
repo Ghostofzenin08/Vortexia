@@ -1,4 +1,5 @@
 import { computeLigoSignalState } from '../audio/SpaceAudioEngine';
+import { computeKerrMetrics } from '../physics/astrophysics';
 import type { MergerScenarioId } from '../physics/nbodySolver';
 import type { SimTelemetry } from '../types/galaxy';
 
@@ -54,8 +55,9 @@ export function buildPostcardStampData(input: PostcardStampInput): PostcardStamp
     const spectral = formatSpectralLabel(input.infraredBlend, input.splitEnabled);
 
     if (inCoreDive) {
-      subject = `${subject} · SCHWARZSCHILD CORE`;
-      telemetryLine = `DIST ${telemetry.cameraDistanceKpc.toFixed(1)} kpc · R_s ${telemetry.coreRadiusKpc.toFixed(2)} kpc · ${spectral}`;
+      const kerr = computeKerrMetrics(telemetry.blackHoleSpin);
+      subject = `${subject} · ${kerr.regime.toUpperCase()} CORE`;
+      telemetryLine = `a* ${kerr.a.toFixed(3)} · r_+ ${kerr.rPlusRs.toFixed(2)} R_s · ISCO ${kerr.rIscoRs.toFixed(2)} R_s · ${spectral}`;
     } else {
       telemetryLine = `DIST ${telemetry.cameraDistanceKpc.toFixed(1)} kpc · T +${telemetry.simTimeMyr.toFixed(1)} Myr · ${spectral}`;
     }
