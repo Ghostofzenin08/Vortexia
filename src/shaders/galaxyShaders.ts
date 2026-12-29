@@ -469,6 +469,7 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
   attribute float aSize;
   attribute float aBrightness;
   attribute float aKind;
+  attribute float aShock;
 
   uniform float uPixelRatio;
   uniform vec3 uCore0Pos;
@@ -482,21 +483,15 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
   varying float vBrightness;
   varying float vIrBrightness;
   varying float vKind;
+  varying float vShock;
 
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     float dist = max(-mvPosition.z, 1.5);
 
-    float d0 = length(position - uCore0Pos);
-    float d1 = length(position - uCore1Pos);
-    float pericenterStress = smoothstep(48.0, 14.0, uCoreSep);
-    // Peak tidal shear occurs in the overlap/bridge zone between the two galaxies
-    float bridgeZone =
-      exp(-pow((d0 - d1) / 14.5, 2.0)) *
-      smoothstep(56.0, 16.0, min(d0, d1));
-    float timeRamp = smoothstep(1.5, 14.0, uSimTime);
-    float starburst = clamp(pericenterStress * (0.45 + 0.85 * bridgeZone) * timeRamp, 0.0, 1.0);
+    // Compression-triggered shock ignition from Leapfrog tidal-shear overlap solver (aShock in [0, 1])
+    float shockIgnite = smoothstep(0.15, 0.85, aShock);
 
     vec3 optCol = aColor;
     vec3 irCol = aColor;
@@ -504,19 +499,24 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
     float irBright = aBrightness;
     float sz = aSize;
 
+    // Linear Hubble H-alpha crimson-magenta (1.0, 0.10, 0.36) and JWST mid-IR PAH amber
+    vec3 hAlphaLinear = vec3(1.0, 0.10, 0.36);
+    vec3 jwstPahLinear = vec3(1.0, 0.28, 0.04);
+
     if (aKind > 1.5) {
-      // H-II starburst knots ignite vividly in crimson H-alpha (or fiery amber in JWST IR) during encounter
-      optCol = mix(aColor, vec3(1.0, 0.04, 0.22), 0.55 + 0.45 * starburst);
-      irCol = mix(aColor, vec3(1.0, 0.30, 0.04), 0.55 + 0.45 * starburst);
-      optBright *= (0.75 + 2.35 * starburst);
-      irBright = optBright * 1.35;
-      sz *= (0.85 + 1.15 * starburst);
+      // Dense H-II starburst knots erupt from quiet molecular clouds when aShock > 0.15
+      optCol = mix(aColor, hAlphaLinear, shockIgnite);
+      irCol = mix(aColor, jwstPahLinear, 0.32 + 0.68 * shockIgnite);
+      optBright *= (0.44 + 2.55 * shockIgnite);
+      irBright = optBright * 1.32;
+      sz *= mix(0.76, 1.16, shockIgnite);
     } else if (aKind > 0.5) {
-      // Diffuse spiral & tidal stream gas clouds
-      optCol = mix(aColor, vec3(0.85, 0.16, 0.42), starburst * 0.45);
-      irCol = mix(aColor, vec3(0.95, 0.26, 0.04), 0.78);
-      optBright *= (1.0 + 0.95 * starburst);
-      irBright = optBright * 1.45;
+      // Diffuse spiral & tidal bridge gas clouds ignite smoothly under tidal shock compression
+      optCol = mix(aColor, hAlphaLinear, shockIgnite * 0.90);
+      irCol = mix(aColor, jwstPahLinear, 0.68 + 0.32 * shockIgnite);
+      optBright *= (0.62 + 1.85 * shockIgnite);
+      irBright = optBright * 1.40;
+      sz *= mix(0.80, 1.08, shockIgnite);
     } else {
       irCol = mix(aColor, vec3(1.0, 0.65, 0.36), 0.35);
     }
@@ -528,9 +528,12 @@ export const SANDBOX_STAR_VERTEX_SHADER = /* glsl */ `
     vBrightness = optBright * depthFade * closeDamp;
     vIrBrightness = irBright * depthFade * closeDamp;
     vKind = aKind;
+    vShock = aShock;
 
-    float px = sz * uPixelRatio * (124.0 / dist);
-    gl_PointSize = clamp(px, aKind > 0.5 ? 1.6 : 1.0, aKind > 0.5 ? 10.5 * uPixelRatio : 7.0 * uPixelRatio);
+    float px = sz * uPixelRatio * (118.0 / dist);
+    // Strict point-size ceiling (<= 7.5 px at DPR 1) eliminates close-up bokeh fog blowout
+    float maxPx = aKind > 0.5 ? 7.5 * uPixelRatio : 6.5 * uPixelRatio;
+    gl_PointSize = clamp(px, aKind > 0.5 ? 1.4 : 1.0, maxPx);
   }
 `;
 
@@ -546,6 +549,7 @@ export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
   varying float vBrightness;
   varying float vIrBrightness;
   varying float vKind;
+  varying float vShock;
 
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
@@ -564,26 +568,32 @@ export const SANDBOX_STAR_FRAGMENT_SHADER = /* glsl */ `
     vec3 col = mix(vColor, vIrColor, effectiveIr);
     float bright = mix(vBrightness, vIrBrightness, effectiveIr);
 
-    float intensity = 0.0;
-    if (vKind > 1.5) {
-      // Compact glowing H-II starburst knot
-      float edgeFade = smoothstep(0.5, 0.16, d);
-      float knot = exp(-d * d * 26.0) * 1.15 + exp(-d * d * 9.5) * 0.42;
-      intensity = knot * edgeFade * bright;
-    } else if (vKind > 0.5) {
-      // Soft diffuse tidal gas / nebular cloud
-      float edgeFade = smoothstep(0.5, 0.12, d);
-      float cloud = exp(-d * d * 11.5) * 0.68;
-      intensity = cloud * edgeFade * bright;
-    } else {
-      // Crisp star sprite (no premature white-washing; AgX handles HDR cores)
-      float edgeFade = smoothstep(0.5, 0.22, d);
-      float core = exp(-d * d * 52.0);
-      float halo = exp(-d * 10.0) * 0.38;
-      intensity = (core * 1.85 + halo) * edgeFade * bright;
+    if (vKind > 0.5) {
+      float shockIgnite = smoothstep(0.15, 0.85, vShock);
+      float edgeFade = smoothstep(0.5, 0.14, d);
+
+      // Compact H-alpha ionized envelope (quiet soft gas below threshold -> razor-crisp starburst above)
+      float diffuseCloud = exp(-d * d * 13.0) * 0.56;
+      float compactKnot = exp(-d * d * 28.0) * 1.10 + exp(-d * d * 10.5) * 0.34;
+      float envelope = mix(diffuseCloud, compactKnot, shockIgnite) * edgeFade;
+
+      // Hot pinpoint cyan-white OB star cluster core embedded inside ignited H-II knots
+      float obStrength = shockIgnite * (vKind > 1.5 ? 1.55 : 1.05);
+      float obPinpoint = exp(-d * d * 118.0) * obStrength * edgeFade;
+      vec3 obCoreColor = mix(vec3(0.68, 0.94, 1.0), vec3(1.0, 0.86, 0.62), effectiveIr);
+
+      vec3 hdrGas = col * (envelope * bright) + obCoreColor * (obPinpoint * bright * 1.18);
+      float alpha = clamp((envelope + obPinpoint * 0.72) * bright, 0.0, 1.0);
+      gl_FragColor = vec4(min(hdrGas, vec3(2.25)), alpha);
+      return;
     }
 
-    vec3 finalColor = mix(col, vec3(1.0), vKind < 0.5 ? smoothstep(0.80, 1.0, exp(-d * d * 52.0)) * 0.08 : 0.0);
+    // Crisp star sprite (no premature white-washing; AgX handles HDR cores)
+    float edgeFade = smoothstep(0.5, 0.22, d);
+    float core = exp(-d * d * 52.0);
+    float halo = exp(-d * 10.0) * 0.38;
+    float intensity = (core * 1.85 + halo) * edgeFade * bright;
+    vec3 finalColor = mix(col, vec3(1.0), smoothstep(0.80, 1.0, core) * 0.08);
     gl_FragColor = vec4(finalColor * min(intensity, 1.82), clamp(intensity, 0.0, 1.0));
   }
 `;
