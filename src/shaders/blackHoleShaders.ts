@@ -100,20 +100,20 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
   // Linear-light Planckian thermal plasma ramp for AgX HDR:
   // deep molten crimson -> amber -> blazing gold -> incandescent white-gold -> Doppler blue-white
   vec3 blackbodyLinearRGB(float kelvin) {
-    float t = clamp((kelvin - 1450.0) / 23550.0, 0.0, 1.0);
-    vec3 deepCrimson = vec3(0.42, 0.012, 0.003);
+    float t = clamp((kelvin - 1500.0) / 19500.0, 0.0, 1.0);
+    vec3 deepCrimson = vec3(0.42, 0.014, 0.003);
     vec3 moltenAmber = vec3(1.0, 0.19, 0.016);
     vec3 blazingGold = vec3(1.0, 0.62, 0.18);
     vec3 hotWhiteGold = vec3(1.0, 0.94, 0.84);
-    vec3 dopplerBlue = vec3(0.76, 0.90, 1.0);
-    if (t < 0.22) {
-      return mix(deepCrimson, moltenAmber, t / 0.22);
-    } else if (t < 0.48) {
-      return mix(moltenAmber, blazingGold, (t - 0.22) / 0.26);
-    } else if (t < 0.76) {
-      return mix(blazingGold, hotWhiteGold, (t - 0.48) / 0.28);
+    vec3 dopplerBlue = vec3(0.78, 0.91, 1.0);
+    if (t < 0.24) {
+      return mix(deepCrimson, moltenAmber, t / 0.24);
+    } else if (t < 0.52) {
+      return mix(moltenAmber, blazingGold, (t - 0.24) / 0.28);
+    } else if (t < 0.82) {
+      return mix(blazingGold, hotWhiteGold, (t - 0.52) / 0.30);
     }
-    return mix(hotWhiteGold, dopplerBlue, (t - 0.76) / 0.24);
+    return mix(hotWhiteGold, dopplerBlue, (t - 0.82) / 0.18);
   }
 
   // Evaluate thin equatorial Kerr accretion disk at hitPos (r_g = 1 units)
@@ -131,6 +131,10 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float rOut = 21.2;
     if (r < rIsco_rg || r > rOut) return vec4(0.0);
 
+    // Keep radial turbulence and outer envelope anchored in R_s so shrinking ISCO
+    // adds an incandescent inner Kerr ring without darkening or moire-aliasing the outer disk
+    float rRs = r * 0.5;
+    float tOuter = clamp((r - 5.9) / (rOut - 5.9), 0.0, 1.0);
     float tRad = clamp((r - rIsco_rg) / max(rOut - rIsco_rg, 0.1), 0.0, 1.0);
     float phi = atan(hitPos.z, hitPos.x);
 
@@ -139,60 +143,95 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float rPowNeg15 = 1.0 / max(rPow15, 1e-4);
     float omegaK = 1.0 / (rPow15 + a);
 
-    // Azimuthally sheared domain-warped FBM filaments + Lense-Thirring inner spiral windup
-    float omegaVis = min(34.0 * omegaK, 4.4);
-    float twistLog = (7.2 + 3.6 * a) * log(max(r, 0.85));
-    float shearAngle = phi + uTime * omegaVis - twistLog + (dither - 0.5) * 0.08;
+    // Silky azimuthally sheared domain-warped FBM filaments (zero grazing-angle moire)
+    float omegaVis = min(36.0 * omegaK, 4.2);
+    float twistLog = (6.6 + 1.4 * a) * log(max(rRs, 0.58));
+    float shearAngle = phi + uTime * omegaVis - twistLog + (dither - 0.5) * 0.06;
     vec2 ringCoord = vec2(cos(shearAngle), sin(shearAngle));
     vec2 warp = vec2(
       fbm(ringCoord * 1.9 + vec2(tRad * 2.1, -uTime * 0.18)),
       fbm(ringCoord * 1.9 + vec2(-tRad * 1.7 + 4.3, uTime * 0.21))
     ) - 0.5;
 
-    float plasmaA = fbm(ringCoord * (2.25 + tRad * 2.1) + warp * 1.15 + vec2(tRad * 2.4, -uTime * 0.22));
-    float plasmaB = fbm(ringCoord * (4.35 + tRad * 3.4) - warp * 0.85 + vec2(-tRad * 3.1, uTime * 0.34));
+    float plasmaA = fbm(ringCoord * (2.25 + tOuter * 2.1) + warp * 1.15 + vec2(tOuter * 2.4, -uTime * 0.22));
+    float plasmaB = fbm(ringCoord * (4.35 + tOuter * 3.4) - warp * 0.85 + vec2(-tOuter * 3.1, uTime * 0.34));
     float filaments = mix(plasmaA, plasmaB, 0.46);
-    float density = pow(clamp(filaments * 1.24, 0.0, 1.0), 1.30);
+    float density = pow(clamp(filaments * 1.24, 0.0, 1.0), 1.32);
 
-    // Blazing hot prograde ISCO inner edge tapering into darker velvety outer rim
-    float innerEdgeW = max(0.16, 0.11 * rIsco_rg);
+    // Blazing hot prograde ISCO inner edge tapering cleanly into a velvety outer rim
+    float innerEdgeW = max(0.18, 0.11 * rIsco_rg);
     float innerRamp = smoothstep(rIsco_rg, rIsco_rg + innerEdgeW, r);
-    float outerFade = pow(1.0 - tRad, 1.85) * smoothstep(rOut, rOut - 4.4, r);
-    float dustyOuterRim = smoothstep(15.2, 20.6, r);
+    float outerFade = pow(1.0 - tOuter, 1.92) * smoothstep(rOut, rOut - 4.6, r);
+    float dustyOuterRim = smoothstep(15.6, 20.8, r);
 
-    float rRatio = rIsco_rg / r;
-    float ssFactor = pow(rRatio, 0.70) * pow(max(1.0 - sqrt(rRatio) * 0.88, 0.08), 0.25);
-    // Novikov-Thorne relativistic radiative efficiency jump as ISCO collapses toward r_+
-    float spinHeat = 1.0 + 0.48 * a2;
-    float T_emit = 12400.0 * spinHeat * ssFactor * (1.0 - 0.30 * dustyOuterRim);
+    // Novikov-Thorne temperature profile anchored to r_ref = 6 r_g (3 R_s) so outer disk
+    // retains full golden luminosity while the collapsing Kerr inner edge blazes hotter
+    float rRefFactor = min(pow(5.9 / r, 0.68), 1.95);
+    float innerTorque = pow(max(1.0 - sqrt(rIsco_rg / r) * 0.88, 0.08), 0.25);
+    float T_emit = 12200.0 * rRefFactor * innerTorque * (1.0 - 0.30 * dustyOuterRim);
 
     // Exact Bardeen-Cunningham (1973) total GR redshift & relativistic Doppler beaming factor
     float gNum = sqrt(max(1.0 - 3.0 / r + 2.0 * a * rPowNeg15, 0.02));
     float gDen = max((1.0 + a * rPowNeg15) * (1.0 - omegaK * Lz), 0.14);
-    float g = clamp(gNum / gDen, 0.16, 2.55);
+    float g = clamp(gNum / gDen, 0.20, 2.55);
 
-    float T_obs = clamp(T_emit * g, 1450.0, 25000.0);
+    float T_obs = clamp(T_emit * g, 1500.0, 23200.0);
     vec3 emissionColor = blackbodyLinearRGB(T_obs);
 
     float rawBeaming = pow(g, 3.5);
-    float beaming = rawBeaming / (1.0 + 0.048 * rawBeaming);
+    float beaming = rawBeaming / (1.0 + 0.046 * rawBeaming);
 
     float profile = innerRamp * outerFade;
     float alpha = clamp(
-      profile * (0.40 + 0.60 * density) * clamp(rawBeaming * 0.68, 0.24, 0.96),
+      profile * (0.40 + 0.60 * density) * clamp(rawBeaming * 0.68, 0.26, 0.96),
       0.0,
       0.96
     );
     vec3 radiance =
       emissionColor *
       profile *
-      (0.34 + 1.56 * density) *
+      (0.34 + 1.54 * density) *
       beaming *
       uDiskIntensity *
-      (1.66 + 0.34 * a2) *
+      1.72 *
       (1.0 - 0.36 * dustyOuterRim);
 
     return vec4(radiance, alpha);
+  }
+
+  // Cubic Hermite geodesic intersection with equatorial disk plane y = 0 (sub-pixel smooth)
+  vec3 refineEquatorialHit(vec3 p0, vec3 v0, vec3 p1, vec3 v1, float ds, out float hitFrac) {
+    float y0 = p0.y;
+    float y1 = p1.y;
+    float m0 = v0.y * ds;
+    float m1 = v1.y * ds;
+    float denom = abs(y0 - y1);
+    float frac = denom > 1e-6 ? clamp(abs(y0) / denom, 0.0, 1.0) : 0.5;
+    for (int iter = 0; iter < 2; iter++) {
+      float t2 = frac * frac;
+      float t3 = t2 * frac;
+      float yVal =
+        (2.0 * t3 - 3.0 * t2 + 1.0) * y0 +
+        (t3 - 2.0 * t2 + frac) * m0 +
+        (-2.0 * t3 + 3.0 * t2) * y1 +
+        (t3 - t2) * m1;
+      float dyVal =
+        (6.0 * t2 - 6.0 * frac) * y0 +
+        (3.0 * t2 - 4.0 * frac + 1.0) * m0 +
+        (-6.0 * t2 + 6.0 * frac) * y1 +
+        (3.0 * t2 - 2.0 * frac) * m1;
+      if (abs(dyVal) > 1e-5) {
+        frac = clamp(frac - yVal / dyVal, 0.0, 1.0);
+      }
+    }
+    hitFrac = frac;
+    float f2 = frac * frac;
+    float f3 = f2 * frac;
+    return
+      (2.0 * f3 - 3.0 * f2 + 1.0) * p0 +
+      (f3 - 2.0 * f2 + frac) * (v0 * ds) +
+      (-2.0 * f3 + 3.0 * f2) * p1 +
+      (f3 - f2) * (v1 * ds);
   }
 
   void main() {
@@ -249,11 +288,9 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     float pixelDither = ign(gl_FragCoord.xy);
     float firstJitter = 0.45 + 0.55 * pixelDither;
 
-    vec3 acc = kerrRadialAccel(p, rBL, K, Q, a2);
-    vec3 prevDir = v;
     vec3 accumDisk = vec3(0.0);
     float transmittance = 1.0;
-    float totalBend = 0.0;
+    float totalAngle = 0.0;
     bool captured = false;
     bool escaped = false;
     int diskCrossings = 0;
@@ -263,65 +300,62 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
     for (int stepIdx = 0; stepIdx < 96; stepIdx++) {
       if (stepIdx >= maxStepCount) break;
 
-      float distToHor = max(rBL - rPlus_rg, 0.035);
-      float spatialStep = clamp(min(0.115 * rBL, 0.22 * distToHor + 0.048), 0.036, 2.15);
+      float distToHor = max(rBL - rPlus_rg, 0.03);
+      // Coarse steps in weak outer field, razor-tight 4th-order RK4 near photon shell
+      float spatialStep = clamp(min(0.088 * rBL, 0.16 * distToHor + 0.034), 0.028, 2.65);
       float ds = spatialStep * inversesqrt(max(dot(v, v), 1.0));
       if (stepIdx == 0) ds *= firstJitter;
 
       vec3 prevPos = p;
+      vec3 prevVel = v;
+      float prevRBL = rBL;
 
-      // Symplectic Kick-Drift-Kick Velocity-Verlet step (1 force evaluation per step)
-      vec3 vHalf = v + 0.5 * ds * acc;
-      p += vHalf * ds;
+      // Full 4th-order Runge-Kutta (RK4) step for sub-pixel smooth curved geodesics
+      vec3 k1p = v;
+      vec3 k1v = kerrRadialAccel(p, rBL, K, Q, a2);
 
-      // Exact Lense-Thirring azimuthal frame-dragging twist around +Y (conserves r, y, h^2, Lz, Q)
+      vec3 p2 = p + 0.5 * ds * k1p;
+      vec3 v2 = v + 0.5 * ds * k1v;
+      vec3 k2p = v2;
+      vec3 k2v = kerrRadialAccel(p2, boyerLindquistR(p2, a2), K, Q, a2);
+
+      vec3 p3 = p + 0.5 * ds * k2p;
+      vec3 v3 = v + 0.5 * ds * k2v;
+      vec3 k3p = v3;
+      vec3 k3v = kerrRadialAccel(p3, boyerLindquistR(p3, a2), K, Q, a2);
+
+      vec3 p4 = p + ds * k3p;
+      vec3 v4 = v + ds * k3v;
+      vec3 k4p = v4;
+      vec3 k4v = kerrRadialAccel(p4, boyerLindquistR(p4, a2), K, Q, a2);
+
+      p += (ds / 6.0) * (k1p + 2.0 * k2p + 2.0 * k3p + k4p);
+      v += (ds / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+
+      // Compute Lense-Thirring frame-dragging twist angle at step midpoint
+      float rBLNext = boyerLindquistR(p, a2);
+      float dPhiFD = 0.0;
       if (a > 0.001) {
-        float rBL2 = rBL * rBL;
-        float sin2Theta = clamp((p.x * p.x + p.z * p.z) / max(rBL2 + a2, 1e-4), 0.0, 1.0);
-        float r2pA2 = rBL2 + a2;
-        float deltaKerr = max(rBL2 - 2.0 * rBL + a2, 0.0);
+        float rMid = max(0.5 * (prevRBL + rBLNext), rPlus_rg);
+        float rMid2 = rMid * rMid;
+        vec3 pMid = 0.5 * (prevPos + p);
+        float sin2Theta = clamp((pMid.x * pMid.x + pMid.z * pMid.z) / max(rMid2 + a2, 1e-4), 0.0, 1.0);
+        float r2pA2 = rMid2 + a2;
+        float deltaKerr = max(rMid2 - 2.0 * rMid + a2, 0.0);
         float fdDenom = max(r2pA2 * r2pA2 - a2 * deltaKerr * sin2Theta, 1e-3);
-        float omegaFD = (2.0 * a * rBL) / fdDenom;
-        float dPhiFD = -omegaFD * ds;
-        float cF = cos(dPhiFD);
-        float sF = sin(dPhiFD);
-        p.xz = vec2(p.x * cF + p.z * sF, -p.x * sF + p.z * cF);
-        vHalf.xz = vec2(vHalf.x * cF + vHalf.z * sF, -vHalf.x * sF + vHalf.z * cF);
+        float omegaFD = (2.0 * a * rMid) / fdDenom;
+        dPhiFD = -omegaFD * ds;
       }
 
-      rBL = boyerLindquistR(p, a2);
-
-      // Capture ray cleanly to pure #000000 black at the oblate Kerr event horizon rBL <= r_+
-      if (rBL <= rPlus_rg) {
-        if ((prevPos.y > 0.0 && p.y <= 0.0) || (prevPos.y < 0.0 && p.y >= 0.0)) {
-          float denom = abs(prevPos.y - p.y);
-          float frac = denom > 1e-6 ? abs(prevPos.y) / denom : 0.5;
-          vec3 hitPos = mix(prevPos, p, frac);
-          vec4 diskSample = sampleAccretionDisk(hitPos, Lz, a, a2, rIsco_rg, pixelDither);
-          if (diskSample.a > 0.001) {
-            float ringBoost = (diskCrossings >= 1) ? 1.48 : 1.0;
-            accumDisk += transmittance * diskSample.rgb * ringBoost;
-            transmittance *= (1.0 - diskSample.a);
-            diskCrossings++;
-          }
-        }
-        captured = true;
-        break;
-      }
-
-      vec3 accNext = kerrRadialAccel(p, rBL, K, Q, a2);
-      v = vHalf + 0.5 * ds * accNext;
-      acc = accNext;
-
-      vec3 currDir = normalize(v);
-      totalBend += acos(clamp(dot(prevDir, currDir), -1.0, 1.0));
-      prevDir = currDir;
-
-      // Check equatorial thin disk plane crossing (y = 0)
+      // Check equatorial thin accretion disk plane crossing (y = 0) with cubic Hermite refinement
       if ((prevPos.y > 0.0 && p.y <= 0.0) || (prevPos.y < 0.0 && p.y >= 0.0)) {
-        float denom = abs(prevPos.y - p.y);
-        float frac = denom > 1e-6 ? abs(prevPos.y) / denom : 0.5;
-        vec3 hitPos = mix(prevPos, p, frac);
+        float hitFrac;
+        vec3 hitPos = refineEquatorialHit(prevPos, prevVel, p, v, ds, hitFrac);
+        if (abs(dPhiFD) > 1e-6) {
+          float cH = cos(dPhiFD * hitFrac);
+          float sH = sin(dPhiFD * hitFrac);
+          hitPos.xz = vec2(hitPos.x * cH + hitPos.z * sH, -hitPos.x * sH + hitPos.z * cH);
+        }
         vec4 diskSample = sampleAccretionDisk(hitPos, Lz, a, a2, rIsco_rg, pixelDither);
         if (diskSample.a > 0.001) {
           // Higher-order lensed disk crossings (n >= 1) trace the exact asymmetric Kerr photon ring
@@ -335,19 +369,37 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
         }
       }
 
+      // Apply exact Lense-Thirring azimuthal twist around +Y (conserves r, y, h^2, Lz, Q)
+      if (abs(dPhiFD) > 1e-6) {
+        float cF = cos(dPhiFD);
+        float sF = sin(dPhiFD);
+        p.xz = vec2(p.x * cF + p.z * sF, -p.x * sF + p.z * cF);
+        v.xz = vec2(v.x * cF + v.z * sF, -v.x * sF + v.z * cF);
+      }
+
+      // Track total swept orbital angle around origin (phi analogue for exact photon-ring curve)
+      totalAngle += acos(clamp(dot(normalize(prevPos), normalize(p)), -1.0, 1.0));
+      rBL = rBLNext;
+
+      // Capture ray cleanly to pure #000000 black at the oblate Kerr event horizon rBL <= r_+
+      if (rBL <= rPlus_rg) {
+        captured = true;
+        break;
+      }
+
       if (rBL >= rBoundRg * 1.015 && dot(p, v) > 0.0) {
         escaped = true;
         break;
       }
 
-      if (totalBend > 11.5) {
+      if (totalAngle > 11.8) {
         captured = true;
         break;
       }
     }
 
     // Any ray still trapped near the asymmetric photon shell after exhausting steps is captured
-    if (!captured && !escaped && (rBL < 5.2 || totalBend > 5.8)) {
+    if (!captured && !escaped && (rBL < 5.0 || totalAngle > 6.8)) {
       captured = true;
     }
 
@@ -357,14 +409,14 @@ export const BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER = /* glsl */ `
       return;
     }
 
-    // Razor-thin asymmetric Kerr n=1 photon ring strictly hugging the escaping critical curve
+    // Razor-thin asymmetric Kerr n=1 Einstein photon ring strictly hugging the escaping critical curve
     float photonRim =
-      smoothstep(3.15, 5.15, totalBend) *
-      exp(-max(totalBend - 5.35, 0.0) * 0.42) *
+      pow(smoothstep(4.85, 6.45, totalAngle), 2.4) *
+      exp(-max(totalAngle - 7.0, 0.0) * 0.22) *
       transmittance;
-    float progradeTint = smoothstep(-4.0, 3.5, Lz) * (0.25 + 0.65 * a);
-    vec3 ringHue = mix(vec3(1.0, 0.56, 0.20), vec3(0.88, 0.94, 1.0), progradeTint);
-    vec3 photonRingGlow = ringHue * photonRim * uDiskIntensity * (3.8 + 1.8 * a2);
+    float progradeTint = smoothstep(-4.0, 3.5, Lz) * (0.20 + 0.55 * a);
+    vec3 ringHue = mix(vec3(1.0, 0.66, 0.28), vec3(0.90, 0.95, 1.0), progradeTint);
+    vec3 photonRingGlow = ringHue * photonRim * uDiskIntensity * (4.6 + 1.4 * a2);
 
     vec3 escapeDir = normalize(v);
     float deflection = acos(clamp(dot(rd, escapeDir), -1.0, 1.0));
