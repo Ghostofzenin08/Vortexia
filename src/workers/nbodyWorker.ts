@@ -84,7 +84,8 @@ export type WorkerOutboundMessage =
   | {
       type: 'initialized';
       starCount: number;
-      positions: Float32Array;
+      /** Packed interleaved [x, y, z, shock] buffer (4 floats/particle, single transfer) */
+      posShock: Float32Array;
       colors: Float32Array;
       sizes: Float32Array;
       brightness: Float32Array;
@@ -99,7 +100,7 @@ export type WorkerOutboundMessage =
   | {
       type: 'rebuild';
       starCount: number;
-      positions: Float32Array;
+      posShock: Float32Array;
       colors: Float32Array;
       sizes: Float32Array;
       brightness: Float32Array;
@@ -114,7 +115,7 @@ export type WorkerOutboundMessage =
     }
   | {
       type: 'frame';
-      positions: Float32Array;
+      posShock: Float32Array;
       cores: SandboxCoreRenderSnapshot[];
       rogues: SandboxRogueRenderSnapshot[];
       barycenter: [number, number, number];
@@ -125,10 +126,24 @@ export type WorkerOutboundMessage =
 
 let state: NBodySandboxState | null = null;
 let history: SandboxHistoryBuffer | null = null;
-let sparePosBuffer: Float32Array | null = null;
+let sparePosShockBuffer: Float32Array | null = null;
 let stepsSinceRecord = 0;
 
 const RECORD_EVERY_STEPS = 4;
+
+function packPosShock(s: NBodySandboxState, dst: Float32Array): void {
+  const pos = s.positions;
+  const shock = s.shock;
+  const count = s.starCount;
+  for (let i = 0; i < count; i++) {
+    const o3 = i * 3;
+    const o4 = i * 4;
+    dst[o4] = pos[o3]!;
+    dst[o4 + 1] = pos[o3 + 1]!;
+    dst[o4 + 2] = pos[o3 + 2]!;
+    dst[o4 + 3] = shock[i]!;
+  }
+}
 
 function serializeCores(s: NBodySandboxState): SandboxCoreRenderSnapshot[] {
   return s.cores.map((c) => ({
@@ -157,12 +172,13 @@ function postFullBuffers(
   s: NBodySandboxState,
   galaxySpawned?: boolean
 ): void {
-  const posCopy = new Float32Array(s.positions);
+  const posShockCopy = new Float32Array(s.starCount * 4);
+  packPosShock(s, posShockCopy);
   const colCopy = new Float32Array(s.colors);
   const sizeCopy = new Float32Array(s.sizes);
   const brightCopy = new Float32Array(s.brightness);
   const kindCopy = new Float32Array(s.particleKind);
-  sparePosBuffer = new Float32Array(s.positions.length);
+  sparePosShockBuffer = new Float32Array(s.starCount * 4);
 
   const range = history?.getTimeRange() ?? { minTime: s.simTime, maxTime: s.simTime };
   const out: WorkerOutboundMessage =
@@ -170,7 +186,7 @@ function postFullBuffers(
       ? {
           type: 'initialized',
           starCount: s.starCount,
-          positions: posCopy,
+          posShock: posShockCopy,
           colors: colCopy,
           sizes: sizeCopy,
           brightness: brightCopy,
@@ -185,7 +201,7 @@ function postFullBuffers(
       : {
           type: 'rebuild',
           starCount: s.starCount,
-          positions: posCopy,
+          posShock: posShockCopy,
           colors: colCopy,
           sizes: sizeCopy,
           brightness: brightCopy,
@@ -200,7 +216,7 @@ function postFullBuffers(
         };
 
   self.postMessage(out, [
-    posCopy.buffer,
+    posShockCopy.buffer,
     colCopy.buffer,
     sizeCopy.buffer,
     brightCopy.buffer,
@@ -209,23 +225,24 @@ function postFullBuffers(
 }
 
 function postFrame(s: NBodySandboxState, incomingBuffer?: Float32Array): void {
-  const outPos =
-    incomingBuffer && incomingBuffer.length === s.positions.length
+  const expectedLen = s.starCount * 4;
+  const outPosShock =
+    incomingBuffer && incomingBuffer.length === expectedLen
       ? incomingBuffer
-      : sparePosBuffer && sparePosBuffer.length === s.positions.length
-        ? sparePosBuffer
-        : new Float32Array(s.positions.length);
+      : sparePosShockBuffer && sparePosShockBuffer.length === expectedLen
+        ? sparePosShockBuffer
+        : new Float32Array(expectedLen);
 
-  if (outPos === sparePosBuffer) {
-    sparePosBuffer = null;
+  if (outPosShock === sparePosShockBuffer) {
+    sparePosShockBuffer = null;
   }
 
-  outPos.set(s.positions);
+  packPosShock(s, outPosShock);
   const range = history?.getTimeRange() ?? { minTime: s.simTime, maxTime: s.simTime };
 
   const out: WorkerOutboundMessage = {
     type: 'frame',
-    positions: outPos,
+    posShock: outPosShock,
     cores: serializeCores(s),
     rogues: serializeRogues(s),
     barycenter: getBarycenter(s),
@@ -234,7 +251,7 @@ function postFrame(s: NBodySandboxState, incomingBuffer?: Float32Array): void {
     historyMaxTime: range.maxTime,
   };
 
-  self.postMessage(out, [outPos.buffer]);
+  self.postMessage(out, [outPosShock.buffer]);
 }
 
 self.onmessage = (event: MessageEvent<WorkerInboundMessage>) => {
