@@ -45,7 +45,7 @@ Most browser space demos play baked skybox loops or canned camera clips. **Vorte
 ### 1. Seamless Powers of 10 Cosmic Scale Dive (`100 Mpc → 100 km`)
 One unbroken logarithmic scroll across **19.5 orders of magnitude** driven by a nested floating-origin rig (zero `float32` Z-fighting, monotonically smooth camera radius, full 360° orbiting at any scale) with a live bottom **Logarithmic Scale Ruler** (`10^24.5 m → 10^5.0 m`) and one-click cinematic **`Auto-Dive`**:
 - **Destination A — Solar System & Living Blue Earth:** Start outside the glowing **Cosmic Web** → plunge into the **Laniakea Supercluster** → resolve seamlessly into Vortexia's live **340K-star Milky Way** → glide down into the **Orion Arm (`8.2 kpc`)** → pass through the **Local Interstellar Bubble (`1 ly`)** → enter a fully procedural **Solar System (`1 AU`)** with a blazing convective Sun, coronal streamers, orbital loops, and **Ringed Saturn** (Cassini & Encke divisions + analytical planet-cast ring shadow) → descend to a **Living Blue Earth (`100 km`)** with fractal continents, bathymetry oceans with sun glint, animated cloud deck, sunset terminator, golden night-side city lights, and an electric-blue Rayleigh atmospheric rim.
-- **Destination B — Sagittarius A\* Event Horizon:** Dive straight from the `100 Mpc` Cosmic Web through the live Milky Way bulge and swirling **Galactic Center S-Stars** directly into Vortexia's real **RK4 Schwarzschild geodesic raymarcher**.
+- **Destination B — Sagittarius A\* Event Horizon:** Dive straight from the `100 Mpc` Cosmic Web through the live Milky Way bulge and swirling **Galactic Center S-Stars** directly into Vortexia's real **3D spinning Kerr geodesic raymarcher**.
 
 ### 2. Core-Collapse Supernova → Spinning Pulsar Birth
 A dramatic three-act astrophysical spectacle paired with real-time procedural Web Audio:
@@ -56,22 +56,23 @@ A dramatic three-act astrophysical spectacle paired with real-time procedural We
 
 ### 3. Interactive "Play God" Sandbox & Universal Time Reversal (`−2× ↔ 0× ↔ +4×`)
 Break cosmic reality yourself—then rewind the wreckage back into perfection:
-- **Multi-Object Slingshot Tools:** Toggle **Black Hole**, **Rogue Star** (blazing blue-white hypergiant), or **`+Galaxy`** (up to **4 live interacting spiral galaxies**, each with its own volumetric core halo and custom palette) across **`MW × M31`**, **`M51 Flyby`**, or **`Solo Canvas`**. A translucent galactic polar aiming reticle and color-coded launch vector let you sling bodies at any angle and velocity.
-- **Artifact-Free Checkpoint Rewind & Timeline Branching:** Because running Chandrasekhar dynamical friction backward with `-dt` causes exponential anti-damping, the N-body Web Worker maintains a bounded **`Int16`-quantized checkpoint ring buffer** (`140` desktop / `90` mobile frames) with 60 FPS linear interpolation. Smash 3 galaxies together, drag the **Time Machine Scrubber** backward to watch them un-collide and un-spawn dropped galaxies cleanly, then press play or sling a new intruder to branch into an alternate timeline.
+- **Multi-Object Slingshot Tools & Compression-Triggered H-II Starbursts:** Toggle **Black Hole**, **Rogue Star** (blazing blue-white hypergiant), or **`+Galaxy`** (up to **4 live interacting spiral galaxies**, each with its own volumetric core halo and custom palette) across **`MW × M31`**, **`M51 Flyby`**, or **`Solo Canvas`**. A translucent galactic polar aiming reticle and color-coded launch vector let you sling bodies at any angle and velocity, while gas-tagged tracers (`~9%` of particles) track a real single-pass tidal-shear shock scalar (`coreSep < 18 kpc`, `~45 Myr` decay) that erupts into Hubble Antennae-style linear HDR **H-α crimson-magenta knots with pinpoint cyan-white OB cores** along swept tidal bridges.
+- **Artifact-Free Checkpoint Rewind & Timeline Branching:** Because running Chandrasekhar dynamical friction backward with `-dt` causes exponential anti-damping, the N-body Web Worker maintains a bounded **`Int16`-quantized checkpoint ring buffer** (`140` desktop / `90` mobile frames, including quantized shock history) with 60 FPS linear interpolation. Smash 3 galaxies together, drag the **Time Machine Scrubber** backward to watch them un-collide, un-ignite starbursts, and un-spawn dropped galaxies cleanly, then press play or sling a new intruder to branch into an alternate timeline.
 - **Universal Speed & Rewind (`[` / `]`):** Step smoothly across `-2×, -1×, -0.5×, 0×, +0.5×, +1×, +2×, +4×`—even rewinding a **Spinning Pulsar** back through the **Supernova detonation** into a calm Red Supergiant, or un-merging **Binary Black Holes** out of ringdown back into inspiral.
 
 ### 4. True Bullet-Time Freeze (`Space`) & Branded Museum Postcards (`P`)
 - **Bullet-Time Orbit (`Space`):** Pause-aware shock, chromatic, and portal timers lock time (`0×`) on the exact millisecond of a **Supernova anamorphic flash**, **Binary BH Horizon Contact**, or **Ekpyrotic Brane Collision**—holding the recoil FOV and shockwave ring indefinitely while you orbit 360° freely.
-- **Museum Postcards (`P`):** Lossless high-DPI PNG capture with an understated Swiss-editorial bottom-right observatory telemetry stamp (live scene subject, `kpc` / `Mpc` / `AU` / `Hz` / `R_s` readout, cyan `BULLET-TIME` marker when frozen) and `VORTEXIA · BY OLDEST DREAM` watermark behind a whisper-soft radial scrim—toggleable anytime in **Astrophysics Lab** for clean raw plates.
+- **Museum Postcards (`P`):** Lossless high-DPI PNG capture with an understated Swiss-editorial bottom-right observatory telemetry stamp (live scene subject, Kerr `a*` / `r_+` / `ISCO` or `kpc` / `Mpc` / `AU` / `Hz` / `R_s` readout, cyan `BULLET-TIME` marker when frozen) and `VORTEXIA · BY OLDEST DREAM` watermark behind a whisper-soft radial scrim—toggleable anytime in **Astrophysics Lab** for clean raw plates.
 
 ---
 
 ## Complete Simulation Suite
 
-### Observatory Mode (`Optical` ↔ `Split` ↔ `JWST IR`) & Schwarzschild Core (`C`)
-- **6 Galactic Morphologies:** `Vortexia Grand`, `Milky Way Barred`, `Whirlpool M51` (with `NGC 5195` companion), `Sombrero M104` (with `280` halo globular clusters), `Hoag's Ring`, and `Quasar AGN` (with bipolar relativistic jets).
+### Observatory Mode (`Optical` ↔ `Split` ↔ `JWST IR`) & Spinning Kerr Core (`C`)
+- **6 Galactic Morphologies:** `Vortexia Grand`, `Milky Way Barred`, `Whirlpool M51` (with `NGC 5195` companion), `Sombrero M104` (with `280` halo globular clusters), `Hoag's Ring`, and `Centaurus AGN` (with relativistically beamed bipolar jets).
 - **Hybrid Volumetric Dust & Stars:** Analytical golden bulge + `10–16` IGN-dithered Beer–Lambert dust slab steps + up to **340K GPU stars** with ray–midplane extinction, draggable live **Optical ↔ JWST Split Wipe**, morphing 4-point ↔ 6-point diffraction spikes, and interactive 3D landmark pins (`N`).
-- **Schwarzschild Black Hole Core Dive (`C`):** Adaptive RK4 null-geodesic raymarcher ($d^2u/d\phi^2 + u = 1.5u^2$) with Doppler-beamed turbulent plasma, `#000000` event horizon shadow, razor-thin Einstein photon ring, and live `CubeCamera` starfield lensing.
+- **Spinning Kerr Black Hole Core Dive (`C`):** Singularity-free 3D Cartesian Kerr geodesic raymarcher ($a^* \in [0.000, 0.998]$, Thorne limit) in gravitational radii ($r_g = GM/c^2 = 1$) with exact oblate Boyer–Lindquist event horizon $r_+ = 1 + \sqrt{1 - a^2}$ (`1.00 R_s → 0.53 R_s`), Bardeen–Press–Teukolsky prograde ISCO (`3.00 R_s → 0.62 R_s`), spin-orbit radial asymmetry (`+6 a L_z / r^4`) flattening the prograde shadow into the asymmetric Kerr D-shape, Lense–Thirring frame-dragging twist $\omega_{\text{FD}}$, Bardeen–Cunningham gravitational redshift & $g^{3.5}$ relativistic beaming, live `CubeCamera` starfield lensing, and 1-click Core Dive spin presets (`a* 0.00 · 0.75 · 0.998`).
+- **Relativistically Beamed Blandford–Znajek AGN Jets:** Camera-dependent relativistic Doppler beaming ($D^{2.7}$ at $\beta_J = 0.72$) drives approaching blazar jets into incandescent electric sapphire/blue-white while dimming receding counter-jets into deep violet-crimson, with power, collimation, and helical twist coupled to $P_{\text{BZ}} \propto a^{*2}$ and strict Kerr shadow depth occlusion.
 
 ### Cosmos Phenomena (`7` Interactive Relativistic & Cosmological Scenes)
 
@@ -110,7 +111,7 @@ Break cosmic reality yourself—then rewind the wreckage back into perfection:
 - **Restricted N-Body:** Merger Sandbox computes pairwise galactic core gravity + all core/rogue forces on tracer stars with **no star–star self-gravity** (Toomre & Toomre style). Cores use effective enclosed mass ($M_b + M_d + 0.35 M_h + M_{\text{SMBH}}$, $\epsilon = 1.4\text{ kpc}$) while stars sample the full extended halo; rogue bodies scatter stars one-way without core back-reaction.
 - **Checkpoint Rewind vs Symplecticity:** Velocity-Verlet is strictly symplectic only with dynamical friction `0` and no active rogues. Rewind uses quantized history checkpoints (`src/physics/sandboxHistory.ts`) so reverse playback remains exact and explosion-free even with friction and dropped galaxies active.
 - **Pulsar Visual Time-Dilation:** Real young pulsars (`11–30 Hz`) and millisecond pulsars (`> 100 Hz`) spin fast enough to pose photosensitive strobing risks if rendered at 1:1 visual flash rate; Vortexia plays true radio frequencies in Web Audio while capping visual lighthouse sweep rate at $\le 1.6\text{ Hz}$.
-- **Visual Core Scale:** The Observatory Schwarzschild radius ($R_s \approx 0.31\text{–}0.93\text{ kpc}$) is intentionally enlarged $\sim 10^8\text{–}10^9\times$ so the horizon shadow, photon ring, and accretion disk remain inspectable from galactic distance.
+- **Visual Core Scale:** The Observatory Kerr gravitational radius scale ($R_s = 2 r_g \approx 0.31\text{–}0.93\text{ kpc}$) is intentionally enlarged $\sim 10^8\text{–}10^9\times$ so the asymmetric event horizon shadow, photon ring, and collapsing prograde ISCO remain inspectable from galactic distance.
 - **Nested Scale Dive:** Spanning $10^{19.5}$ in `float32` uses 5 normalized overlapping floating-origin bands (`100 Mpc → 100 km`) with smooth crossfades rather than a single unscaled world coordinate grid.
 
 ---
@@ -124,7 +125,7 @@ Break cosmic reality yourself—then rewind the wreckage back into perfection:
 | **Time Scale Reverse / Fast-Forward (`−2× ↔ +4×`)** | `[` · `]` |
 | **Save Museum Postcard PNG** (toggle stamp in Lab) | `P` |
 | Record Clean WebM Video | `V` |
-| Dive to Schwarzschild Core | `C` |
+| Dive to Kerr Black Hole Core | `C` |
 | Reset Camera / Back to Galaxy / Reset 100 Mpc | `R` |
 | Optical ↔ JWST Infrared | `I` (or bottom `Optical \| Split \| JWST` pill) |
 | Toggle Bloom / Dust Lanes / Landmark Labels | `G` · `D` · `N` |
@@ -136,7 +137,7 @@ Break cosmic reality yourself—then rewind the wreckage back into perfection:
 - `?mode=` `observatory` · `merger` · `cosmos`
 - `?ph=` `scale-dive` · `supernova` · `bh-merger` · `tde` · `wormhole` · `cosmic-void` · `multiverse`
 - `?p=` `vortexia-grand` · `milky-way` · `whirlpool-m51` · `sombrero-m104` · `hoags-ring` · `quasar-agn`
-- `?ir=0..1` · `?n=` star count · `?ac=1` (always show core) · `?hud=0` · `?nointro=1` / `?intro=1`
+- `?spin=0..0.998` (Kerr black hole spin $a^*$) · `?ir=0..1` · `?n=` star count · `?ac=1` (always show core) · `?hud=0` · `?nointro=1` / `?intro=1`
 
 ---
 
@@ -158,14 +159,14 @@ src/
 │   ├── VortexiaEngine.ts            # WebGL2 / AgX HDR / bloom / Bullet-Time / scene orchestrator
 │   └── directorSplines.ts           # CatmullRomCurve3 cinema camera rails
 ├── physics/
-│   ├── astrophysics.ts              # Planckian blackbody, sRGB->Linear & seeded PRNG utilities
+│   ├── astrophysics.ts              # Kerr GR metrics (r_+, ISCO), blackbody, sRGB->Linear & PRNG
 │   ├── cosmosPhysics.ts             # Binary BH Peters–Mathews decay, Boötes Void & Paczyński–Wiita TDE
 │   ├── galaxyGenerator.ts           # Multi-morphology star, nebula & globular-cluster synthesis
-│   ├── landmarks.ts                 # Co-rotating 3D galactic landmark projection
-│   ├── nbodySolver.ts               # Multi-galaxy (1–4 cores) Velocity-Verlet + rogue BH / stars
+│   ├── landmarks.ts                 # Co-rotating 3D galactic & Kerr ISCO landmark projection
+│   ├── nbodySolver.ts               # Multi-galaxy (1–4 cores) Velocity-Verlet, rogues & H-II shock heating
 │   ├── potentials.ts                # Hernquist + Miyamoto–Nagai + NFW galactic gravity model
-│   ├── presets.ts                   # 6 galactic presets & 30K–340K quality tier budgets
-│   ├── sandboxHistory.ts            # Int16-quantized checkpoint ring buffer for 60 FPS rewind
+│   ├── presets.ts                   # 6 galactic presets (with Kerr spin) & 30K–340K quality budgets
+│   ├── sandboxHistory.ts            # Int16/Uint8-quantized checkpoint ring buffer for 60 FPS rewind
 │   ├── scaleDivePhysics.ts          # 19.5-decade logarithmic band math & astronomical formatters
 │   ├── supernovaPhysics.ts          # 3-Act core-collapse timeline & r = R·sin²θ dipole generator
 │   └── __tests__/                   # Vitest physics, conservation, rewind & scale-dive test suites
@@ -182,7 +183,7 @@ src/
 │   └── videoRecorder.ts             # Clean MediaRecorder WebM canvas capture
 └── workers/
     ├── galaxyWorker.ts              # Off-thread procedural galaxy buffer generation
-    └── nbodyWorker.ts               # Off-thread Velocity-Verlet N-body & quantized rewind worker
+    └── nbodyWorker.ts               # Off-thread Velocity-Verlet N-body, packed pos+shock & rewind worker
 ```
 
 ---
