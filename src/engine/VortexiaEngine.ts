@@ -6,6 +6,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import {
   clamp,
+  clampKerrSpin,
+  computeKerrMetrics,
   computePitchK,
   temperatureToLinearColor,
 } from '../physics/astrophysics';
@@ -379,7 +381,8 @@ export class VortexiaEngine {
   private sandboxAnchorRing: THREE.Mesh | null = null;
   private nbodyWorker: Worker | null = null;
   private workerBusy = false;
-  private sandboxSparePosBuffer: Float32Array | null = null;
+  private sandboxSparePosShockBuffer: Float32Array | null = null;
+  private sandboxPosShockInterleaved: THREE.InterleavedBuffer | null = null;
   private fallbackSandbox: NBodySandboxState | null = null;
   private fallbackHistory: SandboxHistoryBuffer | null = null;
   private fallbackStepsSinceRecord = 0;
@@ -911,8 +914,9 @@ export class VortexiaEngine {
     if (!this.observatoryGroup) return;
     this.blackHoleGroup = new THREE.Group();
 
-    // Bounding-sphere Schwarzschild null-geodesic raymarcher
+    // Bounding-sphere spinning Kerr null-geodesic raymarcher
     const sphereGeo = new THREE.SphereGeometry(1, 48, 32);
+    const initialSpin = clampKerrSpin(this.config.blackHoleSpin);
     this.blackHoleMat = new THREE.ShaderMaterial({
       vertexShader: BLACK_HOLE_RAYMARCH_VERTEX_SHADER,
       fragmentShader: BLACK_HOLE_RAYMARCH_FRAGMENT_SHADER,
@@ -922,6 +926,7 @@ export class VortexiaEngine {
         uTime: { value: 0 },
         uSchwarzschildR: { value: 0.65 },
         uBoundRadius: { value: 9.2 },
+        uSpin: { value: initialSpin },
         uDiskIntensity: { value: 1.15 },
         uLensingOpacity: { value: 1.0 },
         uCoreReveal: { value: 0.0 },
@@ -942,7 +947,7 @@ export class VortexiaEngine {
     this.blackHoleSphere.frustumCulled = false;
     this.blackHoleGroup.add(this.blackHoleSphere);
 
-    // Bipolar relativistic AGN jets (active in Quasar mode / toggle)
+    // Bipolar relativistic AGN jets (Doppler-beamed D^2.7 + Blandford-Znajek spin coupling)
     this.jetGroup = new THREE.Group();
     const jetHeight = 28;
     const topGeo = new THREE.CylinderGeometry(2.4, 0.2, jetHeight, 36, 1, true);
@@ -957,6 +962,7 @@ export class VortexiaEngine {
         uTime: { value: 0 },
         uJetIntensity: { value: 1.0 },
         uSchwarzschildR: { value: 0.65 },
+        uSpin: { value: initialSpin },
       },
       transparent: true,
       depthWrite: false,
@@ -2159,7 +2165,8 @@ export class VortexiaEngine {
       this.nbodyWorker = null;
       this.workerBusy = false;
     }
-    this.sandboxSparePosBuffer = null;
+    this.sandboxSparePosShockBuffer = null;
+    this.sandboxPosShockInterleaved = null;
     this.fallbackSandbox = null;
     this.fallbackHistory = null;
 
@@ -2199,6 +2206,27 @@ export class VortexiaEngine {
     this.initMainThreadFallbackSandbox(scenario);
   }
 
+  private packSandboxPosShock(
+    state: NBodySandboxState,
+    dst?: Float32Array
+  ): Float32Array {
+    const out =
+      dst && dst.length === state.starCount * 4
+        ? dst
+        : new Float32Array(state.starCount * 4);
+    const pos = state.positions;
+    const shock = state.shock;
+    for (let i = 0; i < state.starCount; i++) {
+      const o3 = i * 3;
+      const o4 = i * 4;
+      out[o4] = pos[o3]!;
+      out[o4 + 1] = pos[o3 + 1]!;
+      out[o4 + 2] = pos[o3 + 2]!;
+      out[o4 + 3] = shock[i]!;
+    }
+    return out;
+  }
+
   private initMainThreadFallbackSandbox(scenario: MergerScenarioId): void {
     this.fallbackSandbox = createMergerSandbox({
       scenario,
@@ -2214,7 +2242,7 @@ export class VortexiaEngine {
     this.fallbackStepsSinceRecord = 0;
 
     this.mountSandboxPoints(
-      new Float32Array(this.fallbackSandbox.positions),
+      this.packSandboxPosShock(this.fallbackSandbox),
       new Float32Array(this.fallbackSandbox.colors),
       new Float32Array(this.fallbackSandbox.sizes),
       new Float32Array(this.fallbackSandbox.brightness),
@@ -2238,9 +2266,9 @@ export class VortexiaEngine {
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
     if (msg.type === 'initialized' || msg.type === 'rebuild') {
-      this.sandboxSparePosBuffer = new Float32Array(msg.positions.length);
+      this.sandboxSparePosShockBuffer = new Float32Array(msg.posShock.length);
       this.mountSandboxPoints(
-        msg.positions,
+        msg.posShock,
         msg.colors,
         msg.sizes,
         msg.brightness,
@@ -2283,22 +2311,19 @@ export class VortexiaEngine {
       this.updateCoreMarkers(msg.cores);
       this.updateRogueMarkers(msg.rogues);
 
-      if (this.sandboxPoints) {
-        const attr = this.sandboxPoints.geometry.getAttribute(
-          'position'
-        ) as THREE.BufferAttribute;
-        const oldArray = attr.array as Float32Array;
-        if (oldArray.length === msg.positions.length) {
-          this.sandboxSparePosBuffer = oldArray;
+      if (this.sandboxPosShockInterleaved) {
+        const oldArray = this.sandboxPosShockInterleaved.array as Float32Array;
+        if (oldArray.length === msg.posShock.length) {
+          this.sandboxSparePosShockBuffer = oldArray;
         }
-        attr.array = msg.positions;
-        attr.needsUpdate = true;
+        this.sandboxPosShockInterleaved.array = msg.posShock;
+        this.sandboxPosShockInterleaved.needsUpdate = true;
       }
     }
   }
 
   private mountSandboxPoints(
-    positions: Float32Array,
+    posShock: Float32Array,
     colors: Float32Array,
     sizes: Float32Array,
     brightness: Float32Array,
@@ -2314,8 +2339,12 @@ export class VortexiaEngine {
       }
     }
 
+    const interleaved = new THREE.InterleavedBuffer(posShock, 4);
+    this.sandboxPosShockInterleaved = interleaved;
+
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('position', new THREE.InterleavedBufferAttribute(interleaved, 3, 0, false));
+    geo.setAttribute('aShock', new THREE.InterleavedBufferAttribute(interleaved, 1, 3, false));
     geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute('aBrightness', new THREE.BufferAttribute(brightness, 1));
@@ -2571,8 +2600,8 @@ export class VortexiaEngine {
     if (this.nbodyWorker) {
       if (this.workerBusy) return;
       this.workerBusy = true;
-      const spare = this.sandboxSparePosBuffer;
-      this.sandboxSparePosBuffer = null;
+      const spare = this.sandboxSparePosShockBuffer;
+      this.sandboxSparePosShockBuffer = null;
       if (spare) {
         const msg: WorkerInboundMessage = {
           type: 'rewind',
@@ -2619,18 +2648,18 @@ export class VortexiaEngine {
       );
       if (res.topologyChanged) {
         this.mountSandboxPoints(
-          new Float32Array(this.fallbackSandbox.positions),
+          this.packSandboxPosShock(this.fallbackSandbox),
           new Float32Array(this.fallbackSandbox.colors),
           new Float32Array(this.fallbackSandbox.sizes),
           new Float32Array(this.fallbackSandbox.brightness),
           new Float32Array(this.fallbackSandbox.particleKind)
         );
-      } else if (this.sandboxPoints) {
-        const attr = this.sandboxPoints.geometry.getAttribute(
-          'position'
-        ) as THREE.BufferAttribute;
-        (attr.array as Float32Array).set(this.fallbackSandbox.positions);
-        attr.needsUpdate = true;
+      } else if (this.sandboxPosShockInterleaved) {
+        this.packSandboxPosShock(
+          this.fallbackSandbox,
+          this.sandboxPosShockInterleaved.array as Float32Array
+        );
+        this.sandboxPosShockInterleaved.needsUpdate = true;
       }
       this.emitTelemetryNow();
     }
@@ -2691,7 +2720,7 @@ export class VortexiaEngine {
             this.sandboxHistoryMaxTime = range.maxTime;
           }
           this.mountSandboxPoints(
-            new Float32Array(this.fallbackSandbox.positions),
+            this.packSandboxPosShock(this.fallbackSandbox),
             new Float32Array(this.fallbackSandbox.colors),
             new Float32Array(this.fallbackSandbox.sizes),
             new Float32Array(this.fallbackSandbox.brightness),
@@ -3271,7 +3300,10 @@ export class VortexiaEngine {
     if (this.bloomPass) {
       this.bloomPass.strength = this.glowEnabled ? this.config.bloomStrength : 0.0;
     }
+    const kerrSpin = clampKerrSpin(this.config.blackHoleSpin);
     setUniform(this.jetMat, 'uJetIntensity', this.config.jetIntensity);
+    setUniform(this.jetMat, 'uSpin', kerrSpin);
+    setUniform(this.blackHoleMat, 'uSpin', kerrSpin);
     setUniform(this.blackHoleMat, 'uMaxSteps', this.getBlackHoleMaxSteps());
     setUniform(
       this.blackHoleMat,
@@ -3657,6 +3689,8 @@ export class VortexiaEngine {
             : this.visualTime
       : (isMerger ? this.sandboxSimTime : this.simTime) * SIM_TIME_TO_MYR;
 
+    const kerr = computeKerrMetrics(this.config.blackHoleSpin);
+
     return {
       fps: this.currentFps,
       simTimeMyr: Number(currentTimeMyr.toFixed(1)),
@@ -3667,6 +3701,9 @@ export class VortexiaEngine {
       backgroundParticles,
       cameraDistanceKpc: Number((camDist * WORLD_TO_KPC).toFixed(1)),
       coreRadiusKpc: Number((0.62 * this.config.blackHoleMass * WORLD_TO_KPC).toFixed(2)),
+      blackHoleSpin: kerr.a,
+      eventHorizonRs: Number(kerr.rPlusRs.toFixed(2)),
+      iscoRs: Number(kerr.rIscoRs.toFixed(2)),
       solarCircleVelocityKms: v8,
       mode: this.mode,
       activeTier: tierFromStarCount(this.config.starCount),
@@ -3915,8 +3952,8 @@ export class VortexiaEngine {
           this.sandboxAccumulator -= stepsToRun * fixedDt;
           if (this.nbodyWorker && !this.workerBusy) {
             this.workerBusy = true;
-            const spare = this.sandboxSparePosBuffer;
-            this.sandboxSparePosBuffer = null;
+            const spare = this.sandboxSparePosShockBuffer;
+            this.sandboxSparePosShockBuffer = null;
             if (spare) {
               const msg: WorkerInboundMessage = {
                 type: 'step',
@@ -3971,12 +4008,12 @@ export class VortexiaEngine {
                 kind: r.kind,
               }))
             );
-            if (this.sandboxPoints) {
-              const attr = this.sandboxPoints.geometry.getAttribute(
-                'position'
-              ) as THREE.BufferAttribute;
-              (attr.array as Float32Array).set(this.fallbackSandbox.positions);
-              attr.needsUpdate = true;
+            if (this.sandboxPosShockInterleaved) {
+              this.packSandboxPosShock(
+                this.fallbackSandbox,
+                this.sandboxPosShockInterleaved.array as Float32Array
+              );
+              this.sandboxPosShockInterleaved.needsUpdate = true;
             }
           }
         }
