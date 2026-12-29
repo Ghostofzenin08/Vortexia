@@ -907,7 +907,16 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
             </section>
 
             <section className="lab-section">
-              <div className="lab-section-title">Schwarzschild Core (Vortexia A*)</div>
+              <div className="lab-section-title">Kerr Black Hole Core (Vortexia A*)</div>
+              <SliderControl
+                label="Kerr Spin (a*)"
+                value={config.blackHoleSpin}
+                displayValue={config.blackHoleSpin.toFixed(3)}
+                min={0.0}
+                max={0.998}
+                step={0.002}
+                onChange={(v) => onUpdateConfig({ blackHoleSpin: v }, false)}
+              />
               <SliderControl
                 label="Core Scale"
                 value={config.blackHoleMass}
@@ -949,9 +958,10 @@ export const AstrophysicsLab: React.FC<AstrophysicsLabProps> = ({
                 <span className="toggle-dot" />
               </button>
               <p className="lab-note">
-                Shows a natural golden nucleus above 18 kpc, smoothly revealing the enlarged
-                raymarched horizon (R_s ≈ {telemetry.coreRadiusKpc.toFixed(2)} kpc, ~10⁸–10⁹×
-                physical scale) on zoom or Core Dive (C).
+                {`a* ${telemetry.blackHoleSpin.toFixed(3)} · r_+ ${telemetry.eventHorizonRs.toFixed(2)} R_s · ISCO ${telemetry.iscoRs.toFixed(2)} R_s · ${telemetry.blackHoleSpin < 0.005 ? 'Schwarzschild' : 'Kerr'}. `}
+                Higher spin flattens the prograde shadow into a D-shape, pulls the ISCO inward,
+                and ignites Blandford–Znajek relativistic AGN jets (R_s ≈{' '}
+                {telemetry.coreRadiusKpc.toFixed(2)} kpc).
               </p>
             </section>
 
