@@ -20,6 +20,7 @@ const NUMERIC_BOUNDS: Partial<Record<keyof GalaxyConfig, [number, number]>> = {
   patternSpeed: [0, 0.8],
   darkMatterHalo: [0, 1.6],
   blackHoleMass: [0.3, 3.0],
+  blackHoleSpin: [0.0, 0.998],
   jetIntensity: [0, 2.2],
   bloomStrength: [0, 2.2],
   dustOpacity: [0, 1.8],
@@ -44,6 +45,7 @@ const SHORT_KEYS: Record<string, keyof GalaxyConfig> = {
   ps: 'patternSpeed',
   dm: 'darkMatterHalo',
   bh: 'blackHoleMass',
+  spin: 'blackHoleSpin',
   ac: 'alwaysShowCore',
   aj: 'agnJets',
   ji: 'jetIntensity',
@@ -89,9 +91,10 @@ export function encodeConfigToQuery(
     if (typeof current === 'boolean') {
       params.set(shortKey, current ? '1' : '0');
     } else if (typeof current === 'number') {
+      const decimals = prop === 'blackHoleSpin' ? 3 : 2;
       const formatted = Number.isInteger(current)
         ? String(current)
-        : current.toFixed(2).replace(/\.?0+$/, '');
+        : current.toFixed(decimals).replace(/\.?0+$/, '');
       params.set(shortKey, formatted);
     }
   }
