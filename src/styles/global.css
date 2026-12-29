@@ -550,6 +550,14 @@ body,
   max-width: 100%;
 }
 
+.core-action-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
 .back-galaxy-btn {
   display: inline-flex;
   align-items: center;
@@ -570,6 +578,43 @@ body,
 .back-galaxy-btn:hover {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.52);
+}
+
+.kerr-spin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.kerr-spin-btn {
+  white-space: nowrap;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.kerr-spin-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.kerr-spin-btn.active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--border-active);
 }
 
 .wow-caption-pill,
