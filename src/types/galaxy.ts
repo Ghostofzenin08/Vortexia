@@ -34,6 +34,7 @@ export interface GalaxyConfig {
   patternSpeed: number;
   darkMatterHalo: number;
   blackHoleMass: number;
+  blackHoleSpin: number;
   alwaysShowCore: boolean;
   agnJets: boolean;
   jetIntensity: number;
@@ -124,6 +125,9 @@ export interface SimTelemetry {
   backgroundParticles: number;
   cameraDistanceKpc: number;
   coreRadiusKpc: number;
+  blackHoleSpin: number;
+  eventHorizonRs: number;
+  iscoRs: number;
   solarCircleVelocityKms: number;
   mode: SimulationMode;
   activeTier: QualityTier;
