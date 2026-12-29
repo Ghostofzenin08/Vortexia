@@ -95,6 +95,8 @@ export interface NBodySandboxState {
   galaxyIndex: Uint8Array;
   /** 0 = star, 1 = diffuse nebular/gas cloud, 2 = H-II starburst seed */
   particleKind: Float32Array;
+  /** Smoothed tidal shock-compression scalar [0..1] for gas-tagged particles */
+  shock: Float32Array;
 }
 
 const CORE_PAIR_SOFTENING = 2.8; // world units (1.4 kpc)
@@ -335,18 +337,19 @@ function populateGalaxyStars(
       const lumTail = Math.pow(rng.next(), 1.9);
       const gasRoll = inArm ? rng.next() : 1.0;
 
-      if (gasRoll < 0.032) {
-        // Starburst H-II seed (ignites vividly during pericenter tidal compression)
+      // ~9.2% of total sandbox particles are gas-tagged (4.5% H-II starburst knots + 4.7% diffuse spiral gas)
+      if (gasRoll < 0.068) {
+        // Dense molecular/H-II starburst knot (ignites vividly when aShock > 0.15)
         kind = 2;
-        temp = 19000;
-        size = rng.range(2.2, 4.0);
-        bright = rng.range(0.35, 0.72);
-      } else if (gasRoll < 0.078) {
+        temp = 17500;
+        size = rng.range(1.9, 3.3);
+        bright = rng.range(0.28, 0.58);
+      } else if (gasRoll < 0.140) {
         // Diffuse spiral gas / reflection nebula cloud
         kind = 1;
-        temp = coreIndex === 0 ? rng.range(12000, 21000) : rng.range(9500, 17500);
-        size = rng.range(2.8, 5.2);
-        bright = rng.range(0.08, 0.18);
+        temp = coreIndex === 0 ? rng.range(11500, 19500) : rng.range(9200, 16500);
+        size = rng.range(2.2, 3.8);
+        bright = rng.range(0.10, 0.22);
       } else {
         temp =
           coreIndex === 0
@@ -374,7 +377,12 @@ function populateGalaxyStars(
     let cg: number;
     let cb: number;
     if (kind === 2) {
-      [cr, cg, cb] = srgbToLinearColor([1.0, rng.range(0.14, 0.30), rng.range(0.44, 0.68)]);
+      // Soft cool-lavender pre-shock molecular knot; ignites into Hubble H-alpha crimson on tidal compression
+      [cr, cg, cb] = srgbToLinearColor([
+        rng.range(0.68, 0.86),
+        rng.range(0.42, 0.58),
+        rng.range(0.76, 0.94),
+      ]);
     } else if (coreIndex === 2 && !isBulge) {
       // Dropped Galaxy #3: vivid electric amethyst & ice-cyan spiral palette
       const tCol = clamp(Math.hypot(lx, lz) / maxRadius, 0, 1);
@@ -403,6 +411,7 @@ function populateGalaxyStars(
     state.brightness[idx] = bright;
     state.galaxyIndex[idx] = coreIndex;
     state.particleKind[idx] = kind;
+    state.shock[idx] = 0;
   }
 }
 
@@ -466,6 +475,7 @@ export function createMergerSandbox(options: {
       brightness: new Float32Array(starCount),
       galaxyIndex: new Uint8Array(starCount),
       particleKind: new Float32Array(starCount),
+      shock: new Float32Array(starCount),
     };
 
     populateGalaxyStars(state, 0, 0, starCount, 26.0, seed);
@@ -566,6 +576,7 @@ export function createMergerSandbox(options: {
     brightness: new Float32Array(starCount),
     galaxyIndex: new Uint8Array(starCount),
     particleKind: new Float32Array(starCount),
+    shock: new Float32Array(starCount),
   };
 
   const primaryStars = Math.floor(starCount * (options.scenario === 'm51-flyby' ? 0.68 : 0.58));
@@ -606,10 +617,65 @@ export function updateSandboxDarkMatter(
   }
 }
 
-export function computeAllStarAccelerations(state: NBodySandboxState): void {
-  const { positions, accelerations, starCount, cores, rogues } = state;
+// Reusable per-step active overlap-pair cache (max 6 pairs for 4 cores; zero heap allocs)
+const SHOCK_MAX_SEP_WORLD = 36.0; // 18 kpc (1 world unit = 0.5 kpc)
+const SHOCK_DECAY_TAU = 4.5; // 45 Myr (1 simTime unit = 10 Myr)
+const MAX_OVERLAP_PAIRS = 6;
+const PAIR_MX = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_MY = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_MZ = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_UX = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_UY = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_UZ = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_PROX = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_INV_2LONG2 = new Float64Array(MAX_OVERLAP_PAIRS);
+const PAIR_INV_2PERP2 = new Float64Array(MAX_OVERLAP_PAIRS);
+
+export function computeAllStarAccelerations(
+  state: NBodySandboxState,
+  shockDt = 0
+): void {
+  const { positions, accelerations, starCount, cores, rogues, particleKind, shock } = state;
   const coreCount = cores.length;
   const rogueCount = rogues.length;
+
+  // Precompute active overlapping galactic core pairs (< 18 kpc) once per Leapfrog step
+  let overlapCount = 0;
+  const updateShock = shockDt > 0;
+  const shockDecay = updateShock ? Math.exp(-shockDt / SHOCK_DECAY_TAU) : 1.0;
+  const shockRise = updateShock ? 1.0 - Math.exp(-shockDt * 2.8) : 0.0;
+
+  if (updateShock && coreCount >= 2) {
+    for (let a = 0; a < coreCount; a++) {
+      const ca = cores[a]!;
+      for (let b = a + 1; b < coreCount; b++) {
+        const cb = cores[b]!;
+        const dx = cb.x - ca.x;
+        const dy = cb.y - ca.y;
+        const dz = cb.z - ca.z;
+        const sep = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (sep < SHOCK_MAX_SEP_WORLD && overlapCount < MAX_OVERLAP_PAIRS) {
+          const invSep = sep > 1e-3 ? 1.0 / sep : 0.0;
+          const proxRaw = clamp((SHOCK_MAX_SEP_WORLD - sep) / 26.0, 0, 1);
+          // Smooth S-curve ramp as cores enter the < 18 kpc tidal compression zone
+          const prox = proxRaw * proxRaw * (3.0 - 2.0 * proxRaw);
+          const halfLong = Math.max(8.5, sep * 0.54 + 4.0);
+          const perpSigma = Math.max(7.2, 11.5 - 3.0 * prox);
+
+          PAIR_MX[overlapCount] = 0.5 * (ca.x + cb.x);
+          PAIR_MY[overlapCount] = 0.5 * (ca.y + cb.y);
+          PAIR_MZ[overlapCount] = 0.5 * (ca.z + cb.z);
+          PAIR_UX[overlapCount] = dx * invSep;
+          PAIR_UY[overlapCount] = dy * invSep;
+          PAIR_UZ[overlapCount] = dz * invSep;
+          PAIR_PROX[overlapCount] = prox;
+          PAIR_INV_2LONG2[overlapCount] = 0.5 / (halfLong * halfLong);
+          PAIR_INV_2PERP2[overlapCount] = 0.5 / (perpSigma * perpSigma);
+          overlapCount++;
+        }
+      }
+    }
+  }
 
   for (let i = 0; i < starCount; i++) {
     const o3 = i * 3;
@@ -626,16 +692,52 @@ export function computeAllStarAccelerations(state: NBodySandboxState): void {
       addGalaxyAcceleration(x, y, z, c.x, c.y, c.z, c.potential, accelerations, o3);
     }
 
+    let rogueExcite = 0;
     for (let rIdx = 0; rIdx < rogueCount; rIdx++) {
       const rogue = rogues[rIdx]!;
       const dx = x - rogue.x;
       const dy = y - rogue.y;
       const dz = z - rogue.z;
-      const dist2 = dx * dx + dy * dy + dz * dz + rogue.softening * rogue.softening;
+      const r2 = dx * dx + dy * dy + dz * dz;
+      const dist2 = r2 + rogue.softening * rogue.softening;
       const invD3 = -(G_SIM * rogue.mass) / (dist2 * Math.sqrt(dist2));
       accelerations[o3] = accelerations[o3]! + dx * invD3;
       accelerations[o3 + 1] = accelerations[o3 + 1]! + dy * invD3;
       accelerations[o3 + 2] = accelerations[o3 + 2]! + dz * invD3;
+      if (updateShock && r2 < 72.0) {
+        const re = (1.0 - r2 / 72.0) * 0.85;
+        if (re > rogueExcite) rogueExcite = re;
+      }
+    }
+
+    // Zero-extra-pass shock-heating scalar for gas-tagged particles (~9% of sandbox)
+    if (updateShock) {
+      const kind = particleKind[i]!;
+      if (kind >= 0.5) {
+        let s = shock[i]! * shockDecay;
+        let targetExcite = rogueExcite;
+        for (let pIdx = 0; pIdx < overlapCount; pIdx++) {
+          const rx = x - PAIR_MX[pIdx]!;
+          const ry = y - PAIR_MY[pIdx]!;
+          const rz = z - PAIR_MZ[pIdx]!;
+          const r2Mid = rx * rx + ry * ry + rz * rz;
+          if (r2Mid > 625.0) continue; // > 12.5 kpc from overlap midpoint
+          const along = rx * PAIR_UX[pIdx]! + ry * PAIR_UY[pIdx]! + rz * PAIR_UZ[pIdx]!;
+          const perp2 = r2Mid - along * along;
+          const expo =
+            along * along * PAIR_INV_2LONG2[pIdx]! +
+            (perp2 > 0 ? perp2 : 0) * PAIR_INV_2PERP2[pIdx]!;
+          if (expo < 4.5) {
+            const corridor = Math.exp(-expo);
+            const ex = PAIR_PROX[pIdx]! * corridor * (kind > 1.5 ? 1.32 : 0.92);
+            if (ex > targetExcite) targetExcite = ex;
+          }
+        }
+        if (targetExcite > s) {
+          s += (targetExcite - s) * shockRise;
+        }
+        shock[i] = s > 1.0 ? 1.0 : s < 0.0005 ? 0.0 : s;
+      }
     }
   }
 }
@@ -698,9 +800,9 @@ export function stepVelocityVerlet(state: NBodySandboxState, dt = state.fixedDt)
     positions[i] = positions[i]! + vHalf * dt;
   }
 
-  // 3. Recompute a(t + dt) for cores, rogues, and stars
+  // 3. Recompute a(t + dt) for cores, rogues, and stars (+ single-pass gas shock heating)
   computeAllCoreAccelerations(cores, state.dynamicalFriction);
-  computeAllStarAccelerations(state);
+  computeAllStarAccelerations(state, dt);
 
   // 4. Second half-kick cores, rogues, and stars using a(t + dt)
   for (let cIdx = 0; cIdx < coreCount; cIdx++) {
@@ -899,6 +1001,8 @@ export function spawnCustomGalaxy(
   nextGalaxyIndex.set(state.galaxyIndex);
   const nextParticleKind = new Float32Array(nextCount);
   nextParticleKind.set(state.particleKind);
+  const nextShock = new Float32Array(nextCount);
+  nextShock.set(state.shock);
 
   state.positions = nextPositions;
   state.velocities = nextVelocities;
@@ -908,6 +1012,7 @@ export function spawnCustomGalaxy(
   state.brightness = nextBrightness;
   state.galaxyIndex = nextGalaxyIndex;
   state.particleKind = nextParticleKind;
+  state.shock = nextShock;
   state.starCount = nextCount;
 
   const diskRadius = 14.5 + massScale * 10.5;
