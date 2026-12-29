@@ -3579,8 +3579,11 @@ export class VortexiaEngine {
     const width = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
     const height = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
     const heavyRaymarch = this.isHeavyRaymarchActive();
+    // On the About page black-hole showcase, galaxy stars/volume are hidden so we can render at crisp 1.5x DPR
+    const isAboutCoreShowcase = this.aboutActive && this.aboutBackdrop === 'core';
+    const rayCap = isAboutCoreShowcase ? 1.5 : 1.15;
     const baseDpr = heavyRaymarch
-      ? Math.min(this.capabilities.cappedPixelRatio, 1.15) * this.raymarchDprScale
+      ? Math.min(this.capabilities.cappedPixelRatio, rayCap) * this.raymarchDprScale
       : this.capabilities.cappedPixelRatio;
     const pixelRatio = Math.max(
       heavyRaymarch ? 0.68 : 0.60,
