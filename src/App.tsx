@@ -101,6 +101,9 @@ const INITIAL_TELEMETRY: SimTelemetry = {
   backgroundParticles: 0,
   cameraDistanceKpc: 40.0,
   coreRadiusKpc: 0.36,
+  blackHoleSpin: 0.70,
+  eventHorizonRs: 0.86,
+  iscoRs: 1.70,
   solarCircleVelocityKms: 218,
   mode: 'observatory',
   activeTier: 'ultra',
@@ -404,6 +407,31 @@ const TelemetryReadout: React.FC<TelemetryReadoutProps> = React.memo(
       );
     }
 
+    const isCoreTelemetry =
+      telemetry.mode === 'observatory' && telemetry.cameraDistanceKpc <= 15.5;
+    if (isCoreTelemetry) {
+      const regime = telemetry.blackHoleSpin < 0.005 ? 'Schwarzschild' : 'Kerr';
+      return (
+        <div className="telemetry-line">
+          <span>
+            <strong>{telemetry.fps}</strong> fps
+          </span>
+          <span>
+            a* <strong>{telemetry.blackHoleSpin.toFixed(3)}</strong>
+          </span>
+          <span className="telemetry-secondary">
+            r_+ <strong>{telemetry.eventHorizonRs.toFixed(2)}</strong> R_s
+          </span>
+          <span className="telemetry-secondary">
+            ISCO <strong>{telemetry.iscoRs.toFixed(2)}</strong> R_s
+          </span>
+          <span className="telemetry-secondary">
+            <strong>{regime}</strong>
+          </span>
+        </div>
+      );
+    }
+
     const extraParticles =
       telemetry.nebulaParticles + telemetry.dustParticles + telemetry.backgroundParticles;
     const extraShortLabel =
@@ -528,18 +556,26 @@ interface ContextualBottomBarProps {
   mode: SimulationMode;
   mergerScenario: MergerScenarioId;
   cosmosScenario: CosmosScenarioId;
+  blackHoleSpin: number;
   infraredBlend: number;
   splitEnabled: boolean;
   labOpen: boolean;
   showFirstVisitHint: boolean;
   isCoarsePointer: boolean;
   onBackToGalaxy: () => void;
+  onSelectKerrSpin: (spin: number) => void;
   onTryCore: () => void;
   onTryJwst: () => void;
   onTryMerger: () => void;
   onTryCosmos: () => void;
   onDismissHint: () => void;
 }
+
+const KERR_SPIN_PRESETS = [
+  { label: 'a* 0.00', value: 0.0, title: 'Schwarzschild static metric (a* = 0.000)' },
+  { label: '0.75', value: 0.75, title: 'Spinning Kerr metric (a* = 0.750)' },
+  { label: '0.998', value: 0.998, title: 'Extremal Kerr / Gargantua (a* = 0.998 Thorne limit)' },
+] as const;
 
 const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
   ({
@@ -548,12 +584,14 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     mode,
     mergerScenario,
     cosmosScenario,
+    blackHoleSpin,
     infraredBlend,
     splitEnabled,
     labOpen,
     showFirstVisitHint,
     isCoarsePointer,
     onBackToGalaxy,
+    onSelectKerrSpin,
     onTryCore,
     onTryJwst,
     onTryMerger,
@@ -593,9 +631,13 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
 
     if (isInCoreView) {
       momentKey = 'core';
+      const regime = telemetry.blackHoleSpin < 0.005 ? 'Schwarzschild' : 'Kerr';
       caption = {
-        title: 'Schwarzschild Core · 1.5 R_s Photon Ring',
-        body: 'Gravity bends rear accretion-disk light over & under the shadow; Doppler beaming boosts approaching gas.',
+        title: `a* ${telemetry.blackHoleSpin.toFixed(3)} · r_+ ${telemetry.eventHorizonRs.toFixed(2)} R_s · ISCO ${telemetry.iscoRs.toFixed(2)} R_s · ${regime}`,
+        body:
+          telemetry.blackHoleSpin < 0.005
+            ? 'Static Schwarzschild metric: circular shadow & 3.00 R_s ISCO. Switch spin to 0.998 to watch the D-shape shadow and ISCO collapse.'
+            : 'Frame-dragging twists geodesics around the spin axis, flattening the prograde shadow edge and pulling the blazing ISCO inward.',
       };
     } else if (mode === 'cosmos') {
       if (cosmosScenario === 'wormhole') {
@@ -756,15 +798,35 @@ const ContextualBottomBar: React.FC<ContextualBottomBarProps> = React.memo(
     return (
       <div className="contextual-stack">
         {isInCoreView && (
-          <button
-            type="button"
-            className="back-galaxy-btn hud-interactive"
-            onClick={onBackToGalaxy}
-            title="Return to full galaxy framing (R)"
-          >
-            <ArrowLeft size={13} />
-            <span>Back to galaxy</span>
-          </button>
+          <div className="core-action-row">
+            <button
+              type="button"
+              className="back-galaxy-btn hud-interactive"
+              onClick={onBackToGalaxy}
+              title="Return to full galaxy framing (R)"
+            >
+              <ArrowLeft size={13} />
+              <span>Back to galaxy</span>
+            </button>
+
+            <div
+              className="kerr-spin-pill hud-interactive"
+              role="group"
+              aria-label="Kerr Spin Presets"
+            >
+              {KERR_SPIN_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`kerr-spin-btn ${Math.abs(blackHoleSpin - preset.value) < 0.015 ? 'active' : ''}`}
+                  onClick={() => onSelectKerrSpin(preset.value)}
+                  title={preset.title}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         {showCaption && caption && momentKey && (
@@ -876,6 +938,7 @@ export function App(): React.ReactElement {
     supernovaFilaments: 1.0,
   });
   const [config, setConfig] = useState<GalaxyConfig>(initialConfig);
+  const spinManuallyEditedRef = useRef<boolean>(initialQuery.has('spin'));
   const [autoQuality, setAutoQuality] = useState<boolean>(() => !initialQuery.has('n'));
   const latestTelemetryRef = useRef<SimTelemetry>(INITIAL_TELEMETRY);
   const telemetryListenersRef = useRef<Set<() => void>>(new Set());
@@ -1378,13 +1441,34 @@ export function App(): React.ReactElement {
 
   const handleUpdateConfig = useCallback(
     (partial: Partial<GalaxyConfig>, rebuild: boolean) => {
+      if (partial.blackHoleSpin !== undefined) {
+        spinManuallyEditedRef.current = true;
+      }
       setConfig((prev) => {
         const next = { ...prev, ...partial };
         engineRef.current?.updateConfig(next, rebuild);
+        if (partial.blackHoleSpin !== undefined) {
+          window.history.replaceState(
+            null,
+            '',
+            encodeConfigToQuery(next, {
+              omitStarCount: autoQuality,
+              mode,
+              cosmosScenario,
+            })
+          );
+        }
         return next;
       });
     },
-    []
+    [autoQuality, cosmosScenario, mode]
+  );
+
+  const handleSelectKerrSpin = useCallback(
+    (spin: number) => {
+      handleUpdateConfig({ blackHoleSpin: spin }, false);
+    },
+    [handleUpdateConfig]
   );
 
   const handleSetAutoQuality = useCallback(
@@ -1418,6 +1502,7 @@ export function App(): React.ReactElement {
         starCount: config.starCount,
         infraredBlend: keepSpectral ? config.infraredBlend : 0.0,
       };
+      spinManuallyEditedRef.current = false;
       setConfig(nextConfig);
       setSelectedLandmarkId(null);
       setActiveRail(null);
@@ -1582,8 +1667,13 @@ export function App(): React.ReactElement {
     setMode('observatory');
     setActiveRail(null);
     setSandboxTool(null);
+    if (!spinManuallyEditedRef.current && config.blackHoleSpin < 0.92) {
+      const nextConfig: GalaxyConfig = { ...config, blackHoleSpin: 0.92 };
+      setConfig(nextConfig);
+      engineRef.current?.updateConfig(nextConfig, false);
+    }
     engineRef.current?.diveToCore();
-  }, [dismissFirstVisitHint]);
+  }, [config, dismissFirstVisitHint]);
 
   const handleStartRail = useCallback(
     (railId: DirectorRailId, record: boolean) => {
@@ -2432,12 +2522,14 @@ export function App(): React.ReactElement {
             mode={mode}
             mergerScenario={mergerScenario}
             cosmosScenario={cosmosScenario}
+            blackHoleSpin={config.blackHoleSpin}
             infraredBlend={config.infraredBlend}
             splitEnabled={splitEnabled}
             labOpen={labOpen}
             showFirstVisitHint={showFirstVisitHint}
             isCoarsePointer={isCoarsePointer}
             onBackToGalaxy={handleResetCamera}
+            onSelectKerrSpin={handleSelectKerrSpin}
             onTryCore={handleDiveToCore}
             onTryJwst={() => handleSetInfraredBlend(1.0)}
             onTryMerger={() => handleSwitchMode('merger')}
